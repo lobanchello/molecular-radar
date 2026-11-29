@@ -1,10 +1,40 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from radar.api.health import router as health_router
+from radar.core.config import settings
+from radar.db.session import engine
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """Manage application lifecycle and resources."""
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
 
 app = FastAPI(
-	title="Molecular Radar API",
-	description="API for the Molecular Radar application",
-	version="0.1.0"
+    title=settings.app_name,
+    description=settings.app_description,
+    version=settings.app_version,
+    debug=settings.debug,
+    lifespan=lifespan,
 )
-app.include_router(health_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(
+    health_router,
+    prefix=settings.api_prefix,
+)
