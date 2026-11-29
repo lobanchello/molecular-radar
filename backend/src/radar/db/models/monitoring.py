@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from radar.db.base import Base
 
 
 class Source(Base):
@@ -62,7 +62,12 @@ class SourceRecord(Base):
             "content_hash ~ '^[0-9A-Fa-f]{64}$'",
             name="content_hash_hex",
         ),
-        UniqueConstraint("source_id", "external_id", "content_hash"),
+        UniqueConstraint(
+            "source_id",
+            "external_id",
+            "content_hash",
+            name="uq_source_records_source_id_external_id_content_hash",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -197,7 +202,7 @@ class SourceRun(Base):
             "finished_at >= started_at",
             name="time_order",
         ),
-        UniqueConstraint("run_id", "source_id"),
+        UniqueConstraint("run_id", "source_id", name="uq_source_runs_run_id_source_id"),
     )
 
     id: Mapped[UUID] = mapped_column(

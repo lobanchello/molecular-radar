@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from radar.db.base import Base
 
 
 class Dossier(Base):
@@ -41,7 +41,13 @@ class Dossier(Base):
             "status = 'draft' OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)",
             name="review_details",
         ),
-        UniqueConstraint("candidate_id", "disease_id", "snapshot_id", "version"),
+        UniqueConstraint(
+            "candidate_id",
+            "disease_id",
+            "snapshot_id",
+            "version",
+            name="uq_dossiers_candidate_id_disease_id_snapshot_id_version",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -128,7 +134,9 @@ class Claim(Base):
 
 class Patent(Base):
     __tablename__ = "patents"
-    __table_args__ = (UniqueConstraint("territory", "number"),)
+    __table_args__ = (
+        UniqueConstraint("territory", "number", name="uq_patents_territory_number"),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID,
@@ -218,7 +226,12 @@ class MarketScenario(Base):
             "jsonb_typeof(results) = 'object'",
             name="results_shape",
         ),
-        UniqueConstraint("dossier_id", "kind", "version"),
+        UniqueConstraint(
+            "dossier_id",
+            "kind",
+            "version",
+            name="uq_market_scenarios_dossier_id_kind_version",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(

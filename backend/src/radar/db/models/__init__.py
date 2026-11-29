@@ -1,3 +1,5 @@
+from radar.db.base import Base
+
 from .analysis import (
     Alternative,
     Claim,
@@ -7,7 +9,6 @@ from .analysis import (
     Recommendation,
     ReviewHistory,
 )
-from .base import Base
 from .clinical import (
     Candidate,
     CandidateAlias,
