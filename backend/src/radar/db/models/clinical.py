@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from radar.db.base import Base
 
 
 class Disease(Base):
@@ -45,7 +45,12 @@ class Disease(Base):
             "version > 0",
             name="version_positive",
         ),
-        UniqueConstraint("name_en", "subtype", postgresql_nulls_not_distinct=True),
+        UniqueConstraint(
+            "name_en",
+            "subtype",
+            postgresql_nulls_not_distinct=True,
+            name="uq_diseases_name_en_subtype",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -123,7 +128,12 @@ class CandidateAlias(Base):
             "kind IN ('inn', 'code', 'trade', 'synonym', 'other')",
             name="kind_values",
         ),
-        UniqueConstraint("candidate_id", "normalized_alias", "kind"),
+        UniqueConstraint(
+            "candidate_id",
+            "normalized_alias",
+            "kind",
+            name="uq_candidate_aliases_candidate_id_normalized_alias_kind",
+        ),
         Index("ix_candidate_aliases_normalized_alias", "normalized_alias"),
     )
 
@@ -185,7 +195,13 @@ class Study(Base):
 
 class StudyIdentifier(Base):
     __tablename__ = "study_identifiers"
-    __table_args__ = (UniqueConstraint("source_id", "external_id"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "source_id",
+            "external_id",
+            name="uq_study_identifiers_source_id_external_id",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID,
