@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -17,9 +19,27 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from radar.db.base import Base
+
+if TYPE_CHECKING:
+    from .analysis import (
+        Alternative,
+        Dossier,
+    )
+    from .links import (
+        CandidateDisease,
+        CandidatePatent,
+        EventRecord,
+        StudyCandidate,
+        StudyDisease,
+    )
+    from .monitoring import (
+        Run,
+        Source,
+        SourceRecord,
+    )
 
 
 class Disease(Base):
@@ -72,6 +92,39 @@ class Disease(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    cohorts: Mapped[list[Cohort]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    events: Mapped[list[Event]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    runs: Mapped[list[Run]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    dossiers: Mapped[list[Dossier]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    study_links: Mapped[list[StudyDisease]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+    candidate_links: Mapped[list[CandidateDisease]] = relationship(
+        back_populates="disease",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+
 
 class Candidate(Base):
     __tablename__ = "candidates"
@@ -110,6 +163,40 @@ class Candidate(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),
+    )
+
+    aliases: Mapped[list[CandidateAlias]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    events: Mapped[list[Event]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    dossiers: Mapped[list[Dossier]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    study_links: Mapped[list[StudyCandidate]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+    disease_links: Mapped[list[CandidateDisease]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+    patent_links: Mapped[list[CandidatePatent]] = relationship(
+        back_populates="candidate",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -156,6 +243,11 @@ class CandidateAlias(Base):
         index=True,
     )
 
+    candidate: Mapped[Candidate] = relationship(back_populates="aliases", lazy="raise")
+    source_record: Mapped[SourceRecord | None] = relationship(
+        back_populates="candidate_aliases", lazy="raise"
+    )
+
 
 class Study(Base):
     __tablename__ = "studies"
@@ -192,6 +284,39 @@ class Study(Base):
     completion_date: Mapped[date | None] = mapped_column(Date)
     enrollment: Mapped[int | None] = mapped_column(Integer)
 
+    identifiers: Mapped[list[StudyIdentifier]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    cohorts: Mapped[list[Cohort]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    results: Mapped[list[StudyResult]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    events: Mapped[list[Event]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    candidate_links: Mapped[list[StudyCandidate]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+    disease_links: Mapped[list[StudyDisease]] = relationship(
+        back_populates="study",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+
 
 class StudyIdentifier(Base):
     __tablename__ = "study_identifiers"
@@ -221,6 +346,14 @@ class StudyIdentifier(Base):
         PG_UUID,
         ForeignKey("source_records.id", ondelete="RESTRICT"),
         index=True,
+    )
+
+    study: Mapped[Study] = relationship(back_populates="identifiers", lazy="raise")
+    source: Mapped[Source] = relationship(
+        back_populates="study_identifiers", lazy="raise"
+    )
+    source_record: Mapped[SourceRecord | None] = relationship(
+        back_populates="study_identifiers", lazy="raise"
     )
 
 
@@ -286,6 +419,24 @@ class Cohort(Base):
     biomarkers: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     criteria: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
 
+    disease: Mapped[Disease] = relationship(back_populates="cohorts", lazy="raise")
+    study: Mapped[Study | None] = relationship(back_populates="cohorts", lazy="raise")
+    results: Mapped[list[StudyResult]] = relationship(
+        back_populates="cohort",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    dossiers: Mapped[list[Dossier]] = relationship(
+        back_populates="cohort",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    alternatives: Mapped[list[Alternative]] = relationship(
+        back_populates="cohort",
+        lazy="raise",
+        passive_deletes="all",
+    )
+
 
 class StudyResult(Base):
     __tablename__ = "study_results"
@@ -336,6 +487,12 @@ class StudyResult(Base):
     value: Mapped[Decimal | None] = mapped_column(Numeric)
     unit: Mapped[str | None] = mapped_column(Text)
     statistics: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+
+    study: Mapped[Study] = relationship(back_populates="results", lazy="raise")
+    cohort: Mapped[Cohort | None] = relationship(back_populates="results", lazy="raise")
+    source_record: Mapped[SourceRecord] = relationship(
+        back_populates="study_results", lazy="raise"
+    )
 
 
 class Event(Base):
@@ -399,3 +556,15 @@ class Event(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     signal: Mapped[str] = mapped_column(Text, server_default=text("'unknown'"))
     fingerprint: Mapped[str] = mapped_column(Text, unique=True)
+
+    candidate: Mapped[Candidate] = relationship(back_populates="events", lazy="raise")
+    study: Mapped[Study | None] = relationship(back_populates="events", lazy="raise")
+    disease: Mapped[Disease | None] = relationship(
+        back_populates="events", lazy="raise"
+    )
+    record_links: Mapped[list[EventRecord]] = relationship(
+        back_populates="event",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )

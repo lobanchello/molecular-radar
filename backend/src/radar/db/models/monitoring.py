@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -15,9 +17,28 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from radar.db.base import Base
+
+if TYPE_CHECKING:
+    from .analysis import (
+        Alternative,
+        Claim,
+        Dossier,
+        Patent,
+    )
+    from .clinical import (
+        CandidateAlias,
+        Disease,
+        StudyIdentifier,
+        StudyResult,
+    )
+    from .links import (
+        CandidateDisease,
+        EventRecord,
+        SnapshotRecord,
+    )
 
 
 class Source(Base):
@@ -49,6 +70,22 @@ class Source(Base):
     kind: Mapped[str] = mapped_column(Text)
     access_method: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+
+    study_identifiers: Mapped[list[StudyIdentifier]] = relationship(
+        back_populates="source",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    records: Mapped[list[SourceRecord]] = relationship(
+        back_populates="source",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    source_runs: Mapped[list[SourceRun]] = relationship(
+        back_populates="source",
+        lazy="raise",
+        passive_deletes="all",
+    )
 
 
 class SourceRecord(Base):
@@ -95,6 +132,53 @@ class SourceRecord(Base):
     date_precision: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True),
         server_default=text("'{}'::jsonb"),
+    )
+
+    candidate_aliases: Mapped[list[CandidateAlias]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    study_identifiers: Mapped[list[StudyIdentifier]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    study_results: Mapped[list[StudyResult]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    source: Mapped[Source] = relationship(back_populates="records", lazy="raise")
+    claims: Mapped[list[Claim]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    patents: Mapped[list[Patent]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    alternatives: Mapped[list[Alternative]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    candidate_disease_links: Mapped[list[CandidateDisease]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    snapshot_links: Mapped[list[SnapshotRecord]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    event_links: Mapped[list[EventRecord]] = relationship(
+        back_populates="source_record",
+        lazy="raise",
+        passive_deletes="all",
     )
 
 
@@ -178,6 +262,16 @@ class Run(Base):
     )
     result: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
 
+    snapshot: Mapped[Snapshot | None] = relationship(
+        back_populates="runs", lazy="raise"
+    )
+    disease: Mapped[Disease] = relationship(back_populates="runs", lazy="raise")
+    source_runs: Mapped[list[SourceRun]] = relationship(
+        back_populates="run",
+        lazy="raise",
+        passive_deletes="all",
+    )
+
 
 class SourceRun(Base):
     __tablename__ = "source_runs"
@@ -229,6 +323,9 @@ class SourceRun(Base):
         server_default=text("'{}'::jsonb"),
     )
 
+    run: Mapped[Run] = relationship(back_populates="source_runs", lazy="raise")
+    source: Mapped[Source] = relationship(back_populates="source_runs", lazy="raise")
+
 
 class Snapshot(Base):
     __tablename__ = "snapshots"
@@ -256,3 +353,20 @@ class Snapshot(Base):
     kind: Mapped[str] = mapped_column(Text)
     limitations: Mapped[str | None] = mapped_column(Text)
     frozen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    runs: Mapped[list[Run]] = relationship(
+        back_populates="snapshot",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    dossiers: Mapped[list[Dossier]] = relationship(
+        back_populates="snapshot",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    record_links: Mapped[list[SnapshotRecord]] = relationship(
+        back_populates="snapshot",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )

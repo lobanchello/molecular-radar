@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -17,9 +19,23 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from radar.db.base import Base
+
+if TYPE_CHECKING:
+    from .clinical import (
+        Candidate,
+        Cohort,
+        Disease,
+    )
+    from .links import (
+        CandidatePatent,
+    )
+    from .monitoring import (
+        Snapshot,
+        SourceRecord,
+    )
 
 
 class Dossier(Base):
@@ -87,6 +103,33 @@ class Dossier(Base):
     reviewed_by: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    candidate: Mapped[Candidate] = relationship(back_populates="dossiers", lazy="raise")
+    disease: Mapped[Disease] = relationship(back_populates="dossiers", lazy="raise")
+    cohort: Mapped[Cohort | None] = relationship(
+        back_populates="dossiers", lazy="raise"
+    )
+    snapshot: Mapped[Snapshot] = relationship(back_populates="dossiers", lazy="raise")
+    claims: Mapped[list[Claim]] = relationship(
+        back_populates="dossier",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    market_scenarios: Mapped[list[MarketScenario]] = relationship(
+        back_populates="dossier",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    recommendations: Mapped[list[Recommendation]] = relationship(
+        back_populates="dossier",
+        lazy="raise",
+        passive_deletes="all",
+    )
+    review_history: Mapped[list[ReviewHistory]] = relationship(
+        back_populates="dossier",
+        lazy="raise",
+        passive_deletes="all",
+    )
+
 
 class Claim(Base):
     __tablename__ = "claims"
@@ -131,6 +174,11 @@ class Claim(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     extraction_meta: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
 
+    dossier: Mapped[Dossier] = relationship(back_populates="claims", lazy="raise")
+    source_record: Mapped[SourceRecord | None] = relationship(
+        back_populates="claims", lazy="raise"
+    )
+
 
 class Patent(Base):
     __tablename__ = "patents"
@@ -156,6 +204,16 @@ class Patent(Base):
         PG_UUID,
         ForeignKey("source_records.id", ondelete="RESTRICT"),
         index=True,
+    )
+
+    source_record: Mapped[SourceRecord | None] = relationship(
+        back_populates="patents", lazy="raise"
+    )
+    candidate_links: Mapped[list[CandidatePatent]] = relationship(
+        back_populates="patent",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
     )
 
 
@@ -206,6 +264,11 @@ class Alternative(Base):
         index=True,
     )
 
+    cohort: Mapped[Cohort] = relationship(back_populates="alternatives", lazy="raise")
+    source_record: Mapped[SourceRecord | None] = relationship(
+        back_populates="alternatives", lazy="raise"
+    )
+
 
 class MarketScenario(Base):
     __tablename__ = "market_scenarios"
@@ -253,6 +316,15 @@ class MarketScenario(Base):
         server_default=text("now()"),
     )
 
+    dossier: Mapped[Dossier] = relationship(
+        back_populates="market_scenarios", lazy="raise"
+    )
+    recommendations: Mapped[list[Recommendation]] = relationship(
+        back_populates="market_scenario",
+        lazy="raise",
+        passive_deletes="all",
+    )
+
 
 class Recommendation(Base):
     __tablename__ = "recommendations"
@@ -294,6 +366,13 @@ class Recommendation(Base):
         server_default=text("now()"),
     )
 
+    dossier: Mapped[Dossier] = relationship(
+        back_populates="recommendations", lazy="raise"
+    )
+    market_scenario: Mapped[MarketScenario | None] = relationship(
+        back_populates="recommendations", lazy="raise"
+    )
+
 
 class ReviewHistory(Base):
     __tablename__ = "review_history"
@@ -332,4 +411,8 @@ class ReviewHistory(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),
+    )
+
+    dossier: Mapped[Dossier | None] = relationship(
+        back_populates="review_history", lazy="raise"
     )
