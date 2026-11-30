@@ -6,14 +6,15 @@ import { demoMode } from './api/client'
 const route = useRoute()
 const runId = computed(() => typeof route.params.runId === 'string' ? route.params.runId : '')
 const dossierId = computed(() => typeof route.params.dossierId === 'string' ? route.params.dossierId : '')
+const dossierSection = computed(() => route.path === '/dossiers' ? route.query.section : undefined)
 const sections = computed(() => [
   { label: 'Главная', to: '/', icon: 'home', active: route.path === '/' },
   { label: 'Поиск', to: '/search', icon: 'search', active: route.path === '/search' },
   { label: 'Выпуски радара', to: runId.value ? `/runs/${runId.value}/results` : '/?section=runs', icon: 'list', active: route.path.startsWith('/runs/') },
   { label: 'Сравнение срезов', to: '/snapshots/compare', icon: 'compare', active: route.path.startsWith('/snapshots') },
-  { label: 'Досье', to: '/dossiers', icon: 'file', active: /^\/dossiers(?:\/[^/]+)?$/.test(route.path) },
-  { label: 'Экономическая модель', to: dossierId.value ? `/dossiers/${dossierId.value}/market` : '/dossiers?section=market', icon: 'chart', active: route.path.endsWith('/market') },
-  { label: 'Экспертная проверка', to: dossierId.value ? `/dossiers/${dossierId.value}/review` : '/dossiers?section=review', icon: 'check', active: route.path.endsWith('/review') },
+  { label: 'Досье', to: '/dossiers', icon: 'file', active: /^\/dossiers(?:\/[^/]+)?$/.test(route.path) && !['market', 'review'].includes(String(dossierSection.value)) },
+  { label: 'Экономическая модель', to: dossierId.value ? `/dossiers/${dossierId.value}/market` : '/dossiers?section=market', icon: 'chart', active: route.path.endsWith('/market') || dossierSection.value === 'market' },
+  { label: 'Экспертная проверка', to: dossierId.value ? `/dossiers/${dossierId.value}/review` : '/dossiers?section=review', icon: 'check', active: route.path.endsWith('/review') || dossierSection.value === 'review' },
   { label: 'Справочники', to: '/settings/diseases', icon: 'book', active: route.path.startsWith('/settings/') },
 ])
 const icons: Record<string, string> = {

@@ -9,6 +9,12 @@ import { dateLabel, dossierStatuses, fieldIssues, message, shortId, usePage, typ
 const router = useRouter()
 const route = useRoute()
 const routeValue = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : ''
+const section = computed(() => {
+  const value = route.query.section
+  return value === 'market' || value === 'review' ? value : undefined
+})
+const heading = computed(() => section.value === 'market' ? 'Экономическая модель' : section.value === 'review' ? 'Экспертная проверка' : 'Досье')
+const dossierPath = (id: string) => `/dossiers/${id}${section.value ? `/${section.value}` : ''}`
 const run = ref(routeValue('run_id'))
 const candidate = ref(routeValue('candidate_id'))
 const disease = ref(routeValue('disease_id'))
@@ -36,7 +42,7 @@ async function create() {
       run_id: run.value.trim(), candidate_id: candidate.value.trim(), disease_id: disease.value.trim(),
       cohort_id: cohort.value.trim() || null,
     } })
-    await router.push(`/dossiers/${dossier.id}`)
+    await router.push(dossierPath(dossier.id))
   } catch (cause) {
     issues.value = fieldIssues(cause)
     saveError.value = message(cause)
@@ -51,7 +57,10 @@ onMounted(() => void page.load())
 <template>
   <div>
     <header class="page-head">
-      <div><h1>Досье</h1><p class="muted">Версии экспертного досье по кандидатам и информационным срезам.</p></div>
+      <div>
+        <h1>{{ heading }}</h1>
+        <p class="muted">{{ section ? 'Выберите досье, чтобы открыть раздел.' : 'Версии экспертного досье по кандидатам и информационным срезам.' }}</p>
+      </div>
       <button type="button" class="primary" @click="showCreate = !showCreate">{{ showCreate ? 'Скрыть форму' : 'Создать досье' }}</button>
     </header>
 
@@ -88,12 +97,20 @@ onMounted(() => void page.load())
       <p v-else-if="!items.length" class="notice">Досье пока нет. Откройте выпуск и выберите кандидата, чтобы начать.</p>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>Кандидат</th><th>Версия</th><th>Статус</th><th>Срез</th><th>Создано</th><th>Проверил</th></tr></thead>
+          <thead><tr><th>Кандидат</th><th>Версия</th><th>Статус</th><th>Срез</th><th>Создано</th><th>Проверил</th><th>Действия</th></tr></thead>
           <tbody><tr v-for="dossier in items" :key="dossier.id">
-            <td :title="dossier.candidate_id"><RouterLink :to="`/dossiers/${dossier.id}`">Кандидат {{ shortId(dossier.candidate_id) }}</RouterLink></td>
+            <td :title="dossier.candidate_id"><RouterLink :to="dossierPath(dossier.id)">Кандидат {{ shortId(dossier.candidate_id) }}</RouterLink></td>
             <td>v{{ dossier.version }}</td><td><span class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span></td>
             <td :title="dossier.snapshot_id">{{ shortId(dossier.snapshot_id) }}</td><td>{{ dateLabel(dossier.created_at) }}</td>
             <td>{{ dossier.reviewed_by || '—' }}</td>
+            <td>
+              <RouterLink v-if="section" :to="dossierPath(dossier.id)">{{ section === 'market' ? 'Открыть расчёт' : 'Открыть проверку' }}</RouterLink>
+              <div v-else class="dossier-actions">
+                <RouterLink :to="`/dossiers/${dossier.id}/market`">Расчёт</RouterLink>
+                <RouterLink :to="`/dossiers/${dossier.id}/review`">Проверка</RouterLink>
+              </div>
+              <small v-if="section === 'market' && !dossier.cohort_id" class="muted">Для нового расчёта нужна целевая когорта.</small>
+            </td>
           </tr></tbody>
         </table>
       </div>
@@ -105,5 +122,7 @@ onMounted(() => void page.load())
 <style scoped>
 .dossier-filter {margin-bottom: 1rem;}
 .dossier-filter > button {align-self:end;}
+.dossier-actions {display:flex; flex-wrap:wrap; gap:.35rem .8rem;}
+td small {display:block; margin-top:.25rem;}
 form > button {margin-top:.85rem;}
 </style>
