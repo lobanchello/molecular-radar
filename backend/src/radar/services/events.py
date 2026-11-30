@@ -52,7 +52,16 @@ class EventService:
         signal=None,
         limit=20,
         offset=0,
+        *,
+        source_id=None,
+        phase=None,
+        study_status=None,
+        date_from=None,
+        date_to=None,
+        date_precision=None,
     ):
+        from .radar_filters import event_matches
+
         _, r = await frozen_run(self.session, run_id)
         rows = [
             x
@@ -65,6 +74,16 @@ class EventService:
                 kind=kind,
                 country=country,
                 signal=signal,
+            )
+            and event_matches(
+                r,
+                x,
+                source_id=source_id,
+                phase=phase,
+                study_status=study_status,
+                date_from=date_from,
+                date_to=date_to,
+                date_precision=date_precision,
             )
         ]
         rows.sort(key=lambda x: str(x["id"]))

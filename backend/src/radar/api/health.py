@@ -1,15 +1,24 @@
-from fastapi import APIRouter, status
+import asyncio
 
-router = APIRouter(
-    prefix="/health",
-    tags=["Health"],
-    responses={status.HTTP_404_NOT_FOUND: {"description": "Not found"}},
-)
+from fastapi import APIRouter
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from radar.core.exceptions.base import ServiceUnavailableError
+from radar.dependencies import DatabaseSession
+from radar.schemas.common import Health
+
+router = APIRouter(prefix="/health", tags=["Health"])
 
 
-@router.get("/", status_code=status.HTTP_200_OK)
-async def health_check():
-    """
-    Health check endpoint to verify the service is running.
-    """
-    return {"status": "ok"}
+@router.get("", response_model=Health)
+@router.get("/", response_model=Health, include_in_schema=False)
+async def health_check(session: DatabaseSession) -> Health:
+    try:
+        async with asyncio.timeout(3):
+            await session.execute(text("SELECT 1"))
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+        raise ServiceUnavailableError(
+            "Database is unavailable.", code="DATABASE_UNAVAILABLE"
+        ) from exc
+    return Health(status="ok", database="ok")
