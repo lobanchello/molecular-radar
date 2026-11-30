@@ -46,14 +46,41 @@ class CandidateService:
 
     @operation
     async def list(
-        self, run_id, q=None, product_type=None, phase=None, limit=20, offset=0
+        self,
+        run_id,
+        q=None,
+        product_type=None,
+        phase=None,
+        limit=20,
+        offset=0,
+        *,
+        study_status=None,
+        has_results=None,
+        age_min=None,
+        age_max=None,
+        verification_status=None,
+        action=None,
+        patent_status=None,
     ):
+        from .radar_filters import candidate_matches
+
         _, result = await frozen_run(self.session, run_id)
         rows = []
         for row in items(result, "candidates"):
             if product_type and row["product_type"] != product_type:
                 continue
-            if phase and phase not in row["phases"]:
+            if not candidate_matches(
+                result,
+                row,
+                phase=phase,
+                study_status=study_status,
+                has_results=has_results,
+                age_min=age_min,
+                age_max=age_max,
+                verification_status=verification_status,
+                action=action,
+                patent_status=patent_status,
+            ):
                 continue
             names = (
                 [row["name"]]

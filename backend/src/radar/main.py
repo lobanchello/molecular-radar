@@ -1,19 +1,33 @@
+import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
 from radar.api.exception_handlers import register_exception_handlers
-from radar.api.health import router as health_router
+from radar.api.router import api_router
 from radar.core.config import settings
-from radar.db.session import engine
+from radar.db.session import async_session_maker, engine
+from radar.services.runs import RunService
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Manage application lifecycle and resources."""
+    app.state.run_recovery_ok = False
     try:
+        try:
+            async with asyncio.timeout(5):
+                async with async_session_maker() as session:
+                    await RunService(session).recover_interrupted()
+            app.state.run_recovery_ok = True
+        except (SQLAlchemyError, OSError, TimeoutError):
+            # Keep diagnostics and health available, but refuse new jobs until restart/recovery.
+            logger.exception("Interrupted run recovery failed")
         yield
     finally:
         await engine.dispose()
@@ -26,18 +40,13 @@ app = FastAPI(
     debug=settings.debug,
     lifespan=lifespan,
 )
-
 register_exception_handlers(app)
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
-
-app.include_router(
-    health_router,
-    prefix=settings.api_prefix,
-)
+app.include_router(api_router, prefix=settings.api_prefix)
