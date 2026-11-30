@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -104,6 +106,19 @@ class SourceRecordRepository(BaseRepository[SourceRecord]):
             limit,
             offset,
         )
+
+    async def list_versions(
+        self, source_id: UUID, external_id: str
+    ) -> list[SourceRecord]:
+        stmt = (
+            select(SourceRecord)
+            .where(
+                SourceRecord.source_id == source_id,
+                SourceRecord.external_id == external_id,
+            )
+            .order_by(SourceRecord.fetched_at, SourceRecord.id)
+        )
+        return list((await self.session.scalars(stmt)).all())
 
     async def list_as_of(
         self, cutoff: datetime, source_ids: Sequence[UUID]

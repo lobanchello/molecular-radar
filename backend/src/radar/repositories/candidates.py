@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -81,6 +83,8 @@ class CandidateRepository(BaseRepository[Candidate]):
             "developers",
             "mechanism_of_action",
             "targets",
+            "products",
+            "classification_codes",
         }:
             raise ValueError("Invalid update fields")
         statement = (
@@ -91,6 +95,15 @@ class CandidateRepository(BaseRepository[Candidate]):
             .execution_options(populate_existing=True)
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
+
+    async def get_for_update(self, candidate_id: UUID) -> Candidate | None:
+        statement = (
+            select(Candidate)
+            .where(Candidate.id == candidate_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.scalars(statement)).one_or_none()
 
     async def link_disease(
         self, candidate_id: UUID, disease_id: UUID, source_record_id: UUID | None = None

@@ -84,6 +84,11 @@ class Disease(Base):
         JSONB(none_as_null=True),
         server_default=text("'[]'::jsonb"),
     )
+    related_terms: Mapped[Any] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
     subtype: Mapped[str | None] = mapped_column(Text)
     search_queries: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True),
@@ -160,6 +165,16 @@ class Candidate(Base):
     mechanism_of_action: Mapped[str | None] = mapped_column(Text)
     developers: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     technology: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    products: Mapped[Any] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
+    classification_codes: Mapped[Any] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=False,
+        server_default=text("'[]'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),
@@ -212,7 +227,8 @@ class CandidateAlias(Base):
             name="normalized_alias_nonempty",
         ),
         CheckConstraint(
-            "kind IN ('inn', 'code', 'trade', 'synonym', 'other')",
+            "kind IN ('inn', 'code', 'trade', 'synonym', 'other', 'local_name', "
+            "'transliteration')",
             name="kind_values",
         ),
         UniqueConstraint(
@@ -442,7 +458,7 @@ class StudyResult(Base):
     __tablename__ = "study_results"
     __table_args__ = (
         CheckConstraint(
-            "endpoint_type IN ('primary', 'secondary', 'safety', 'other')",
+            "endpoint_type IN ('primary', 'secondary', 'safety', 'other', 'exploratory')",
             name="endpoint_type_values",
         ),
         CheckConstraint(
@@ -480,6 +496,7 @@ class StudyResult(Base):
         index=True,
     )
     endpoint: Mapped[str] = mapped_column(Text)
+    endpoint_key: Mapped[str | None] = mapped_column(Text)
     endpoint_type: Mapped[str] = mapped_column(Text)
     followup: Mapped[str | None] = mapped_column(Text)
     arm: Mapped[str] = mapped_column(Text)
@@ -487,6 +504,7 @@ class StudyResult(Base):
     value: Mapped[Decimal | None] = mapped_column(Numeric)
     unit: Mapped[str | None] = mapped_column(Text)
     statistics: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     study: Mapped[Study] = relationship(back_populates="results", lazy="raise")
     cohort: Mapped[Cohort | None] = relationship(back_populates="results", lazy="raise")

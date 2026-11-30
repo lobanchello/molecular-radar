@@ -41,9 +41,11 @@
 | GET | `/diseases/{id}` | UUID | Disease |
 | PATCH | `/diseases/{id}` | DiseasePatch | Disease |
 
-**DiseaseCreate:** обязательные `name`, `name_en` (непустые строки); `subtype` (string/null, default null), `aliases` (массив объектов `{name, language}`, default []), `search_queries` (словарь стабильный ключ адаптера → массив выражений, default {}), `checked_at` (datetime/null, default null). `language` — например `ru`, `en`, `ja`, `zh`; прочие допустимые языковые коды валидируются. Ключи адаптеров согласуются с `/sources` (см. §3).
+**DiseaseCreate:** обязательные `name`, `name_en` (непустые строки); `subtype` (string/null, default null), `aliases` (массив объектов, default []), `related_terms` (массив поисковых терминов, default []), `search_queries` (словарь стабильный ключ адаптера → массив выражений, default {}), `checked_at` (datetime/null, default null). `language` — например `ru`, `en`, `ja`, `zh`; прочие допустимые языковые коды валидируются. Ключи адаптеров согласуются с `/sources` (см. §3).
 
-**Disease:** те же поля + `id`, `version` (int >=1). **DiseasePatch:** любое редактируемое поле из DiseaseCreate, минимум одно; `expected_version` — обязательное целое >=1 для проверки конкурентных обновлений. `name`, `name_en`, `aliases`, `search_queries` не принимают null.
+**Disease:** те же поля + `id`, `version` (int >=1). **DiseasePatch:** любое редактируемое поле из DiseaseCreate, минимум одно; `expected_version` — обязательное целое >=1 для проверки конкурентных обновлений. `name`, `name_en`, `aliases`, `related_terms`, `search_queries` не принимают null. `[]` заменяет массив пустым, отсутствие поля сохраняет его.
+
+Алиасы с `name` и `language` сохраняют совместимость. Новые поля алиаса: `kind` (`synonym`, `abbreviation`, `transliteration`), `verified` (default false), `requires_review` (default true), `source_record_id?` и `source_url?`. Связанный термин содержит также `relation`, его `kind` принимает `gene`, `enzyme`, `organ`, `molecule`, `other`; язык необязателен. `verified=true` требует источника. Подтверждённость и необходимость проверки поисковой однозначности независимы.
 
 Пример PATCH:
 ```json
@@ -120,7 +122,7 @@
 
 Статусы: pending → running → completed/partial/failed. completed — обработка успешна; partial — есть пригодный выпуск, но часть источников/этапов недоступна; failed — пригодного выпуска нет. У completed/partial есть frozen snapshot и неизменяемый result. Статус failed/partial не скрывать за HTTP 500 при GET. При перезапуске локального процесса незавершённые операции помечать failed с причиной interrupted; повтор — новый POST. `PATCH /runs/{id}` отсутствует.
 
-**SourceRun:** id, run_id, source_id, status (`pending`, `running`, `completed`, `partial`, `failed`, `unavailable`), method, started_at, finished_at, records_count, error, details. Пустой успешный результат отличается от failed/unavailable.
+**SourceRun:** id, run_id, source_id, status (`pending`, `running`, `completed`, `partial`, `failed`, `unavailable`), method, started_at, finished_at, records_count, error, details. Пустой успешный результат отличается от failed/unavailable. Необязательный `details.queries` содержит элементы `{query, country, status, checked_at, records_count, error}`. `found` требует положительного количества, `no_matches` — нуля, `unavailable` и `not_checked` — null. `country=null` означает глобальный охват.
 
 **Snapshot:** id, as_of, created_at, kind (`observed`, `reconstructed`), limitations (обязателен для reconstructed), frozen_at, record_count (вычисляемое), run_ids (вычисляемое). Срез описывает исходные версии, выпуск — результат конкретного запуска; один срез может иметь несколько выпусков.
 
@@ -147,9 +149,11 @@
 
 `kind`: protocol_published, recruitment_started, first_human_data, target_study_started, interim_results, final_results, suspended, terminated, application_submitted, application_accepted, approved, indication_added, rejected, withdrawn, administrative_update. Последнее включается только при значимом изменении. I/II и II/III сохраняются в исходном виде; II/III может попадать в выпуск как совмещённая фаза, чистая III — в досье, не обычный выпуск. Неуспех первичной точки — negative, если подтверждён источником.
 
-**CandidateSummary:** id, name, product_type, aliases[] (alias, kind, language), event_count, latest_event_date?, phases[] (по связанным исследованиям, не глобальная фаза кандидата). **CandidateDetail:** + targets (string[]/null), mechanism_of_action (string/null), developers (string[]/null), technology (object/null), disease_ids[], study_ids[], evidence[] (по имеющимся claims/записям), events[] (Event, события конкретного выпуска). При большом числе событий использовать `/events?run_id=...&candidate_id=...` как основной список.
+**CandidateSummary:** id, name, product_type, aliases[] (alias, kind, language), event_count, latest_event_date?, phases[] (по связанным исследованиям, не глобальная фаза кандидата). **CandidateDetail:** + targets (string[]/null), mechanism_of_action (string/null), developers (string[]/null), technology (object/null), products[], classification_codes[], disease_ids[], study_ids[], evidence[] (по имеющимся claims/записям), events[] (Event, события конкретного выпуска). При большом числе событий использовать `/events?run_id=...&candidate_id=...` как основной список.
 
-Тип продукта: small_molecule, biologic, cell, gene, other, unknown. Тип алиаса: inn, code, trade, synonym, other. Кандидат в выпуске один раз, событий может быть несколько; совпадение алиаса не означает автоматическое слияние. Рекомендации и проверка отображаются только с основанием и версией; не придумывать сведения при отсутствии доказательств.
+Тип продукта: small_molecule, biologic, cell, gene, other, unknown. Тип алиаса: inn, code, trade, synonym, other, local_name, transliteration. Кандидат в выпуске один раз, событий может быть несколько; совпадение алиаса не означает автоматическое слияние. Рекомендации и проверка отображаются только с основанием и версией; не придумывать сведения при отсутствии доказательств.
+
+Элемент `products` содержит стабильный `key`, имя, необязательные форму, путь введения и тип высвобождения, алиасы и подтверждение. Элемент `classification_codes` содержит систему, код, необязательные юрисдикцию и ключ продукта, а также подтверждение. Оба массива по умолчанию пусты. Разные формы одного вещества сохраняют отдельные ключи и результаты.
 
 Таблицы: candidates, candidate_aliases, candidate_diseases, events, event_records, studies, study_candidates, runs.
 
@@ -165,13 +169,15 @@
 
 Для всех GET исторический `run_id` обязателен; исследование чистой III фазы может быть доступно в клинической части, если было сохранено в срезе, даже если его события не попали в выпуск.
 
-**Study:** id, protocol_number?, sponsor?, phase?, phase_tags?, design? (object), status?, countries? (string[]), start_date?, completion_date?, enrollment? (int), identifiers[] ({source_id, external_id, source_record_id?}), candidates[] ({candidate_id, role}), disease_ids[]. Исходное обозначение фазы сохраняется; phase_tags: I, II, III, IV, early_I, NA. Роли: investigational, comparator, background.
+**Study:** id, protocol_number?, sponsor?, phase?, phase_tags?, design? (object), status?, countries? (string[]), start_date?, completion_date?, enrollment? (int), identifiers[] ({source_id, external_id, source_record_id?}), candidates[] ({candidate_id, role}), disease_ids[]. Исходное обозначение фазы сохраняется; phase_tags: I, II, III, IV, early_I, NA. Роли: investigational, comparator, background, unknown.
+
+`design` сохраняет прежние поля и добавляет `arms`, `interventions`, `endpoints`, `status_observations`, параметры дизайна, типы набора и дат, флаг конфликта статусов. Группы и определения точек имеют стабильные ключи. Вмешательство хранит тип терапии и роль отдельно от исследования, включая необязательный ключ продукта и ключи известных групп. Наблюдения статусов различают сведения об исследовании, площадке и публикации результатов. Исторический выпуск хранит копии дизайна, продукта, подтверждений и результатов, поэтому текущие обновления не меняют прежние ответы.
 
 **StudyCreate:** те же редактируемые поля без id, `identifiers` (>=1), `candidates` (>=1), `disease_ids` (>=1). Для ручного ввода каждый идентификатор сопровождается source_record_id; запись не публикуется в историческом выпуске немедленно. Проверить существование FK, принадлежность записи источнику, согласованность дат и неотрицательную численность. При совпадении идентификатора с существующим исследованием — 409 с обработкой повтора, не создавать второй объект. Прямые ссылки и протокол+спонсор — основания связывания, неоднозначное совпадение передать на проверку. Сохранить исходные доказательства. POST создаёт нормализованную запись; включение в новый выпуск — после обработки данных по общим правилам. Альтернатива ручному POST — `/imports`, предпочтительна для пакетного ввода.
 
 **Cohort:** id, disease_id, study_id?, kind (`study`, `russian_target`), name, age_min?, age_max? (decimal, лет), disease_form?, prior_therapy?, biomarkers?, criteria?. Возраст >=0 и min<=max; kind=study требует study_id, russian_target — null. Целевая когорта РФ относится к досье, её экспертная редакция через досье/claims, не меняет старые выпуски.
 
-**StudyResult:** id, study_id, cohort_id?, source_record_id, endpoint, endpoint_type (`primary`, `secondary`, `safety`, `other`), followup?, arm, sample_size?, value? (decimal), unit?, statistics? (object с CI/p-value/effect/текстовым результатом). Если value задан, unit обязателен; sample_size >=0; когорта принадлежит исследованию. Для клинического сравнения нужны исход, срок, группа, численность; пропуски отражаются в досье. 
+**StudyResult:** id, study_id, cohort_id?, source_record_id, endpoint, endpoint_type (`primary`, `secondary`, `safety`, `other`, `exploratory`), endpoint_key?, published_at?, followup?, arm, sample_size?, value? (decimal), unit?, statistics? (object с CI/p-value/effect/текстовым результатом). Если value задан, unit обязателен; sample_size >=0; когорта принадлежит исследованию. Для клинического сравнения нужны исход, срок, группа, численность; пропуски отражаются в досье. `endpoint_key` ссылается на точку того же исследования; `published_at` — подтверждённое время публикации результата. Определение точки без результата остаётся в дизайне. Старые ответы без новых полей допустимы.
 
 Таблицы: studies, study_identifiers, study_candidates, study_diseases, cohorts, study_results, source_records, runs.
 

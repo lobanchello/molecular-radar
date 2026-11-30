@@ -29,7 +29,7 @@ class StudyCandidate(Base):
     __tablename__ = "study_candidates"
     __table_args__ = (
         CheckConstraint(
-            "role IN ('investigational', 'comparator', 'background')",
+            "role IN ('investigational', 'comparator', 'background', 'unknown')",
             name="role_values",
         ),
     )

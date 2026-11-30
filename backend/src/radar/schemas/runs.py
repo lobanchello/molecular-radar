@@ -2,9 +2,9 @@ from datetime import UTC, date, datetime
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import AwareDatetime, ConfigDict, Field, JsonValue, model_validator
 
-from .common import Count, Country, ReadSchema, Schema
+from .common import Count, Country, NonEmptyStr, ReadSchema, Schema
 from .events import EventKind
 
 RunStatus = Literal["pending", "running", "completed", "partial", "failed"]
@@ -67,6 +67,36 @@ class RunDetail(RunSummary):
     stage: str | None = None
 
 
+class SearchQueryLog(Schema):
+    query: NonEmptyStr
+    country: Country | None = None
+    status: Literal["found", "no_matches", "unavailable", "not_checked"]
+    checked_at: AwareDatetime | None = None
+    records_count: Count | None = None
+    error: str | None = None
+
+    @model_validator(mode="after")
+    def validate_result_count(self) -> Self:
+        if self.status == "found":
+            if self.records_count is None or self.records_count == 0:
+                raise ValueError("Found queries require a positive record count")
+        elif self.status == "no_matches":
+            if self.records_count != 0:
+                raise ValueError("Queries with no matches require a zero record count")
+        elif self.records_count is not None:
+            raise ValueError(
+                "Unavailable or unchecked queries have an unknown record count"
+            )
+        return self
+
+
+class SourceRunDetails(Schema):
+    model_config = ConfigDict(extra="allow")
+    __pydantic_extra__: dict[str, JsonValue] = Field(init=False)
+
+    queries: list[SearchQueryLog] = Field(default_factory=list)
+
+
 class SourceRunRead(ReadSchema):
     id: UUID
     run_id: UUID
@@ -79,4 +109,4 @@ class SourceRunRead(ReadSchema):
     finished_at: datetime | None = None
     records_count: Count
     error: str | None = None
-    details: dict[str, JsonValue] | None = None
+    details: SourceRunDetails | None = None

@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -99,6 +101,23 @@ class StudyRepository(BaseRepository[Study]):
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
 
+    async def get_for_update(self, study_id: UUID) -> Study | None:
+        statement = (
+            select(Study)
+            .where(Study.id == study_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.scalars(statement)).one_or_none()
+
+    async def list_candidate_links(self, study_id: UUID) -> list[StudyCandidate]:
+        statement = (
+            select(StudyCandidate)
+            .where(StudyCandidate.study_id == study_id)
+            .order_by(StudyCandidate.candidate_id, StudyCandidate.role)
+        )
+        return list((await self.session.scalars(statement)).all())
+
     async def link_candidate(
         self, study_id: UUID, candidate_id: UUID, role: str
     ) -> None:
@@ -116,6 +135,21 @@ class StudyRepository(BaseRepository[Study]):
             .on_conflict_do_nothing()
         )
         await self.session.execute(statement)
+
+    async def unlink_candidate(
+        self, study_id: UUID, candidate_id: UUID, role: str
+    ) -> bool:
+        statement = (
+            delete(StudyCandidate)
+            .where(
+                StudyCandidate.study_id == study_id,
+                StudyCandidate.candidate_id == candidate_id,
+                StudyCandidate.role == role,
+            )
+            .returning(StudyCandidate.study_id)
+        )
+        result = await self.session.execute(statement)
+        return result.scalar_one_or_none() is not None
 
     async def get_with_details(self, study_id: UUID) -> Study | None:
         stmt = (
