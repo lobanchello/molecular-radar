@@ -1,0 +1,846 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000090",
+    "dossier_id": "00000000-0000-4000-8000-000000000060",
+    "kind": "low",
+    "version": 1,
+    "created_at": "2025-01-20T09:30:00Z",
+    "inputs": {
+      "population": 350,
+      "eligibility_share": "0.75",
+      "access_share": "0.5",
+      "uptake_share": "0.2",
+      "monthly_dropout_share": "0.02",
+      "launch_year": 2025,
+      "launch_month": 3,
+      "daily_dose": "1",
+      "package_amount": "30",
+      "dose_unit": "условная единица",
+      "net_price": "95",
+      "currency": "RUB",
+      "monthly_new_patients": [
+        0,
+        0,
+        2,
+        3,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "parameter_evidence": {
+        "population": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "eligibility_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "access_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "uptake_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_dropout_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_year": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_month": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "daily_dose": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "package_amount": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "dose_unit": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "net_price": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_new_patients": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        }
+      }
+    },
+    "formula_version": "daily-v1.0-monthly-half-up",
+    "results": {
+      "eligible": 262,
+      "accessible": 131,
+      "unique_patients": 26,
+      "months": [
+        {
+          "month": 1,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 2,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 3,
+          "opening": 0,
+          "new": 2,
+          "discontinued": 0,
+          "closing": 2,
+          "patient_days": 62,
+          "packs": "2.0666666666666666666666666666666666666666666666667",
+          "revenue": "196.33"
+        },
+        {
+          "month": 4,
+          "opening": 2,
+          "new": 3,
+          "discontinued": 0,
+          "closing": 5,
+          "patient_days": 150,
+          "packs": "5",
+          "revenue": "475.00"
+        },
+        {
+          "month": 5,
+          "opening": 5,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 10,
+          "patient_days": 310,
+          "packs": "10.333333333333333333333333333333333333333333333333",
+          "revenue": "981.67"
+        },
+        {
+          "month": 6,
+          "opening": 10,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 15,
+          "patient_days": 450,
+          "packs": "15",
+          "revenue": "1425.00"
+        },
+        {
+          "month": 7,
+          "opening": 15,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 20,
+          "patient_days": 620,
+          "packs": "20.666666666666666666666666666666666666666666666667",
+          "revenue": "1963.33"
+        },
+        {
+          "month": 8,
+          "opening": 20,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 25,
+          "patient_days": 775,
+          "packs": "25.833333333333333333333333333333333333333333333333",
+          "revenue": "2454.17"
+        },
+        {
+          "month": 9,
+          "opening": 25,
+          "new": 1,
+          "discontinued": 0,
+          "closing": 26,
+          "patient_days": 780,
+          "packs": "26",
+          "revenue": "2470.00"
+        },
+        {
+          "month": 10,
+          "opening": 26,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 26,
+          "patient_days": 806,
+          "packs": "26.866666666666666666666666666666666666666666666667",
+          "revenue": "2552.33"
+        },
+        {
+          "month": 11,
+          "opening": 26,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 26,
+          "patient_days": 780,
+          "packs": "26",
+          "revenue": "2470.00"
+        },
+        {
+          "month": 12,
+          "opening": 26,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 26,
+          "patient_days": 806,
+          "packs": "26.866666666666666666666666666666666666666666666667",
+          "revenue": "2552.33"
+        }
+      ],
+      "annual_packs": "184.63333333333333333333333333333333333333333333334",
+      "annual_revenue": "17540.16",
+      "assumptions": [
+        "Calendar year of launch; zero treated patients at January start.",
+        "Daily treatment only; new patients start on first day; dropout at month end; no re-entry.",
+        "Fractional package equivalents; monthly revenue rounded HALF_UP to kopecks, annual revenue sums months.",
+        "Month 9: new patients capped by annual unique-patient limit.",
+        "Month 10: new patients capped by annual unique-patient limit.",
+        "Month 11: new patients capped by annual unique-patient limit.",
+        "Month 12: new patients capped by annual unique-patient limit."
+      ]
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000091",
+    "dossier_id": "00000000-0000-4000-8000-000000000060",
+    "kind": "base",
+    "version": 1,
+    "created_at": "2025-01-20T09:30:00Z",
+    "inputs": {
+      "population": 600,
+      "eligibility_share": "0.75",
+      "access_share": "0.5",
+      "uptake_share": "0.2",
+      "monthly_dropout_share": "0.02",
+      "launch_year": 2025,
+      "launch_month": 3,
+      "daily_dose": "1",
+      "package_amount": "30",
+      "dose_unit": "условная единица",
+      "net_price": "125",
+      "currency": "RUB",
+      "monthly_new_patients": [
+        0,
+        0,
+        2,
+        3,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "parameter_evidence": {
+        "population": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "eligibility_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "access_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "uptake_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_dropout_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_year": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_month": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "daily_dose": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "package_amount": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "dose_unit": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "net_price": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_new_patients": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        }
+      }
+    },
+    "formula_version": "daily-v1.0-monthly-half-up",
+    "results": {
+      "eligible": 450,
+      "accessible": 225,
+      "unique_patients": 45,
+      "months": [
+        {
+          "month": 1,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 2,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 3,
+          "opening": 0,
+          "new": 2,
+          "discontinued": 0,
+          "closing": 2,
+          "patient_days": 62,
+          "packs": "2.0666666666666666666666666666666666666666666666667",
+          "revenue": "258.33"
+        },
+        {
+          "month": 4,
+          "opening": 2,
+          "new": 3,
+          "discontinued": 0,
+          "closing": 5,
+          "patient_days": 150,
+          "packs": "5",
+          "revenue": "625.00"
+        },
+        {
+          "month": 5,
+          "opening": 5,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 10,
+          "patient_days": 310,
+          "packs": "10.333333333333333333333333333333333333333333333333",
+          "revenue": "1291.67"
+        },
+        {
+          "month": 6,
+          "opening": 10,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 15,
+          "patient_days": 450,
+          "packs": "15",
+          "revenue": "1875.00"
+        },
+        {
+          "month": 7,
+          "opening": 15,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 20,
+          "patient_days": 620,
+          "packs": "20.666666666666666666666666666666666666666666666667",
+          "revenue": "2583.33"
+        },
+        {
+          "month": 8,
+          "opening": 20,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 25,
+          "patient_days": 775,
+          "packs": "25.833333333333333333333333333333333333333333333333",
+          "revenue": "3229.17"
+        },
+        {
+          "month": 9,
+          "opening": 25,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 30,
+          "patient_days": 900,
+          "packs": "30",
+          "revenue": "3750.00"
+        },
+        {
+          "month": 10,
+          "opening": 30,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 35,
+          "patient_days": 1085,
+          "packs": "36.166666666666666666666666666666666666666666666667",
+          "revenue": "4520.83"
+        },
+        {
+          "month": 11,
+          "opening": 35,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 40,
+          "patient_days": 1200,
+          "packs": "40",
+          "revenue": "5000.00"
+        },
+        {
+          "month": 12,
+          "opening": 40,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 45,
+          "patient_days": 1395,
+          "packs": "46.5",
+          "revenue": "5812.50"
+        }
+      ],
+      "annual_packs": "231.56666666666666666666666666666666666666666666667",
+      "annual_revenue": "28945.83",
+      "assumptions": [
+        "Calendar year of launch; zero treated patients at January start.",
+        "Daily treatment only; new patients start on first day; dropout at month end; no re-entry.",
+        "Fractional package equivalents; monthly revenue rounded HALF_UP to kopecks, annual revenue sums months."
+      ]
+    }
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000092",
+    "dossier_id": "00000000-0000-4000-8000-000000000060",
+    "kind": "high",
+    "version": 1,
+    "created_at": "2025-01-20T09:30:00Z",
+    "inputs": {
+      "population": 900,
+      "eligibility_share": "0.75",
+      "access_share": "0.5",
+      "uptake_share": "0.2",
+      "monthly_dropout_share": "0.02",
+      "launch_year": 2025,
+      "launch_month": 3,
+      "daily_dose": "1",
+      "package_amount": "30",
+      "dose_unit": "условная единица",
+      "net_price": "170",
+      "currency": "RUB",
+      "monthly_new_patients": [
+        0,
+        0,
+        2,
+        3,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5,
+        5
+      ],
+      "parameter_evidence": {
+        "population": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "eligibility_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "access_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "uptake_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_dropout_share": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_year": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "launch_month": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "daily_dose": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "package_amount": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "dose_unit": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "net_price": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        },
+        "monthly_new_patients": {
+          "source_record_id": null,
+          "assumption": "Иллюстративный параметр для демонстрации интерфейса.",
+          "date": "2025-01-20",
+          "range": null,
+          "responsible": "Демонстрация",
+          "unit": "параметр модели",
+          "denominator": "группа предыдущего этапа"
+        }
+      }
+    },
+    "formula_version": "daily-v1.0-monthly-half-up",
+    "results": {
+      "eligible": 675,
+      "accessible": 337,
+      "unique_patients": 45,
+      "months": [
+        {
+          "month": 1,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 2,
+          "opening": 0,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 0,
+          "patient_days": 0,
+          "packs": "0",
+          "revenue": "0.00"
+        },
+        {
+          "month": 3,
+          "opening": 0,
+          "new": 2,
+          "discontinued": 0,
+          "closing": 2,
+          "patient_days": 62,
+          "packs": "2.0666666666666666666666666666666666666666666666667",
+          "revenue": "351.33"
+        },
+        {
+          "month": 4,
+          "opening": 2,
+          "new": 3,
+          "discontinued": 0,
+          "closing": 5,
+          "patient_days": 150,
+          "packs": "5",
+          "revenue": "850.00"
+        },
+        {
+          "month": 5,
+          "opening": 5,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 10,
+          "patient_days": 310,
+          "packs": "10.333333333333333333333333333333333333333333333333",
+          "revenue": "1756.67"
+        },
+        {
+          "month": 6,
+          "opening": 10,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 15,
+          "patient_days": 450,
+          "packs": "15",
+          "revenue": "2550.00"
+        },
+        {
+          "month": 7,
+          "opening": 15,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 20,
+          "patient_days": 620,
+          "packs": "20.666666666666666666666666666666666666666666666667",
+          "revenue": "3513.33"
+        },
+        {
+          "month": 8,
+          "opening": 20,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 25,
+          "patient_days": 775,
+          "packs": "25.833333333333333333333333333333333333333333333333",
+          "revenue": "4391.67"
+        },
+        {
+          "month": 9,
+          "opening": 25,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 30,
+          "patient_days": 900,
+          "packs": "30",
+          "revenue": "5100.00"
+        },
+        {
+          "month": 10,
+          "opening": 30,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 35,
+          "patient_days": 1085,
+          "packs": "36.166666666666666666666666666666666666666666666667",
+          "revenue": "6148.33"
+        },
+        {
+          "month": 11,
+          "opening": 35,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 40,
+          "patient_days": 1200,
+          "packs": "40",
+          "revenue": "6800.00"
+        },
+        {
+          "month": 12,
+          "opening": 40,
+          "new": 5,
+          "discontinued": 0,
+          "closing": 45,
+          "patient_days": 1395,
+          "packs": "46.5",
+          "revenue": "7905.00"
+        }
+      ],
+      "annual_packs": "231.56666666666666666666666666666666666666666666667",
+      "annual_revenue": "39366.33",
+      "assumptions": [
+        "Calendar year of launch; zero treated patients at January start.",
+        "Daily treatment only; new patients start on first day; dropout at month end; no re-entry.",
+        "Fractional package equivalents; monthly revenue rounded HALF_UP to kopecks, annual revenue sums months."
+      ]
+    }
+  }
+]

@@ -1,0 +1,153 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import { api, type Page } from '../../api/client'
+import {
+  displayDate, formatError, listAll, ready, runPath, runStatuses, snapshotKinds,
+  type DiseaseOption, type RunDetail, type RunSummary, type Snapshot,
+} from '../../api/monitoring'
+
+const runs = ref<RunSummary[]>([])
+const snapshots = ref<Snapshot[]>([])
+const diseaseNames = ref<Record<string, string>>({})
+const backend = ref<'loading' | 'ok' | 'unavailable'>('loading')
+const loading = ref(true)
+const failures = ref<string[]>([])
+const selected = ref('')
+const detail = ref<RunDetail>()
+const detailError = ref('')
+const request = new AbortController()
+
+async function load() {
+  const signal = request.signal
+  const health = api<{ status: string; database: string }>('/health/', { signal })
+    .then((result) => { backend.value = result.status === 'ok' && result.database === 'ok' ? 'ok' : 'unavailable' })
+    .catch(() => { if (!signal.aborted) backend.value = 'unavailable' })
+  await Promise.all([
+    health,
+    api<Page<RunSummary>>('/runs', { query: { limit: 8, offset: 0 }, signal })
+      .then((page) => {
+        runs.value = page.items
+        selected.value = runs.value.find((run) => ready(run.status))?.id ?? ''
+      }).catch((cause: unknown) => { if (!signal.aborted) failures.value.push('Выпуски: ' + formatError(cause)) }),
+    api<Page<Snapshot>>('/snapshots', { query: { limit: 6, offset: 0 }, signal })
+      .then((page) => { snapshots.value = page.items })
+      .catch((cause: unknown) => { if (!signal.aborted) failures.value.push('Срезы: ' + formatError(cause)) }),
+    listAll<DiseaseOption>('/diseases', {}, signal)
+      .then((entries) => { diseaseNames.value = Object.fromEntries(entries.map((entry) => [entry.id, entry.name])) })
+      .catch((cause: unknown) => { if (!signal.aborted) failures.value.push('Справочник заболеваний: ' + formatError(cause)) }),
+  ])
+  loading.value = false
+}
+
+watch(selected, async (id, _old, clean) => {
+  detail.value = undefined
+  detailError.value = ''
+  if (!id) return
+  const controller = new AbortController()
+  clean(() => controller.abort())
+  try {
+    detail.value = await api<RunDetail>(runPath(id), { signal: controller.signal })
+  } catch (cause) {
+    if (!controller.signal.aborted) detailError.value = formatError(cause)
+  }
+})
+onMounted(load)
+onUnmounted(() => request.abort())
+
+const metrics = [
+  { key: 'candidates_count', label: 'Кандидаты' },
+  { key: 'events_count', label: 'События' },
+  { key: 'records_after', label: 'Обработанные записи' },
+]
+function count(key: string) {
+  const figure = detail.value?.statistics[key]
+  return typeof figure === 'number' ? figure.toLocaleString('ru-RU') : '—'
+}
+</script>
+
+<template>
+  <header class="page-head">
+    <div>
+      <h1>Радар перспективных лекарственных молекул</h1>
+      <p class="muted">Клинические и регуляторные события по информационным срезам.</p>
+    </div>
+    <RouterLink class="primary" to="/search">Новый запуск</RouterLink>
+  </header>
+
+  <section class="panel" aria-labelledby="dashboard-overview">
+    <div class="toolbar">
+      <h2 id="dashboard-overview">Обзор выпуска</h2>
+      <span class="badge" :data-status="backend === 'ok' ? 'completed' : backend === 'unavailable' ? 'failed' : 'pending'" role="status">
+        {{ backend === 'ok' ? 'Сервер доступен' : backend === 'unavailable' ? 'Сервер недоступен' : 'Проверяем сервер…' }}
+      </span>
+    </div>
+    <div v-if="runs.some((run) => ready(run.status))" class="fields">
+      <label>Выбранный выпуск
+        <select v-model="selected">
+          <option v-for="run in runs.filter((item) => ready(item.status))" :key="run.id" :value="run.id">
+            {{ diseaseNames[run.disease_id] || run.disease_id }} · {{ displayDate(run.as_of) }} · {{ runStatuses[run.status] }}
+          </option>
+        </select>
+      </label>
+    </div>
+    <p v-else class="muted">{{ loading ? 'Загружаем выпуски…' : 'Готовых выпусков пока нет.' }}</p>
+    <p v-if="detailError" class="notice" role="alert">{{ detailError }}</p>
+    <div class="monitor-stats">
+      <div v-for="metric in metrics" :key="metric.key" class="monitor-stat">
+        <span class="muted">{{ metric.label }}</span>
+        <strong>{{ count(metric.key) }}</strong>
+      </div>
+    </div>
+    <div class="toolbar">
+      <RouterLink v-if="selected" :to="runPath(selected, '/results')">Открыть выпуск</RouterLink>
+      <RouterLink to="/dossiers">Перейти к досье</RouterLink>
+    </div>
+  </section>
+
+  <p v-for="failure in failures" :key="failure" class="notice" role="alert">{{ failure }}</p>
+  <div class="monitor-dashboard-grid">
+    <section class="panel">
+      <h2>Последние запуски</h2>
+      <p v-if="!runs.length" class="muted">{{ loading ? 'Загружаем…' : 'Запуски отсутствуют.' }}</p>
+      <div v-else class="table-wrap">
+        <table>
+          <thead><tr><th>Заболевание</th><th>Дата среза</th><th>Статус</th></tr></thead>
+          <tbody>
+            <tr v-for="run in runs" :key="run.id">
+              <td><RouterLink :to="runPath(run.id)">{{ diseaseNames[run.disease_id] || 'Запуск ' + run.id.slice(0, 8) }}</RouterLink></td>
+              <td>{{ displayDate(run.as_of) }}</td>
+              <td><span class="badge" :data-status="run.status">{{ runStatuses[run.status] }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Последние срезы</h2>
+      <p v-if="!snapshots.length" class="muted">{{ loading ? 'Загружаем…' : 'Срезы отсутствуют.' }}</p>
+      <div v-else class="table-wrap">
+        <table>
+          <thead><tr><th>Дата</th><th>Тип</th><th>Записи</th></tr></thead>
+          <tbody>
+            <tr v-for="snapshot in snapshots" :key="snapshot.id">
+              <td>{{ displayDate(snapshot.as_of) }}</td>
+              <td>{{ snapshotKinds[snapshot.kind] }}</td>
+              <td>{{ snapshot.record_count }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <RouterLink to="/snapshots/compare">Сравнить срезы</RouterLink>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.monitor-stats,.monitor-dashboard-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin:1rem 0; }
+.monitor-dashboard-grid { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
+.monitor-stat { display:grid; gap:.3rem; padding:1rem; border:1px solid var(--line,#dce1e8); border-radius:.65rem; }
+.monitor-stat strong { font-size:1.8rem; }
+@media(max-width:820px) { .monitor-dashboard-grid { grid-template-columns:1fr; } }
+@media(max-width:520px) { .monitor-stats { grid-template-columns:1fr; } }
+</style>
