@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Annotated, Generic, TypeVar
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,7 +10,6 @@ NonNegativeDecimal = Annotated[Decimal, Field(ge=0)]
 PositiveDecimal = Annotated[Decimal, Field(gt=0)]
 Share = Annotated[Decimal, Field(ge=0, le=1)]
 Country = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
-T = TypeVar("T")
 
 
 class Schema(BaseModel):
@@ -26,7 +25,7 @@ class Pagination(Schema):
     offset: Count = 0
 
 
-class Page(Pagination, Generic[T]):
+class Page[T](Pagination):
     items: list[T]
     total: Count
 

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from radar.api.exception_handlers import register_exception_handlers
 from radar.api.health import router as health_router
 from radar.core.config import settings
 from radar.db.session import engine
@@ -25,6 +26,8 @@ app = FastAPI(
     debug=settings.debug,
     lifespan=lifespan,
 )
+
+register_exception_handlers(app)
 
 app.add_middleware(
     CORSMiddleware,
