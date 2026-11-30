@@ -69,7 +69,8 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `id` | `UUID` | PK, DEFAULT `gen_random_uuid()` | Внутренний идентификатор |
 | `name` | `TEXT` | NN | Название на русском |
 | `name_en` | `TEXT` | NN | Название на английском |
-| `aliases` | `JSONB` | NN DEFAULT [] | Массив объектов {name, language} |
+| `aliases` | `JSONB` | NN DEFAULT [] | Синонимы и их доказательства |
+| `related_terms` | `JSONB` | NN DEFAULT [] | Связанные поисковые термины |
 | `subtype` | `TEXT` | — | Подтип, свободный справочник (не фиксированный enum) |
 | `search_queries` | `JSONB` | NN DEFAULT {} | Объект источник → выражение |
 | `version` | `INTEGER` | NN DEFAULT 1; >0 | Версия словаря |
@@ -86,7 +87,9 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 }
 ```
 
-Словарь сохраняется в `runs.parameters` вместе с версией. При изменении словаря `version` увеличивается атомарно; PATCH проверяет `expected_version`. Переданные массивы и объекты заменяются целиком (см. API-контракт).
+Алиас содержит `name`, `language`, `kind` (`synonym`, `abbreviation`, `transliteration`), `verified`, `requires_review` и необязательные `source_record_id`, `source_url`. Старый объект из двух полей допустим. У связанного термина есть `name`, `kind` (`gene`, `enzyme`, `organ`, `molecule`, `other`), непустой `relation`, необязательный `language` и те же признаки проверки и доказательства. Для подтверждения нужен источник. Связанный термин помогает поиску и сам по себе не подтверждает релевантность.
+
+Словарь с `related_terms` сохраняется в `runs.parameters` вместе с версией. При изменении словаря `version` увеличивается атомарно; PATCH проверяет `expected_version`. Переданные массивы и объекты заменяются целиком (см. API-контракт).
 
 <a id="candidates"></a>
 #### 2. `candidates` — Молекулы и продукты
@@ -97,12 +100,14 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `name` | `TEXT` | NN | Каноническое название |
 | `product_type` | `TEXT` | NN | small_molecule, biologic, cell, gene, other, unknown |
 | `targets` | `JSONB` | — | Массив строк мишеней |
+| `products` | `JSONB` | NN DEFAULT [] | Варианты препарата одного вещества |
+| `classification_codes` | `JSONB` | NN DEFAULT [] | Коды вещества или конкретного варианта |
 | `mechanism_of_action` | `TEXT` | — | Механизм действия |
 | `developers` | `TEXT[]` | — | Организации-разработчики |
 | `technology` | `JSONB` | — | Форма, получение, оборудование, контроль, хранение, перенос, ограничения |
 | `created_at` | `TIMESTAMPTZ` | NN DEFAULT now() | Создание |
 
-**Правила:** Коды и альтернативные названия — в candidate_aliases, не дублировать. Название не уникально глобально. Индекс lower(name).
+**Правила:** Название не уникально глобально. Индекс lower(name). Вариант продукта содержит уникальный стабильный `key`, `name`, необязательные `dosage_form`, `release_type`, `route`, массив `aliases`, признак `verified` и подтверждающие `source_record_id` или `source_url`. Код содержит `system`, `code`, необязательные `jurisdiction`, `product_key` и те же поля подтверждения. Уникальна комбинация этих четырёх полей. Подтверждённые торговые названия также индексируются в `candidate_aliases`. Совпадение кода или алиаса требует проверки перед объединением.
 
 <a id="candidate_aliases"></a>
 #### 3. `candidate_aliases` — Названия и коды
@@ -113,7 +118,7 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `candidate_id` | `UUID` | NN FK candidates | Кандидат |
 | `alias` | `TEXT` | NN | Исходное обозначение |
 | `normalized_alias` | `TEXT` | NN | Нормализованное обозначение |
-| `kind` | `TEXT` | NN | inn, code, trade, synonym, other |
+| `kind` | `TEXT` | NN | inn, code, trade, synonym, other, local_name, transliteration |
 | `language` | `TEXT` | — | Язык |
 | `source_record_id` | `UUID` | FK source_records | Подтверждение |
 
@@ -129,14 +134,21 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `sponsor` | `TEXT` | — | Спонсор |
 | `phase` | `TEXT` | — | Исходная фаза, включая I/II и II/III |
 | `phase_tags` | `TEXT[]` | — | Нормализованные фазы I, II, III, IV, early_I, NA |
-| `design` | `JSONB` | — | Дизайн, контроль, фоновая терапия, группы |
+| `design` | `JSONB` | — | Тип и детали дизайна, группы, вмешательства, точки и наблюдения статусов |
 | `status` | `TEXT` | — | Нормализованный статус |
 | `countries` | `TEXT[]` | — | ISO 3166-1 alpha-2 |
 | `start_date` | `DATE` | — | Начало |
 | `completion_date` | `DATE` | — | Завершение |
 | `enrollment` | `INTEGER` | — | >=0; численность |
 
-**Правила:** Индекс (protocol_number, sponsor), не UNIQUE. Внешние ID — в study_identifiers. Даты с неполной точностью хранить также в design.date_precision; не выдумывать день.
+**Правила:** Индекс (protocol_number, sponsor), не UNIQUE. Внешние ID — в study_identifiers. Даты с неполной точностью хранить также в `design.date_precision`.
+
+- `design` сохраняет старые ключи и поддерживает `study_type`, `randomization`, `masking`, типы дат и набора, флаг `status_conflict` и массивы ниже.
+- `arms` содержит группы со стабильными уникальными ключами, именем, типом, описанием и источником.
+- `interventions` содержит кандидата, необязательный ключ продукта, имя, тип терапии, роль, тип компаратора, ключи групп, описание и источник. Пустой список групп означает неизвестную привязку.
+- `endpoints` содержит стабильный ключ, исходную формулировку, уровень, срок, единицу, теги, критерии ответа и источник. Существенное изменение определения требует нового ключа или версии.
+- `status_observations` хранит отдельные наблюдения с доказательством, исходным и нормализованным статусами, уровнем исследования или площадки, сведениями о датах и статусом результатов.
+- Сервис проверяет ссылки внутри JSONB, в том числе принадлежность группы, продукта, точки и записи-источника. Проекция ролей в `study_candidates` обновляется в той же транзакции.
 
 <a id="study_identifiers"></a>
 #### 5. `study_identifiers` — Идентификаторы реестров
@@ -180,7 +192,9 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `cohort_id` | `UUID` | FK cohorts | Когорта исследования |
 | `source_record_id` | `UUID` | NN FK source_records | Источник результата |
 | `endpoint` | `TEXT` | NN | Определение исхода |
-| `endpoint_type` | `TEXT` | NN | primary, secondary, safety, other |
+| `endpoint_type` | `TEXT` | NN | primary, secondary, safety, other, exploratory |
+| `endpoint_key` | `TEXT` | — | Стабильный ключ точки в дизайне исследования |
+| `published_at` | `TIMESTAMPTZ` | — | Подтверждённое время публикации результата |
 | `followup` | `TEXT` | — | Срок наблюдения |
 | `arm` | `TEXT` | NN | Группа лечения или контроля |
 | `sample_size` | `INTEGER` | — | >=0; анализируемая группа |
@@ -188,7 +202,7 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `unit` | `TEXT` | — | Единица |
 | `statistics` | `JSONB` | — | CI, p-value, мера эффекта, текстовый результат |
 
-**Правила:** value требует unit; cohort_id должен принадлежать study_id (проверка сервиса). Не объединять результаты разных групп, сроков и исходов.
+**Правила:** value требует unit; cohort_id должен принадлежать study_id (проверка сервиса). Не объединять результаты разных групп, сроков и исходов. `safety` остаётся допустимым для сохранённых результатов. Для новых точек безопасность передаётся тегом. При неточной дате публикации сохранить исходную дату и точность в `statistics`; время публикации оставить пустым.
 
 <a id="events"></a>
 #### 8. `events` — Значимые события
@@ -290,7 +304,7 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 | `error` | `TEXT` | — | Причина ошибки |
 | `details` | `JSONB` | NN DEFAULT {} | Запрос, статистика, ограничения |
 
-**Правила:** UQ(run_id, source_id); повторные попытки хранить в details; finished_at >= started_at.
+**Правила:** UQ(run_id, source_id); повторные попытки хранить в details; finished_at >= started_at. Необязательный `details.queries` хранит запрос, охват, статус, дату проверки, число записей и ошибку. Ноль относится только к успешному поиску без совпадений; недоступность и отсутствие проверки дают неизвестное количество.
 
 <a id="snapshots"></a>
 #### 13. `snapshots` — Информационные срезы
@@ -446,7 +460,7 @@ PK — первичный ключ; FK — внешний ключ; NN — NOT N
 |---|---|---|---|
 | `study_id` | `UUID` | PK FK studies | Исследование |
 | `candidate_id` | `UUID` | PK FK candidates | Препарат |
-| `role` | `TEXT` | PK | investigational, comparator, background |
+| `role` | `TEXT` | PK | investigational, comparator, background, unknown |
 
 **Правила:** Составной первичный ключ из всех полей, отмеченных PK; отдельный id не нужен.
 

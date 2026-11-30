@@ -1,16 +1,13 @@
 from collections.abc import Sequence
-from typing import Generic, TypeVar
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.base import Base
 
-Entity = TypeVar("Entity", bound=Base)
 
-
-class BaseRepository(Generic[Entity]):
+class BaseRepository[Entity: Base]:
     def __init__(self, session: AsyncSession, model: type[Entity]) -> None:
         self.session = session
         self.model = model
@@ -31,8 +28,6 @@ class BaseRepository(Generic[Entity]):
     async def refresh(self, entity: Entity) -> Entity:
         await self.session.refresh(entity)
         return entity
-
-    from sqlalchemy import Select
 
     async def _paginate(
         self,

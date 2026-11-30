@@ -16,6 +16,7 @@ class DiseaseRepository(BaseRepository[Disease]):
             "name_en",
             "subtype",
             "aliases",
+            "related_terms",
             "search_queries",
             "checked_at",
         }

@@ -1,15 +1,35 @@
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from .common import NonEmptyStr, Schema, Version
 
 
-class DiseaseAlias(Schema):
+class DiseaseTerm(Schema):
     name: NonEmptyStr
+    verified: bool = False
+    requires_review: bool = True
+    source_record_id: UUID | None = None
+    source_url: AnyHttpUrl | None = None
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> Self:
+        if self.verified and self.source_record_id is None and self.source_url is None:
+            raise ValueError("A verified disease term requires an evidence source")
+        return self
+
+
+class DiseaseAlias(DiseaseTerm):
     language: str = Field(pattern=r"^[a-z]{2,3}$")
+    kind: Literal["synonym", "abbreviation", "transliteration"] = "synonym"
+
+
+class DiseaseRelatedTerm(DiseaseTerm):
+    kind: Literal["gene", "enzyme", "organ", "molecule", "other"]
+    relation: NonEmptyStr
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
 
 
 class DiseaseCreate(Schema):
@@ -17,6 +37,7 @@ class DiseaseCreate(Schema):
     name_en: NonEmptyStr
     subtype: NonEmptyStr | None = None
     aliases: list[DiseaseAlias] = Field(default_factory=list)
+    related_terms: list[DiseaseRelatedTerm] = Field(default_factory=list)
     search_queries: dict[NonEmptyStr, list[NonEmptyStr]] = Field(default_factory=dict)
     checked_at: datetime | None = None
 
@@ -27,6 +48,7 @@ class DiseaseUpdate(Schema):
     name_en: NonEmptyStr | None = None
     subtype: NonEmptyStr | None = None
     aliases: list[DiseaseAlias] | None = None
+    related_terms: list[DiseaseRelatedTerm] = Field(default_factory=list)
     search_queries: dict[NonEmptyStr, list[NonEmptyStr]] | None = None
     checked_at: datetime | None = None
 
