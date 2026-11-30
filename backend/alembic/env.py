@@ -1,11 +1,11 @@
-import os
-
-from alembic import context
-from radar.db.models import Base
 from sqlalchemy import create_engine, pool
 from sqlalchemy.engine import make_url
 
-database_url = os.environ.get("DATABASE_URL")
+from alembic import context
+from radar.core.config import settings
+from radar.db.models import Base
+
+database_url = settings.database_url
 if not database_url:
     raise RuntimeError("Set DATABASE_URL to the PostgreSQL database to migrate.")
 

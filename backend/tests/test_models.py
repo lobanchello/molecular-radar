@@ -1,8 +1,9 @@
 import pytest
-from radar.db.models import Base
 from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateIndex, CreateTable
+
+from radar.db.models import Base
 
 TABLES = {
     "diseases",
@@ -103,4 +104,7 @@ def test_representative_checks():
 def test_completed_run_requires_a_saved_result():
     table = Base.metadata.tables["runs"]
     ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
-    assert "status <> 'completed' OR (result IS NOT NULL AND result <> 'null'::jsonb)" in ddl
+    assert (
+        "status <> 'completed' OR (result IS NOT NULL AND result <> 'null'::jsonb)"
+        in ddl
+    )
