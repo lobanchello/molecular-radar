@@ -1,0 +1,99 @@
+from datetime import date, datetime
+from typing import Literal, Self
+from uuid import UUID
+
+from pydantic import Field, JsonValue, model_validator
+
+from .common import (
+    Count,
+    NonEmptyStr,
+    NonNegativeDecimal,
+    PositiveDecimal,
+    ReadSchema,
+    Schema,
+    Share,
+    Version,
+)
+from .dossiers import ActorReason
+
+ScenarioKind = Literal["low", "base", "high"]
+
+
+class ParameterEvidence(Schema):
+    source_record_id: UUID | None = None
+    assumption: NonEmptyStr | None = None
+    date: date
+    range: JsonValue
+    responsible: NonEmptyStr
+    unit: NonEmptyStr
+    denominator: NonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> Self:
+        if self.source_record_id is None and self.assumption is None:
+            raise ValueError("Source or assumption required")
+        return self
+
+
+class MarketInputs(Schema):
+    population: Count
+    eligibility_share: Share
+    access_share: Share
+    uptake_share: Share
+    monthly_dropout_share: Share
+    launch_year: int = Field(ge=1, le=9999)
+    launch_month: int = Field(ge=1, le=12)
+    daily_dose: PositiveDecimal
+    package_amount: PositiveDecimal
+    dose_unit: NonEmptyStr
+    net_price: NonNegativeDecimal
+    currency: Literal["RUB"]
+    monthly_new_patients: list[Count] = Field(min_length=12, max_length=12)
+    parameter_evidence: dict[str, ParameterEvidence]
+
+
+class CalculateRequest(Schema):
+    dossier_id: UUID
+    kind: ScenarioKind
+    inputs: MarketInputs
+
+
+class ScenarioPatch(ActorReason):
+    inputs: MarketInputs
+
+
+class MonthResult(Schema):
+    month: int = Field(ge=1, le=12)
+    opening: Count
+    new: Count
+    discontinued: Count
+    closing: Count
+    patient_days: Count
+    packs: NonNegativeDecimal
+    revenue: NonNegativeDecimal
+
+
+class MarketResults(Schema):
+    eligible: Count
+    accessible: Count
+    unique_patients: Count
+    months: list[MonthResult] = Field(min_length=12, max_length=12)
+    annual_packs: NonNegativeDecimal
+    annual_revenue: NonNegativeDecimal
+    assumptions: list[str]
+
+
+class CalculationResult(Schema):
+    formula_version: NonEmptyStr
+    results: MarketResults
+
+
+class ScenarioRead(ReadSchema):
+    id: UUID
+    dossier_id: UUID
+    kind: ScenarioKind
+    version: Version
+    inputs: MarketInputs
+    formula_version: str
+    results: MarketResults
+    created_at: datetime
