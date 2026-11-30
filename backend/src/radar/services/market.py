@@ -1,0 +1,127 @@
+from radar.core.exceptions.claims import EvidenceNotInSnapshotError
+from radar.core.exceptions.dossiers import DossierNotFoundError
+from radar.core.exceptions.market import (
+    InvalidMarketInputsError,
+    ScenarioNotFoundError,
+    ScenarioVersionConflictError,
+)
+from radar.db.models import MarketScenario
+from radar.market.calculator import calculate
+from radar.repositories.dossiers import DossierRepository
+from radar.repositories.market import MarketScenarioRepository
+from radar.repositories.snapshots import SnapshotRepository
+from radar.schemas.market import (
+    CalculateRequest,
+    MarketInputs,
+    ScenarioPatch,
+    ScenarioRead,
+)
+
+from ._common import operation, page, require
+from .reviews import ReviewService
+
+
+class MarketService:
+    def __init__(self, session):
+        self.session = session
+        self.market = MarketScenarioRepository(session)
+        self.dossiers = DossierRepository(session)
+        self.snapshots = SnapshotRepository(session)
+        self.reviews = ReviewService(session)
+
+    async def _validate_inputs(self, dossier, inputs):
+        cohort = dossier.content.get("target_cohort")
+        if (
+            not dossier.cohort_id
+            or not isinstance(cohort, dict)
+            or cohort.get("kind") != "russian_target"
+            or str(cohort.get("disease_id")) != str(dossier.disease_id)
+            or str(cohort.get("id")) != str(dossier.cohort_id)
+        ):
+            raise InvalidMarketInputsError(
+                "Dossier requires a saved Russian target cohort."
+            )
+        # Evidence for numerical and dimensional assumptions, not for constant RUB itself.
+        required = set(MarketInputs.model_fields) - {"parameter_evidence", "currency"}
+        if not required <= inputs.parameter_evidence.keys():
+            raise InvalidMarketInputsError("Parameter evidence is incomplete.")
+        for key, e in inputs.parameter_evidence.items():
+            if key.endswith("_share") and not e.denominator:
+                raise InvalidMarketInputsError("Shares require a denominator.")
+            if e.source_record_id and not await self.snapshots.contains_record(
+                dossier.snapshot_id, e.source_record_id
+            ):
+                raise EvidenceNotInSnapshotError()
+
+    @operation
+    async def calculate(self, payload: CalculateRequest):
+        dossier = require(
+            await self.dossiers.get_by_id(payload.dossier_id), DossierNotFoundError
+        )
+        await self._validate_inputs(dossier, payload.inputs)
+        return calculate(payload.inputs)
+
+    async def _save(self, dossier, kind, inputs, latest):
+        await self._validate_inputs(dossier, inputs)
+        result = calculate(inputs)
+        row = await self.market.add(
+            MarketScenario(
+                dossier_id=dossier.id,
+                kind=kind,
+                version=latest.version + 1 if latest else 1,
+                inputs=inputs.model_dump(mode="json"),
+                formula_version=result.formula_version,
+                results=result.results.model_dump(mode="json"),
+            )
+        )
+        return ScenarioRead.model_validate(row)
+
+    @operation
+    async def create_scenario(self, payload: CalculateRequest):
+        dossier = require(
+            await self.dossiers.get_for_update(payload.dossier_id), DossierNotFoundError
+        )
+        latest = await self.market.get_latest_version(dossier.id, payload.kind)
+        return await self._save(dossier, payload.kind, payload.inputs, latest)
+
+    @operation
+    async def recalculate(self, scenario_id, payload: ScenarioPatch):
+        old = require(await self.market.get_by_id(scenario_id), ScenarioNotFoundError)
+        dossier = require(
+            await self.dossiers.get_for_update(old.dossier_id), DossierNotFoundError
+        )
+        latest = await self.market.get_latest_version(dossier.id, old.kind)
+        if latest.id != old.id:
+            raise ScenarioVersionConflictError()
+        dto = await self._save(dossier, old.kind, payload.inputs, latest)
+        await self.reviews.record(
+            entity_type="market_scenario",
+            entity_id=dto.id,
+            dossier_id=dossier.id,
+            operation="edit",
+            actor=payload.actor,
+            reason=payload.reason,
+            before=ScenarioRead.model_validate(old).model_dump(mode="json"),
+            after=dto.model_dump(mode="json"),
+        )
+        return dto
+
+    @operation
+    async def get_by_id(self, scenario_id):
+        return ScenarioRead.model_validate(
+            require(await self.market.get_by_id(scenario_id), ScenarioNotFoundError)
+        )
+
+    @operation
+    async def list(self, dossier_id, kind=None, limit=20, offset=0):
+        rows, total = await self.market.list_by_dossier(
+            dossier_id=dossier_id, kind=kind, limit=limit, offset=offset
+        )
+        return page(ScenarioRead, rows, total, limit, offset)
+
+    @operation
+    async def list_versions(self, dossier_id, kind):
+        return [
+            ScenarioRead.model_validate(x)
+            for x in await self.market.list_versions(dossier_id, kind)
+        ]

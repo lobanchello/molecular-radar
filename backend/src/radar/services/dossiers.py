@@ -1,0 +1,392 @@
+from copy import deepcopy
+from uuid import UUID
+
+from radar.core.exceptions.candidates import (
+    CandidateNotFoundError,
+    CandidateNotInRunError,
+)
+from radar.core.exceptions.dossiers import (
+    DossierNotFoundError,
+    DossierPublishedError,
+    InvalidDossierStateError,
+)
+from radar.core.exceptions.studies import CohortMismatchError, CohortNotFoundError
+from radar.db.models import Claim, Dossier
+from radar.repositories.candidates import CandidateRepository
+from radar.repositories.claims import ClaimRepository
+from radar.repositories.dossiers import DossierRepository
+from radar.repositories.studies import StudyRepository
+from radar.schemas.dossiers import (
+    AlternativeRead,
+    ClaimRead,
+    DossierContent,
+    DossierCreate,
+    DossierDetail,
+    DossierPatch,
+    DossierRevision,
+    DossierSummary,
+    PatentRead,
+)
+from radar.schemas.recommendations import RecommendationSummary
+
+from ._common import (
+    by_id,
+    frozen_run,
+    items,
+    operation,
+    page,
+    paginate,
+    require,
+    require_valid,
+    utcnow,
+)
+from .frozen import project
+from .reviews import ReviewService
+
+
+def content_value(content, path):
+    value = content
+    for part in path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+class DossierService:
+    def __init__(self, session):
+        self.session = session
+        self.dossiers = DossierRepository(session)
+        self.claims = ClaimRepository(session)
+        self.candidates = CandidateRepository(session)
+        self.studies = StudyRepository(session)
+        self.reviews = ReviewService(session)
+
+    async def _read(self, row):
+        # Avoid stale loaded relationships: explicitly refresh collection attributes.
+        await self.session.refresh(row, attribute_names=["claims", "recommendations"])
+        return DossierDetail(
+            **DossierSummary.model_validate(row).model_dump(),
+            content=DossierContent.model_validate(row.content),
+            claims=[
+                ClaimRead.model_validate(x)
+                for x in sorted(row.claims, key=lambda x: x.id)
+            ],
+            recommendations=[
+                RecommendationSummary.model_validate(x)
+                for x in sorted(row.recommendations, key=lambda x: x.id)
+            ],
+        )
+
+    @operation
+    async def get_by_id(self, dossier_id):
+        return await self._read(
+            require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
+        )
+
+    @operation
+    async def list(
+        self,
+        candidate_id=None,
+        disease_id=None,
+        snapshot_id=None,
+        status=None,
+        limit=20,
+        offset=0,
+    ):
+        rows, total = await self.dossiers.list(
+            candidate_id=candidate_id,
+            disease_id=disease_id,
+            snapshot_id=snapshot_id,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+        return page(DossierSummary, rows, total, limit, offset)
+
+    async def _validate_cohort(self, cohort_id, disease_id):
+        if cohort_id is None:
+            return None
+        row = require(await self.studies.get_cohort(cohort_id), CohortNotFoundError)
+        if row.disease_id != disease_id or row.kind != "russian_target":
+            raise CohortMismatchError()
+        return row
+
+    def _build_content(self, run_id, result, candidate, cohort=None):
+        from radar.schemas.studies import CohortRead
+
+        cid = str(candidate["id"])
+        studies = [
+            x
+            for x in items(result, "studies")
+            if any(str(y["candidate_id"]) == cid for y in x["candidates"])
+        ]
+        ids = {str(x["id"]) for x in studies}
+        patents = [
+            project(PatentRead, x)
+            for x in items(result, "patents")
+            if cid in list(map(str, x.get("candidate_ids", [])))
+        ]
+        alternatives = [
+            x
+            for x in items(result, "alternatives")
+            if cohort is not None and str(x["cohort_id"]) == str(cohort.id)
+        ]
+        return DossierContent(
+            run_id=run_id,
+            passport=candidate,
+            target_cohort=CohortRead.model_validate(cohort).model_dump(mode="json")
+            if cohort
+            else None,
+            clinical_evidence={
+                "studies": studies,
+                "results": [
+                    x
+                    for x in items(result, "study_results")
+                    if str(x["study_id"]) in ids
+                ],
+            },
+            comparability=None,
+            russian_alternatives={"items": alternatives} if alternatives else None,
+            patent_assessment={"items": patents} if patents else None,
+            technology=candidate.get("technology"),
+            world_context=None,
+            limitations=list(result.get("limitations", []))
+            + ["Missing blocks require expert evidence; absence is not zero."],
+        ).model_dump(mode="json")
+
+    @operation
+    async def create(self, payload: DossierCreate):
+        run, result = await frozen_run(self.session, payload.run_id)
+        require_valid(run.disease_id == payload.disease_id, "Run disease mismatch.")
+        candidate = by_id(
+            items(result, "candidates"), payload.candidate_id, CandidateNotInRunError
+        )
+        require(
+            await self.candidates.get_for_update(payload.candidate_id),
+            CandidateNotFoundError,
+        )
+        cohort = await self._validate_cohort(payload.cohort_id, payload.disease_id)
+        latest = await self.dossiers.get_latest_version(
+            payload.candidate_id, payload.disease_id, run.snapshot_id
+        )
+        row = await self.dossiers.add(
+            Dossier(
+                candidate_id=payload.candidate_id,
+                disease_id=payload.disease_id,
+                cohort_id=payload.cohort_id,
+                snapshot_id=run.snapshot_id,
+                version=(latest.version + 1 if latest else 1),
+                status="draft",
+                content=self._build_content(payload.run_id, result, candidate, cohort),
+            )
+        )
+        return await self._read(row)
+
+    async def _validate_publication(self, row, content):
+        await self.session.refresh(row, attribute_names=["claims"])
+        verified = [c for c in row.claims if c.status == "verified"]
+        require_valid(bool(verified), "Publication requires verified evidence.")
+        require_valid(
+            not any(c.status in {"unverified", "conflicting"} for c in row.claims),
+            "Resolve unverified/conflicting claims first.",
+        )
+        for c in verified:
+            require_valid(
+                content_value(content, c.field_path) == c.value,
+                "Verified claim conflicts with dossier content.",
+            )
+        # Conservative MVP: every populated substantive block needs a verified claim at its root or a descendant.
+        for key in (
+            "passport",
+            "target_cohort",
+            "clinical_evidence",
+            "comparability",
+            "russian_alternatives",
+            "patent_assessment",
+            "technology",
+            "world_context",
+        ):
+            if content.get(key) is not None:
+                require_valid(
+                    any(
+                        c.field_path == key or c.field_path.startswith(key + ".")
+                        for c in verified
+                    ),
+                    f"Missing verified evidence for {key}.",
+                )
+
+    @operation
+    async def update(self, dossier_id, payload: DossierPatch):
+        row = require(
+            await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
+        )
+        if row.status == "published":
+            raise DossierPublishedError()
+        before = DossierSummary.model_validate(row).model_dump(mode="json")
+        before["content"] = deepcopy(row.content)
+        values = {}
+        status = payload.status or row.status
+        if "content" in payload.model_fields_set:
+            content = payload.content.model_dump(mode="json")
+            require_valid(
+                str(content["run_id"]) == str(row.content["run_id"]),
+                "Dossier run cannot change.",
+            )
+            await self.session.refresh(row, attribute_names=["claims"])
+            for c in row.claims:
+                if c.status == "verified":
+                    require_valid(
+                        content_value(content, c.field_path) == c.value,
+                        "Edit conflicts with verified claim.",
+                    )
+            if content != row.content:
+                values["content"] = content
+        if "cohort_id" in payload.model_fields_set:
+            cohort = await self._validate_cohort(payload.cohort_id, row.disease_id)
+            if payload.cohort_id != row.cohort_id:
+                from radar.schemas.studies import CohortRead
+
+                content = deepcopy(values.get("content", row.content))
+                content["target_cohort"] = (
+                    CohortRead.model_validate(cohort).model_dump(mode="json")
+                    if cohort
+                    else None
+                )
+                await self.session.refresh(row, attribute_names=["claims"])
+                require_valid(
+                    all(
+                        c.status != "verified"
+                        or content_value(content, c.field_path) == c.value
+                        for c in row.claims
+                    ),
+                    "Cohort change conflicts with verified claim.",
+                )
+                values.update(cohort_id=payload.cohort_id, content=content)
+        if values:
+            require_valid(
+                payload.status in {None, "draft"},
+                "Edit and review/publish must be separate operations.",
+            )
+            values.update(status="draft", reviewed_at=None, reviewed_by=None)
+        elif status != row.status:
+            if (row.status, status) not in {
+                ("draft", "reviewed"),
+                ("reviewed", "published"),
+            }:
+                raise InvalidDossierStateError()
+            if status == "published":
+                await self._validate_publication(row, row.content)
+            values.update(
+                status=status, reviewed_at=utcnow(), reviewed_by=payload.actor
+            )
+        if values:
+            row = require(
+                await self.dossiers.update(dossier_id, values), DossierPublishedError
+            )
+            after = DossierSummary.model_validate(row).model_dump(mode="json")
+            after["content"] = deepcopy(row.content)
+            await self.reviews.record(
+                entity_type="dossier",
+                entity_id=row.id,
+                dossier_id=row.id,
+                operation="edit",
+                actor=payload.actor,
+                reason=payload.reason,
+                before=before,
+                after=after,
+            )
+        return await self._read(row)
+
+    @operation
+    async def create_revision(self, dossier_id, payload: DossierRevision):
+        old = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
+        # Lock candidate first, then dossier; version group serialized across all revisions.
+        require(
+            await self.candidates.get_for_update(old.candidate_id),
+            CandidateNotFoundError,
+        )
+        old = require(
+            await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
+        )
+        latest = await self.dossiers.get_latest_version(
+            old.candidate_id, old.disease_id, old.snapshot_id
+        )
+        row = await self.dossiers.add(
+            Dossier(
+                candidate_id=old.candidate_id,
+                disease_id=old.disease_id,
+                cohort_id=old.cohort_id,
+                snapshot_id=old.snapshot_id,
+                version=latest.version + 1,
+                status="draft",
+                content=deepcopy(old.content),
+            )
+        )
+        await self.session.refresh(old, attribute_names=["claims"])
+        for claim in old.claims:
+            data = ClaimRead.model_validate(claim).model_dump(
+                exclude={"id", "dossier_id"}
+            )
+            await self.claims.add(Claim(dossier_id=row.id, **data))
+        await self.reviews.record(
+            entity_type="dossier",
+            entity_id=row.id,
+            dossier_id=row.id,
+            operation="edit",
+            actor=payload.actor,
+            reason=payload.reason,
+            before={"revision_of": str(old.id)},
+            after={"version": row.version},
+        )
+        return await self._read(row)
+
+    @operation
+    async def list_revisions(self, dossier_id):
+        row = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
+        return [
+            DossierSummary.model_validate(x)
+            for x in await self.dossiers.list_versions(
+                row.candidate_id, row.disease_id, row.snapshot_id
+            )
+        ]
+
+    async def review(self, dossier_id, actor, reason):
+        return await self.update(
+            dossier_id, DossierPatch(status="reviewed", actor=actor, reason=reason)
+        )
+
+    async def publish(self, dossier_id, actor, reason):
+        return await self.update(
+            dossier_id, DossierPatch(status="published", actor=actor, reason=reason)
+        )
+
+    @operation
+    async def list_patents(self, candidate_id, run_id, limit=20, offset=0):
+        _, r = await frozen_run(self.session, run_id)
+        return paginate(
+            PatentRead,
+            [
+                project(PatentRead, x)
+                for x in items(r, "patents")
+                if str(candidate_id) in list(map(str, x.get("candidate_ids", [])))
+            ],
+            limit,
+            offset,
+        )
+
+    @operation
+    async def list_alternatives(self, dossier_id, limit=20, offset=0):
+        row = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
+        _, r = await frozen_run(self.session, UUID(row.content["run_id"]))
+        return paginate(
+            AlternativeRead,
+            [
+                project(AlternativeRead, x)
+                for x in items(r, "alternatives")
+                if row.cohort_id is not None
+                and str(x["cohort_id"]) == str(row.cohort_id)
+            ],
+            limit,
+            offset,
+        )
