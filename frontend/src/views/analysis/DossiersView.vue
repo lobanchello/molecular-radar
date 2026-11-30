@@ -2,8 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, dossierStatuses, message, shortId, usePage, type Dossier, type DossierStatus, type Schema } from './data'
+import { dateLabel, dossierStatuses, fieldIssues, message, shortId, usePage, type Dossier, type DossierStatus, type Schema } from './data'
 
 const router = useRouter()
 const route = useRoute()
@@ -17,6 +18,7 @@ const status = ref<DossierStatus | ''>('')
 const showCreate = ref(Boolean(run.value && candidate.value && disease.value))
 const saving = ref(false)
 const saveError = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const page = usePage<Schema<'DossierSummary'>>(() => '/dossiers', () => ({
   candidate_id: candidate.value || undefined, disease_id: disease.value || undefined,
   snapshot_id: snapshot.value || undefined, status: status.value || undefined,
@@ -28,6 +30,7 @@ async function create() {
   if (!ready.value) return
   saving.value = true
   saveError.value = ''
+  issues.value = []
   try {
     const dossier = await api<Dossier>('/dossiers', { method: 'POST', body: {
       run_id: run.value.trim(), candidate_id: candidate.value.trim(), disease_id: disease.value.trim(),
@@ -35,6 +38,7 @@ async function create() {
     } })
     await router.push(`/dossiers/${dossier.id}`)
   } catch (cause) {
+    issues.value = fieldIssues(cause)
     saveError.value = message(cause)
   } finally {
     saving.value = false
@@ -55,10 +59,10 @@ onMounted(() => void page.load())
       <h2>Новое досье из выпуска</h2>
       <form @submit.prevent="create">
         <div class="fields">
-          <label>Запуск (ID)<input v-model="run" required></label>
-          <label>Кандидат (ID)<input v-model="candidate" required></label>
-          <label>Заболевание (ID)<input v-model="disease" required></label>
-          <label>Целевая когорта (ID, если есть)<input v-model="cohort"></label>
+          <label>Запуск (ID)<input v-model="run" required><FieldIssue :issues="issues" path="run_id" /></label>
+          <label>Кандидат (ID)<input v-model="candidate" required><FieldIssue :issues="issues" path="candidate_id" /></label>
+          <label>Заболевание (ID)<input v-model="disease" required><FieldIssue :issues="issues" path="disease_id" /></label>
+          <label>Целевая когорта (ID, если есть)<input v-model="cohort"><FieldIssue :issues="issues" path="cohort_id" /></label>
         </div>
         <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
         <button class="primary" :disabled="saving || !ready">{{ saving ? 'Создаём…' : 'Создать черновик' }}</button>

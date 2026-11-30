@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { message, parseJson, safeLink, usePage, type Schema, type Source } from './data'
+import { fieldIssues, message, parseJson, safeLink, usePage, type Schema, type Source } from './data'
 
 const kinds = { registry: 'Реестр', regulator: 'Регулятор', publication: 'Публикации',
   patent: 'Патенты', market: 'Данные рынка', company: 'Компания', other: 'Другое' }
@@ -22,6 +23,7 @@ const importer = ref(false)
 const sourceId = ref('')
 const rawRecords = ref('')
 const importError = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const importPending = ref(false)
 const importResult = ref<Schema<'ImportResult'>>()
 
@@ -37,6 +39,7 @@ async function open(id: string) {
 async function submit() {
   importPending.value = true
   importError.value = ''
+  issues.value = []
   importResult.value = undefined
   try {
     const records = parseJson(rawRecords.value, 'Записи импорта')
@@ -48,7 +51,8 @@ async function submit() {
     importResult.value = await api<Schema<'ImportResult'>>('/imports', {
       method: 'POST', body: { source_id: sourceId.value.trim(), records },
     })
-  } catch (cause) { importError.value = message(cause) }
+  } catch (cause) { issues.value = fieldIssues(cause)
+    importError.value = message(cause) }
   finally { importPending.value = false }
 }
 onMounted(() => void page.load())
@@ -101,10 +105,10 @@ onMounted(() => void page.load())
       <h2>Ручной импорт JSON</h2>
       <p class="muted">В каждой записи укажите external_id, url и content. Импорт загружает исходные записи для последующей обработки.</p>
       <form class="import-form" @submit.prevent="submit">
-        <label>Источник<input v-model="sourceId" list="import-sources" required>
+        <label>Источник<input v-model="sourceId" list="import-sources" required><FieldIssue :issues="issues" path="source_id" />
           <datalist id="import-sources"><option v-for="source in items.filter(item => item.enabled)" :key="source.id" :value="source.id">{{ source.name }}</option></datalist>
         </label>
-        <label>Массив записей JSON<textarea v-model="rawRecords" rows="9" spellcheck="false" required></textarea></label>
+        <label>Массив записей JSON<textarea v-model="rawRecords" rows="9" spellcheck="false" required></textarea><FieldIssue :issues="issues" path="records" /></label>
         <p v-if="importError" class="error notice" role="alert">{{ importError }}</p>
         <p v-if="importResult" class="notice" role="status">Новых записей: {{ importResult.inserted }}. Дубликатов: {{ importResult.duplicates }}.</p>
         <button class="primary" :disabled="importPending">{{ importPending ? 'Импортируем…' : 'Загрузить записи' }}</button>

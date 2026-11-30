@@ -3,10 +3,11 @@ import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, download, type Page } from '../../api/client'
 import EvidenceRecord from './EvidenceRecord.vue'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
 import RecommendationsPanel from './RecommendationsPanel.vue'
 import ValuePreview from './ValuePreview.vue'
-import { claimStatuses, dateLabel, dossierStatuses, message, parseObject, shortId, toJson, usePage,
+import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, parseObject, shortId, toJson, usePage,
   type Dossier, type DossierStatus, type Schema } from './data'
 
 const route = useRoute()
@@ -32,6 +33,7 @@ const actor = ref('')
 const reason = ref('')
 const saving = ref(false)
 const saveError = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const downloadBusy = ref(false)
 const downloadError = ref('')
 const nextStatus = computed<DossierStatus>(() => dossier.value?.status === 'draft' ? 'reviewed' : 'published')
@@ -67,6 +69,7 @@ watch(id, () => {
 function open(mode: typeof editMode.value) {
   editMode.value = mode
   saveError.value = ''
+  issues.value = []
   if (mode === 'content' && dossier.value) {
     for (const key of Object.keys(blockLabels) as BlockKey[]) blocks[key] = toJson(dossier.value.content[key])
     limitations.value = dossier.value.content.limitations.join('\n')
@@ -90,6 +93,7 @@ async function save() {
   const mode = editMode.value
   saving.value = true
   saveError.value = ''
+  issues.value = []
   try {
     const body: Record<string, unknown> = { actor: actor.value.trim(), reason: reason.value.trim() }
     if (mode === 'content') {
@@ -112,7 +116,7 @@ async function save() {
     editMode.value = ''
     if (mode === 'revision') await router.push(`/dossiers/${result.id}`)
     else { dossier.value = result; void alternatives.load(true) }
-  } catch (cause) { if (id.value === current) saveError.value = message(cause) }
+  } catch (cause) { if (id.value === current) { saveError.value = message(cause); issues.value = fieldIssues(cause) } }
   finally { saving.value = false }
 }
 
@@ -156,7 +160,7 @@ async function exportFile(format: 'json' | 'xlsx') {
           <h2>{{ editMode === 'content' ? 'Редактирование досье' : editMode === 'revision' ? 'Новая редакция' : 'Изменение статуса' }}</h2>
           <template v-if="editMode === 'content'">
             <p class="muted">Обновление проверенного досье возвращает его в черновик. Чтобы очистить блок, введите null.</p>
-            <label>Целевая когорта<input v-model="targetCohort" list="dossier-target-cohorts"></label>
+            <label>Целевая когорта<input v-model="targetCohort" list="dossier-target-cohorts"><FieldIssue :issues="issues" path="cohort_id" /></label>
             <datalist id="dossier-target-cohorts"><option v-for="cohort in cohorts" :key="cohort.id" :value="cohort.id">{{ cohort.name }}</option></datalist>
             <p v-if="cohortError" class="muted">Список когорт недоступен: {{ cohortError }}</p>
             <details v-for="(label, key) in blockLabels" :key="key" class="edit-block">
@@ -167,8 +171,8 @@ async function exportFile(format: 'json' | 'xlsx') {
           </template>
           <p v-else-if="editMode === 'status'">Новый статус: {{ dossierStatuses[nextStatus] }}.</p>
           <div class="fields">
-            <label>Автор изменения<input v-model="actor" required></label>
-            <label>Причина<input v-model="reason" required></label>
+            <label>Автор изменения<input v-model="actor" required><FieldIssue :issues="issues" path="actor" /></label>
+            <label>Причина<input v-model="reason" required><FieldIssue :issues="issues" path="reason" /></label>
           </div>
           <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
           <div class="toolbar">

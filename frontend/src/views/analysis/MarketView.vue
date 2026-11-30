@@ -3,8 +3,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, api, download, type Page } from '../../api/client'
 import BarChart from './BarChart.vue'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
+import { dateLabel, fieldIssues, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
 
 const route = useRoute()
 const dossierId = computed(() => String(route.params.dossierId))
@@ -43,6 +44,7 @@ const loading = ref(false)
 const pending = ref(false)
 const loadError = ref('')
 const error = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const comparisonError = ref('')
 const conflict = ref(false)
 const draftChanged = ref(false)
@@ -132,6 +134,7 @@ function fill(scenario?: Scenario) {
     })
   }
   error.value = ''
+  issues.value = []
   draftChanged.value = false
   conflict.value = false
 }
@@ -203,6 +206,7 @@ async function submit() {
   const mode = submitMode.value
   pending.value = true
   error.value = ''
+  issues.value = []
   conflict.value = false
   try {
     const inputs = marketInputs()
@@ -222,7 +226,8 @@ async function submit() {
       await comparison()
       await histories.load(true)
     }
-  } catch (cause) { error.value = message(cause); conflict.value = cause instanceof ApiError && cause.status === 409 }
+  } catch (cause) { issues.value = fieldIssues(cause)
+    error.value = message(cause); conflict.value = cause instanceof ApiError && cause.status === 409 }
   finally { pending.value = false; submitMode.value = 'calculate' }
 }
 
@@ -230,6 +235,7 @@ async function exportFile(format: 'json' | 'xlsx') {
   if (!selected.value) return
   pending.value = true
   error.value = ''
+  issues.value = []
   try { await download('market_scenario', selected.value.id, format) }
   catch (cause) { error.value = message(cause) }
   finally { pending.value = false }
@@ -325,12 +331,14 @@ const charts = computed(() => {
             <label v-for="param in parameters" :key="param.key">
               {{ param.label }}<span v-if="param.share" class="muted">, % от 0 до 100</span>
               <input v-model="values[param.key]" :inputmode="param.inputMode" required>
+              <FieldIssue :issues="issues" :path="param.key" />
             </label>
           </div>
           <h3>Новые пациенты по месяцам</h3>
           <div class="month-inputs">
             <label v-for="(month, index) in monthLabels" :key="month">{{ month }}
               <input v-model="months[index]" inputmode="numeric" required>
+              <FieldIssue :issues="issues" :path="['monthly_new_patients', index]" />
             </label>
           </div>
           <h3>Источники и допущения</h3>

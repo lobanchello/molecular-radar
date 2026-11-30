@@ -3,9 +3,10 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type Page } from '../../api/client'
 import EvidenceRecord from './EvidenceRecord.vue'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
 import ValuePreview from './ValuePreview.vue'
-import { claimStatuses, dateLabel, message, operations, parseJson, shortId, toJson, usePage,
+import { claimStatuses, dateLabel, fieldIssues, message, operations, parseJson, shortId, toJson, usePage,
   type Claim, type ClaimStatus, type Dossier, type Schema } from './data'
 
 const route = useRoute()
@@ -32,6 +33,7 @@ const duplicateRows = duplicates.items
 const evidence = ref<Schema<'SourceRecordSummary'>[]>([])
 const saving = ref(false)
 const saveError = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const duplicateError = ref('')
 const editClaim = ref<Claim | null | undefined>(undefined)
 const rejectProposal = ref<Schema<'DuplicateProposal'>>()
@@ -74,6 +76,7 @@ function showTab(next: typeof tab.value, claimId = '') {
 async function edit(claim: Claim | null) {
   editClaim.value = claim
   saveError.value = ''
+  issues.value = []
   Object.assign(form, { field: claim?.field_path ?? '', value: toJson(claim?.value),
     source: claim?.source_record_id ?? '', excerpt: claim?.excerpt ?? '',
     status: claim?.status ?? 'unverified', reason: '' })
@@ -90,6 +93,7 @@ async function edit(claim: Claim | null) {
 async function save() {
   if (editClaim.value === undefined) return
   saveError.value = ''
+  issues.value = []
   saving.value = true
   try {
     const value = parseJson(form.value, 'Значение утверждения')
@@ -119,7 +123,8 @@ async function save() {
     })
     editClaim.value = undefined
     await claims.load(true)
-  } catch (cause) { saveError.value = message(cause) }
+  } catch (cause) { issues.value = fieldIssues(cause)
+    saveError.value = message(cause) }
   finally { saving.value = false }
 }
 
@@ -163,17 +168,17 @@ async function reject() {
         <form v-if="editClaim !== undefined" class="review-form" @submit.prevent="save">
           <h2>{{ editClaim ? 'Изменение утверждения' : 'Новое утверждение' }}</h2>
           <div class="fields">
-            <label>Поле досье<input v-model="form.field" :readonly="editClaim !== null" placeholder="passport.name" required></label>
+            <label>Поле досье<input v-model="form.field" :readonly="editClaim !== null" placeholder="passport.name" required><FieldIssue :issues="issues" path="field_path" /></label>
             <label>Статус<select v-model="form.status">
               <option v-for="(label, code) in claimStatuses" :key="code" :value="code">{{ label }}</option>
             </select></label>
-            <label>Значение (JSON)<textarea v-model="form.value" rows="3" required></textarea></label>
+            <label>Значение (JSON)<textarea v-model="form.value" rows="3" required></textarea><FieldIssue :issues="issues" path="value" /></label>
             <label>Источник из выпуска<input v-model="form.source" list="dossier-evidence" :required="form.status === 'verified'">
               <datalist id="dossier-evidence"><option v-for="record in evidence" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
             </label>
-            <label>Цитата<textarea v-model="form.excerpt" rows="3" :required="form.status === 'verified'"></textarea></label>
-            <label>Имя автора<input v-model="form.actor" required></label>
-            <label>Причина изменения<input v-model="form.reason" required></label>
+            <label>Цитата<textarea v-model="form.excerpt" rows="3" :required="form.status === 'verified'"></textarea><FieldIssue :issues="issues" path="excerpt" /></label>
+            <label>Имя автора<input v-model="form.actor" required><FieldIssue :issues="issues" path="actor" /></label>
+            <label>Причина изменения<input v-model="form.reason" required><FieldIssue :issues="issues" path="reason" /></label>
           </div>
           <p class="muted">Строку заключайте в двойные кавычки. Для неизвестного значения используйте null.</p>
           <p v-if="editClaim?.status === 'verified'" class="muted">Изменение значения или источника требует повторной проверки.</p>

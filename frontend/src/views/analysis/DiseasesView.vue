@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
 import { ApiError, api, type Page } from '../../api/client'
+import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, message, usePage, type Disease, type Schema, type Source } from './data'
+import { dateLabel, fieldIssues, message, usePage, type Disease, type Schema, type Source } from './data'
 
 type Alias = Schema<'DiseaseAlias'>
 type Term = Schema<'DiseaseRelatedTerm'>
@@ -20,6 +21,7 @@ const sources = ref<Source[]>([])
 const loadingDetails = ref(false)
 const saving = ref(false)
 const formError = ref('')
+const issues = ref<ReturnType<typeof fieldIssues>>([])
 const success = ref('')
 const conflict = ref(false)
 const aliasKinds = { synonym: 'Синоним', abbreviation: 'Сокращение', transliteration: 'Транслитерация' }
@@ -29,6 +31,7 @@ const canSave = computed(() => Boolean(form.value?.name.trim() && form.value.nam
 function edit(disease?: Disease) {
   selected.value = disease
   formError.value = ''
+  issues.value = []
   success.value = ''
   conflict.value = false
   form.value = {
@@ -43,6 +46,7 @@ function edit(disease?: Disease) {
 async function open(id: string) {
   loadingDetails.value = true
   formError.value = ''
+  issues.value = []
   try { edit(await api<Disease>(`/diseases/${id}`)) }
   catch (cause) { formError.value = message(cause) }
   finally { loadingDetails.value = false }
@@ -78,6 +82,7 @@ async function save() {
   if (!draft || !canSave.value) return
   saving.value = true
   formError.value = ''
+  issues.value = []
   success.value = ''
   try {
     const checked_at = draft.checked_at ? `${draft.checked_at}:00Z` : null
@@ -106,6 +111,7 @@ async function save() {
     success.value = `Сохранено. Версия словаря: ${result.version}.`
     await page.load(true)
   } catch (cause) {
+    issues.value = fieldIssues(cause)
     conflict.value = cause instanceof ApiError && cause.status === 409 && Boolean(current)
     formError.value = conflict.value ? 'Словарь изменил другой пользователь. Загрузите актуальную версию, прежде чем продолжать.' : message(cause)
   } finally { saving.value = false }
@@ -151,10 +157,10 @@ onMounted(() => {
       </div>
       <form @submit.prevent="save">
         <div class="fields">
-          <label>Русское название<input v-model="form.name" required></label>
-          <label>Английское название<input v-model="form.name_en" required></label>
-          <label>Подтип<input v-model="form.subtype"></label>
-          <label>Экспертная проверка (UTC)<input v-model="form.checked_at" type="datetime-local"></label>
+          <label>Русское название<input v-model="form.name" required><FieldIssue :issues="issues" path="name" /></label>
+          <label>Английское название<input v-model="form.name_en" required><FieldIssue :issues="issues" path="name_en" /></label>
+          <label>Подтип<input v-model="form.subtype"><FieldIssue :issues="issues" path="subtype" /></label>
+          <label>Экспертная проверка (UTC)<input v-model="form.checked_at" type="datetime-local"><FieldIssue :issues="issues" path="checked_at" /></label>
         </div>
         <div class="term-group">
           <div class="toolbar"><h3>Синонимы и сокращения</h3>

@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { api, type Page } from '../../api/client'
+import { ApiError, api, type Page } from '../../api/client'
 import type { components } from '../../api/openapi'
 
 export type Schema<Name extends keyof components['schemas']> = components['schemas'][Name]
@@ -38,6 +38,10 @@ export function dateLabel(value: string | null | undefined) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)
 }
+export function fieldIssues(error: unknown) {
+  return error instanceof ApiError ? error.details?.fields ?? [] : []
+}
+
 export function message(error: unknown) {
   return error instanceof Error ? error.message : 'Не удалось выполнить запрос.'
 }
