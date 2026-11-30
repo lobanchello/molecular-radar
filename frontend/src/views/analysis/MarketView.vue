@@ -1,0 +1,381 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ApiError, api, download, type Page } from '../../api/client'
+import BarChart from './BarChart.vue'
+import PageNav from './PageNav.vue'
+import { dateLabel, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
+
+const route = useRoute()
+const dossierId = computed(() => String(route.params.dossierId))
+type Kind = Scenario['kind']
+type Inputs = Schema<'MarketInputs-Input'>
+type Evidence = Schema<'ParameterEvidence'>
+type Outcome = Schema<'CalculationResult'>
+type NumericKey = Exclude<keyof Inputs, 'currency' | 'monthly_new_patients' | 'parameter_evidence'>
+const parameters: { key: NumericKey; label: string; inputMode: 'text' | 'numeric' | 'decimal'; share?: boolean }[] = [
+  { key: 'population', label: 'Численность пациентов', inputMode: 'numeric' },
+  { key: 'eligibility_share', label: 'Доля подходящих пациентов', inputMode: 'decimal', share: true },
+  { key: 'access_share', label: 'Доля имеющих доступ', inputMode: 'decimal', share: true },
+  { key: 'uptake_share', label: 'Доля проникновения', inputMode: 'decimal', share: true },
+  { key: 'monthly_dropout_share', label: 'Ежемесячное выбытие', inputMode: 'decimal', share: true },
+  { key: 'launch_year', label: 'Год запуска', inputMode: 'numeric' },
+  { key: 'launch_month', label: 'Месяц запуска (1–12)', inputMode: 'numeric' },
+  { key: 'daily_dose', label: 'Суточная дозировка', inputMode: 'decimal' },
+  { key: 'package_amount', label: 'Количество вещества в упаковке', inputMode: 'decimal' },
+  { key: 'dose_unit', label: 'Единица дозировки и упаковки', inputMode: 'text' },
+  { key: 'net_price', label: 'Чистая цена упаковки, ₽', inputMode: 'decimal' },
+]
+const evidenceParameters = [...parameters, { key: 'monthly_new_patients', label: 'План новых пациентов' } as const]
+const values = reactive(Object.fromEntries(parameters.map(({ key }) => [key, ''])) as Record<NumericKey, string>)
+const months = reactive(Array<string>(12).fill(''))
+const emptyEvidence = () => ({ source_record_id: '', assumption: '', date: '', range: '', responsible: '', unit: '', denominator: '' })
+const evidence = reactive(Object.fromEntries(evidenceParameters.map(({ key }) => [key, emptyEvidence()])) as Record<(typeof evidenceParameters)[number]['key'], ReturnType<typeof emptyEvidence>>)
+const monthLabels = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
+const kinds = Object.keys(scenarioKinds) as Kind[]
+const kind = ref<Kind>('base')
+const latest = reactive<Partial<Record<Kind, Scenario>>>({})
+const selected = ref<Scenario>()
+const outcome = ref<Outcome>()
+const dossier = ref<Dossier>()
+const sourceRecords = ref<Schema<'SourceRecordSummary'>[]>([])
+const loading = ref(false)
+const pending = ref(false)
+const loadError = ref('')
+const error = ref('')
+const comparisonError = ref('')
+const conflict = ref(false)
+const draftChanged = ref(false)
+const actor = ref('')
+const reason = ref('')
+const submitMode = ref<'calculate' | 'save'>('calculate')
+const histories = usePage<Scenario>(() => '/market/scenarios', () => ({ dossier_id: dossierId.value, kind: kind.value }))
+const { items: versions, pending: versionsLoading, error: versionsError, offset, total, limit } = histories
+const activeVersionIsOld = computed(() => selected.value && latest[kind.value] && selected.value.id !== latest[kind.value]?.id)
+
+function scaledDecimal(value: string, places: number) {
+  const [mantissa = '0', exponent = '0'] = value.toLowerCase().split('e')
+  const [whole = '0', fraction = ''] = mantissa.split('.')
+  const digits = whole + fraction
+  const position = whole.length + Number(exponent) + places
+  const left = (position <= 0 ? '0' : digits.slice(0, position).padEnd(position, '0')).replace(/^0+(?=\d)/, '')
+  const right = (position < 0 ? '0'.repeat(-position) + digits : digits.slice(position)).replace(/0+$/, '')
+  return right ? `${left}.${right}` : left
+}
+
+function numberText(value: string | number, label: string, minimum = 0, strict = false) {
+  const text = String(value).trim().replace(',', '.')
+  if (!/^\d+(\.\d+)?$/.test(text) || !Number.isFinite(Number(text))
+    || (strict ? Number(text) <= minimum : Number(text) < minimum)) throw new Error(`Проверьте поле «${label}».`)
+  return text
+}
+
+function integer(value: string | number, label: string, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  const result = Number(numberText(value, label, min))
+  if (!Number.isSafeInteger(result) || result > max) throw new Error(`Проверьте поле «${label}».`)
+  return result
+}
+
+function share(key: NumericKey) {
+  const label = parameters.find(item => item.key === key)?.label || key
+  const text = numberText(values[key], label)
+  if (Number(text) > 100) throw new Error(`«${label}» должно быть от 0 до 100%.`)
+  return scaledDecimal(text, -2)
+}
+
+function parameterEvidence() {
+  return Object.fromEntries(evidenceParameters.map(({ key, label }) => {
+    const source = evidence[key]
+    if (!source.source_record_id.trim() && !source.assumption.trim()) throw new Error(`Добавьте источник или допущение: ${label}.`)
+    if (!source.date || !source.responsible.trim() || !source.unit.trim() || !source.range.trim()
+      || (key.endsWith('_share') && !source.denominator.trim())) {
+      throw new Error(`Заполните обоснование параметра «${label}».`)
+    }
+    let range: unknown = source.range.trim()
+    try { range = JSON.parse(source.range) } catch { /* Free-text ranges are valid JSON strings. */ }
+    const item: Evidence = { source_record_id: source.source_record_id.trim() || null,
+      assumption: source.assumption.trim() || null, date: source.date, range,
+      responsible: source.responsible.trim(), unit: source.unit.trim(), denominator: source.denominator.trim() || null }
+    return [key, item]
+  }))
+}
+
+function marketInputs(): Inputs {
+  if (!values.dose_unit.trim()) throw new Error('Укажите единицу дозировки и упаковки.')
+  return {
+    population: integer(values.population, 'Численность пациентов'),
+    eligibility_share: share('eligibility_share'), access_share: share('access_share'),
+    uptake_share: share('uptake_share'), monthly_dropout_share: share('monthly_dropout_share'),
+    launch_year: integer(values.launch_year, 'Год запуска', 1, 9999),
+    launch_month: integer(values.launch_month, 'Месяц запуска', 1, 12),
+    daily_dose: numberText(values.daily_dose, 'Суточная дозировка', 0, true),
+    package_amount: numberText(values.package_amount, 'Количество вещества в упаковке', 0, true),
+    dose_unit: values.dose_unit.trim(), net_price: numberText(values.net_price, 'Чистая цена упаковки'),
+    currency: 'RUB', monthly_new_patients: months.map((value, i) => integer(value, `Новые пациенты: ${monthLabels[i]}`)),
+    parameter_evidence: parameterEvidence(),
+  }
+}
+
+function fill(scenario?: Scenario) {
+  selected.value = scenario
+  outcome.value = scenario && { formula_version: scenario.formula_version, results: scenario.results }
+  const input = scenario?.inputs
+  for (const { key, share: isShare } of parameters) {
+    values[key] = !input ? '' : isShare ? scaledDecimal(String(input[key]), 2) : String(input[key])
+  }
+  months.splice(0, 12, ...Array.from({ length: 12 }, (_, index) => String(input?.monthly_new_patients[index] ?? '')))
+  for (const { key } of evidenceParameters) {
+    const item = input?.parameter_evidence[key]
+    Object.assign(evidence[key], emptyEvidence(), item && {
+      ...item, source_record_id: item.source_record_id ?? '', assumption: item.assumption ?? '',
+      denominator: item.denominator ?? '', range: typeof item.range === 'string' ? item.range : toJson(item.range),
+    })
+  }
+  error.value = ''
+  draftChanged.value = false
+  conflict.value = false
+}
+
+async function comparison() {
+  const current = dossierId.value
+  comparisonError.value = ''
+  const results = await Promise.allSettled(kinds.map(scenarioKind => api<Page<Scenario>>('/market/scenarios', {
+    query: { dossier_id: current, kind: scenarioKind, limit: 1 },
+  })))
+  if (current !== dossierId.value) return
+  for (const [index, result] of results.entries()) {
+    const scenarioKind = kinds[index]
+    if (!scenarioKind) continue
+    if (result.status === 'fulfilled') latest[scenarioKind] = result.value.items[0]
+    else comparisonError.value = message(result.reason)
+  }
+}
+
+async function loadVersion(id: string) {
+  try {
+    const current = dossierId.value
+    const result = await api<Scenario>(`/market/scenarios/${id}`)
+    if (current !== dossierId.value) return
+    if (result.dossier_id !== current) throw new Error('Сценарий относится к другому досье.')
+    if (kind.value !== result.kind) { kind.value = result.kind; void histories.load(true) }
+    fill(result)
+  } catch (cause) { error.value = message(cause) }
+}
+
+function selectKind(next: Kind) {
+  kind.value = next
+  fill(latest[next])
+  void histories.load(true)
+}
+
+async function load() {
+  const current = dossierId.value
+  loading.value = true
+  loadError.value = ''
+  comparisonError.value = ''
+  dossier.value = undefined
+  sourceRecords.value = []
+  fill()
+  for (const key of kinds) delete latest[key]
+  try {
+    const result = await api<Dossier>(`/dossiers/${current}`)
+    if (current !== dossierId.value) return
+    dossier.value = result
+    void api<Page<Schema<'SourceRecordSummary'>>>('/source-records', {
+      query: { run_id: result.content.run_id, limit: 100 },
+    }).then(
+      result => { if (dossierId.value === current) sourceRecords.value = result.items },
+      () => undefined,
+    )
+    await comparison()
+    if (current !== dossierId.value) return
+    const versionId = route.query.scenario
+    if (typeof versionId === 'string') await loadVersion(versionId)
+    else selectKind('base')
+    await histories.load(true)
+  } catch (cause) { if (current === dossierId.value) loadError.value = message(cause) }
+  finally { if (current === dossierId.value) loading.value = false }
+}
+watch(dossierId, () => void load(), { immediate: true })
+watch(() => route.query.scenario, value => { if (typeof value === 'string' && !loading.value) void loadVersion(value) })
+
+async function submit() {
+  const mode = submitMode.value
+  pending.value = true
+  error.value = ''
+  conflict.value = false
+  try {
+    const inputs = marketInputs()
+    if (mode === 'calculate') {
+      outcome.value = await api<Outcome>('/market/calculate', { method: 'POST',
+        body: { dossier_id: dossierId.value, kind: kind.value, inputs } })
+      draftChanged.value = false
+    } else {
+      const current = selected.value
+      const body = current ? { inputs, actor: actor.value.trim(), reason: reason.value.trim() }
+        : { dossier_id: dossierId.value, kind: kind.value, inputs }
+      const result = await api<Scenario>(current ? `/market/scenarios/${current.id}` : '/market/scenarios', {
+        method: current ? 'PATCH' : 'POST', body,
+      })
+      reason.value = ''
+      fill(result)
+      await comparison()
+      await histories.load(true)
+    }
+  } catch (cause) { error.value = message(cause); conflict.value = cause instanceof ApiError && cause.status === 409 }
+  finally { pending.value = false; submitMode.value = 'calculate' }
+}
+
+async function exportFile(format: 'json' | 'xlsx') {
+  if (!selected.value) return
+  pending.value = true
+  error.value = ''
+  try { await download('market_scenario', selected.value.id, format) }
+  catch (cause) { error.value = message(cause) }
+  finally { pending.value = false }
+}
+
+function exact(value: number | string) {
+  const [whole, fraction] = String(value).split('.')
+  return (whole ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') + (fraction ? `,${fraction}` : '')
+}
+const charts = computed(() => {
+  const results = outcome.value?.results.months ?? []
+  return {
+    patients: results.map(item => ({ label: monthLabels[item.month - 1] || String(item.month), value: item.closing, description: exact(item.closing) })),
+    revenue: results.map(item => ({ label: monthLabels[item.month - 1] || String(item.month), value: item.revenue, description: `${exact(item.revenue)} ₽` })),
+    comparison: kinds.map(key => ({ label: scenarioKinds[key], value: latest[key]?.results.annual_revenue ?? null,
+      description: latest[key] ? `${exact(latest[key]!.results.annual_revenue)} ₽` : 'Нет сохранённой версии' })),
+  }
+})
+</script>
+
+<template>
+  <div>
+    <RouterLink class="muted" :to="`/dossiers/${dossierId}`">← Досье</RouterLink>
+    <header class="page-head"><div><h1>Экономическая модель</h1><p class="muted">Потенциальный спрос и выручка на российском рынке</p></div></header>
+    <p v-if="loading" class="notice" role="status">Загружаем сценарии…</p>
+    <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
+    <template v-else-if="dossier">
+      <p v-if="!dossier.cohort_id" class="notice">Для расчёта укажите российскую целевую когорту в досье.</p>
+      <section class="panel market-section">
+        <h2>Сценарии и версии</h2>
+        <div class="toolbar">
+          <button v-for="scenarioKind in kinds" :key="scenarioKind" type="button" :aria-pressed="kind === scenarioKind"
+            :disabled="pending" @click="selectKind(scenarioKind)">{{ scenarioKinds[scenarioKind] }}</button>
+        </div>
+        <div class="toolbar" v-if="selected">
+          <span class="badge">Версия {{ selected.version }} · {{ dateLabel(selected.created_at) }}</span>
+          <button type="button" :disabled="pending" @click="exportFile('json')">Скачать JSON</button>
+          <button type="button" :disabled="pending" @click="exportFile('xlsx')">Скачать Excel</button>
+        </div>
+        <p v-if="versionsLoading" class="muted" role="status">Загружаем версии…</p>
+        <div v-else-if="versionsError" class="notice error" role="alert">{{ versionsError }} <button type="button" @click="histories.load()">Повторить</button></div>
+        <template v-else-if="versions.length">
+          <div class="toolbar"><button v-for="item in versions" :key="item.id" type="button" :disabled="pending"
+            :aria-pressed="selected?.id === item.id" @click="loadVersion(item.id)">v{{ item.version }} · {{ dateLabel(item.created_at) }}</button></div>
+          <PageNav :offset="offset" :limit="limit" :total="total" :pending="versionsLoading" @turn="histories.turn" />
+        </template>
+        <p v-else class="muted">У этого сценария пока нет сохранённых версий.</p>
+      </section>
+      <div v-if="error" class="notice error" role="alert">
+        {{ error }}
+        <button v-if="conflict" type="button" @click="comparison().then(() => selectKind(kind))">Загрузить актуальную версию</button>
+      </div>
+      <section v-if="outcome" class="panel market-section" aria-live="polite">
+        <h2>Результаты расчёта</h2>
+        <p class="muted">Версия формулы {{ outcome.formula_version }}<span v-if="draftChanged"> · Параметры изменены, требуется пересчёт</span></p>
+        <div class="market-metrics">
+          <div><small>Подходящая популяция</small><strong>{{ exact(outcome.results.eligible) }}</strong></div>
+          <div><small>Доступная популяция</small><strong>{{ exact(outcome.results.accessible) }}</strong></div>
+          <div><small>Уникальных пациентов</small><strong>{{ exact(outcome.results.unique_patients) }}</strong></div>
+          <div><small>Пациенто-дней</small><strong>{{ exact(outcome.results.months.reduce((sum, item) => sum + item.patient_days, 0)) }}</strong></div>
+          <div><small>Эквивалентов упаковок</small><strong>{{ exact(outcome.results.annual_packs) }}</strong></div>
+          <div><small>Годовая выручка</small><strong>{{ exact(outcome.results.annual_revenue) }} ₽</strong></div>
+        </div>
+        <div class="chart-grid">
+          <BarChart title="Пациенты на конец месяца" :items="charts.patients" />
+          <BarChart title="Выручка по месяцам" :items="charts.revenue" />
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Месяц</th><th>На начало</th><th>Новые</th><th>Выбыли</th><th>На конец</th><th>Пациенто-дни</th><th>Упаковки</th><th>Выручка, ₽</th></tr></thead>
+          <tbody><tr v-for="item in outcome.results.months" :key="item.month">
+            <td>{{ monthLabels[item.month - 1] }}</td><td>{{ exact(item.opening) }}</td><td>{{ exact(item.new) }}</td>
+            <td>{{ exact(item.discontinued) }}</td><td>{{ exact(item.closing) }}</td><td>{{ exact(item.patient_days) }}</td>
+            <td>{{ exact(item.packs) }}</td><td>{{ exact(item.revenue) }}</td>
+          </tr></tbody>
+        </table></div>
+        <ul v-if="outcome.results.assumptions.length">
+          <li v-for="note in outcome.results.assumptions" :key="note">{{ note }}</li>
+        </ul>
+      </section>
+      <section class="panel market-section">
+        <h2>Сравнение сохранённых сценариев</h2>
+        <div v-if="comparisonError" class="notice error" role="alert">{{ comparisonError }} <button type="button" @click="comparison">Повторить</button></div>
+        <p v-if="!Object.values(latest).some(Boolean)" class="muted">Сохраните результаты хотя бы одного сценария для сравнения.</p>
+        <template v-else>
+          <BarChart title="Годовая выручка по актуальным версиям" :items="charts.comparison" />
+          <div class="market-metrics scenario-metrics"><div v-for="item in charts.comparison" :key="item.label"><small>{{ item.label }}</small><strong>{{ item.description }}</strong></div></div>
+        </template>
+      </section>
+      <section class="panel">
+        <h2>Параметры расчёта</h2>
+        <form @submit.prevent="submit" @input="draftChanged = true">
+          <div class="fields">
+            <label v-for="param in parameters" :key="param.key">
+              {{ param.label }}<span v-if="param.share" class="muted">, % от 0 до 100</span>
+              <input v-model="values[param.key]" :inputmode="param.inputMode" required>
+            </label>
+          </div>
+          <h3>Новые пациенты по месяцам</h3>
+          <div class="month-inputs">
+            <label v-for="(month, index) in monthLabels" :key="month">{{ month }}
+              <input v-model="months[index]" inputmode="numeric" required>
+            </label>
+          </div>
+          <h3>Источники и допущения</h3>
+          <datalist id="market-evidence-records"><option v-for="record in sourceRecords" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
+          <details v-for="param in evidenceParameters" :key="param.key" class="parameter">
+            <summary>{{ param.label }} <span v-if="evidence[param.key].date" class="muted">· {{ dateLabel(evidence[param.key].date) }}</span></summary>
+            <div class="fields">
+              <label>Источник из среза (ID)<input v-model="evidence[param.key].source_record_id" list="market-evidence-records"></label>
+              <label>Экспертное допущение<input v-model="evidence[param.key].assumption"></label>
+              <label>Дата оценки<input v-model="evidence[param.key].date" type="date"></label>
+              <label>Диапазон<input v-model="evidence[param.key].range"></label>
+              <label>Единица измерения<input v-model="evidence[param.key].unit"></label>
+              <label>Ответственный<input v-model="evidence[param.key].responsible"></label>
+              <label v-if="param.key.endsWith('_share')">Знаменатель доли<input v-model="evidence[param.key].denominator"></label>
+            </div>
+          </details>
+          <div v-if="selected && !activeVersionIsOld" class="fields revision-fields">
+            <label>Автор новой версии<input v-model="actor"></label>
+            <label>Причина изменения<input v-model="reason"></label>
+          </div>
+          <p v-if="activeVersionIsOld" class="muted">Для сохранения новой версии откройте последнюю версию сценария.</p>
+          <div v-if="error" class="notice error" role="alert">{{ error }}</div>
+          <div class="toolbar market-actions">
+            <button class="primary" type="submit" :disabled="pending || !dossier.cohort_id" @click="submitMode = 'calculate'">{{ pending ? 'Обрабатываем…' : 'Пересчитать' }}</button>
+            <button type="submit" :disabled="pending || !dossier.cohort_id || activeVersionIsOld || (selected && (!actor.trim() || !reason.trim()))"
+              @click="submitMode = 'save'">{{ selected ? 'Сохранить новую версию' : 'Сохранить сценарий' }}</button>
+          </div>
+        </form>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.market-section {margin-bottom:1rem;}
+.market-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));gap:.7rem;margin:1rem 0;}
+.market-metrics div {background:#f3f8f8;border-radius:8px;padding:.8rem;display:grid;gap:.4rem;}
+.market-metrics strong {font-size:1.18rem;}
+.scenario-metrics strong {font-size:.95rem;}
+.chart-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr));gap:1.25rem;margin:1.25rem 0;}
+.month-inputs {display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:.65rem;margin-bottom:1rem;}
+.month-inputs label {display:grid;gap:.3rem;}
+.parameter {border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.6rem .75rem;margin-bottom:.5rem;}
+.parameter summary {cursor:pointer;}
+.parameter .fields {margin-top:.75rem;}
+.revision-fields,.market-actions {margin-top:1rem;}
+[aria-pressed="true"] {font-weight:700;border-color:#136a6c;}
+</style>
