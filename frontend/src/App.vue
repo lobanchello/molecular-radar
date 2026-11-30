@@ -31,7 +31,7 @@ const icons: Record<string, string> = {
     <aside class="sidebar">
       <RouterLink class="brand" to="/">
         <span class="brand-symbol" aria-hidden="true">◎</span>
-        <span>Радар молекул<small>Изварино Фарма</small></span>
+        <span>Радар молекул<small>HippoThalamus.team</small></span>
       </RouterLink>
       <nav aria-label="Разделы приложения">
         <RouterLink v-for="item in sections" :key="item.label" :to="item.to" :class="{ current: item.active }" :aria-current="item.active ? 'page' : undefined">
