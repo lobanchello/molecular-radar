@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 from radar import dependencies as deps
+from radar.api import health
 from radar.api.exception_handlers import register_exception_handlers
 from radar.api.router import api_router
 from radar.api.routers import runs
@@ -30,7 +31,6 @@ def api():
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(api_router, prefix=PREFIX)
-    app.state.run_recovery_ok = True
     app.dependency_overrides[deps.get_current_user] = lambda: PRINCIPAL
     return app
 
@@ -164,9 +164,10 @@ def run_payload():
     }
 
 
-def test_run_no_executor_does_not_create_pending(api):
+def test_run_no_executor_does_not_create_pending(api, monkeypatch):
     service = AsyncMock()
     override(api, deps.get_run_service, service)
+    monkeypatch.setattr(runs, "load_factory", lambda: None)
     with TestClient(api) as client:
         response = client.post(PREFIX + "/runs", json=run_payload())
     assert response.status_code == 503
@@ -174,32 +175,31 @@ def test_run_no_executor_does_not_create_pending(api):
     service.create.assert_not_awaited()
 
 
-def test_run_schedules_independent_task(api, monkeypatch):
+@pytest.mark.parametrize("published", [True, False])
+def test_run_commits_then_enqueues(api, monkeypatch, published):
     service = AsyncMock()
-    service.create.return_value = RunAccepted(id=ID)
-    executor = AsyncMock()
-    task = AsyncMock()
-    monkeypatch.setattr(runs, "execute_run", task)
+    calls = []
+
+    async def create(*args, **kwargs):
+        calls.append("committed")
+        return RunAccepted(id=ID)
+
+    async def publish(*args):
+        calls.append("enqueue")
+        assert args[0] == ID
+        assert args[1] == service.create.await_args.kwargs["trace_id"]
+        return published
+
+    service.create.side_effect = create
+    task = AsyncMock(side_effect=publish)
+    monkeypatch.setattr(runs, "load_factory", lambda: object())
+    monkeypatch.setattr(runs, "enqueue", task)
     override(api, deps.get_run_service, service)
-    override(api, deps.get_pipeline_executor, executor)
     with TestClient(api) as client:
         response = client.post(PREFIX + "/runs", json=run_payload())
     assert response.status_code == 202
     assert response.json() == {"id": str(ID), "status": "pending"}
-    service.create.assert_awaited_once()
-    task.assert_awaited_once_with(ID, executor)
-
-
-def test_run_recovery_gate(api):
-    service = AsyncMock()
-    override(api, deps.get_run_service, service)
-    override(api, deps.get_pipeline_executor, AsyncMock())
-    api.state.run_recovery_ok = False
-    with TestClient(api) as client:
-        response = client.post(PREFIX + "/runs", json=run_payload())
-    assert response.status_code == 503
-    assert response.json()["code"] == "RUN_RECOVERY_UNAVAILABLE"
-    service.create.assert_not_awaited()
+    assert calls == ["committed", "enqueue"]
 
 
 def test_export_returns_bytes(api):
@@ -221,8 +221,10 @@ def test_export_returns_bytes(api):
     assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
 
 
-def test_health_reads_database(api):
+def test_health_reads_database(api, monkeypatch):
     session = AsyncMock()
+    redis = AsyncMock()
+    monkeypatch.setattr(health, "create_redis", lambda: redis)
     override(api, deps.get_session, session)
     with TestClient(api) as client:
         response = client.get(PREFIX + "/health")

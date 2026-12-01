@@ -1,11 +1,12 @@
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request
+from fastapi import APIRouter, Query
 
-from radar.api.run_tasks import execute_run
 from radar.core.exceptions.base import ServiceUnavailableError
-from radar.dependencies import CurrentUserDep, PipelineExecutorDep, RunServiceDep
+from radar.dependencies import CurrentUserDep, RunServiceDep
+from radar.queue.pipeline import load_factory
+from radar.queue.publisher import enqueue
 from radar.schemas.common import Page
 from radar.schemas.filters import RunFilters
 from radar.schemas.runs import (
@@ -24,23 +25,25 @@ router = APIRouter(prefix="/runs", tags=["Runs"])
 async def create_run(
     payload: RunCreate,
     service: RunServiceDep,
-    executor: PipelineExecutorDep,
-    background_tasks: BackgroundTasks,
-    request: Request,
     *,
     current_user: CurrentUserDep,
 ) -> RunAccepted:
     require_researcher(current_user)
-    if executor is None:
+    try:
+        factory = load_factory()
+    except (ImportError, AttributeError, TypeError, ValueError):
+        factory = None
+    if factory is None:
         raise ServiceUnavailableError(
             "Radar pipeline is not configured.", code="PIPELINE_UNAVAILABLE"
         )
-    if not getattr(request.app.state, "run_recovery_ok", False):
-        raise ServiceUnavailableError(
-            "Run recovery has not completed.", code="RUN_RECOVERY_UNAVAILABLE"
-        )
-    accepted = await service.create(payload, current_user=current_user)
-    background_tasks.add_task(execute_run, accepted.id, executor)
+    trace_id = uuid4()
+    # The request session is fresh (auth uses a separate session). The operation
+    # commits before returning; enqueue opens its own independent transaction.
+    accepted = await service.create(
+        payload, current_user=current_user, trace_id=trace_id
+    )
+    await enqueue(accepted.id, trace_id)
     return accepted
 
 

@@ -1,11 +1,10 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
-from radar.core.exceptions.base import ServiceUnavailableError
 from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.runs import InvalidRunStateError, RunNotFoundError
 from radar.core.exceptions.snapshots import SnapshotMismatchError
@@ -44,7 +43,12 @@ class PipelineExecutor(Protocol):
 
 class RunService:
     def __init__(
-        self, session, *, versions=None, executor: PipelineExecutor | None = None
+        self,
+        session,
+        *,
+        versions=None,
+        executor: PipelineExecutor | None = None,
+        attempt_id: UUID | None = None,
     ):
         self.session = session
         self.runs = RunRepository(session)
@@ -53,6 +57,7 @@ class RunService:
         self.sources = SourceService(session)
         self.versions = dict(versions or {"result_schema": "1", "service_rules": "1"})
         self.executor = executor
+        self.attempt_id = attempt_id
 
     def _capture_versions(self, disease):
         return {**self.versions, "disease_dictionary": disease.version}
@@ -62,7 +67,13 @@ class RunService:
         return RunCreate.model_validate(payload.model_dump())
 
     @operation
-    async def create(self, payload: RunCreate, *, current_user: CurrentUser):
+    async def create(
+        self,
+        payload: RunCreate,
+        *,
+        current_user: CurrentUser,
+        trace_id: UUID | None = None,
+    ):
         require_researcher(current_user)
         payload = await self._validate_parameters(payload)
         disease = require(
@@ -95,6 +106,7 @@ class RunService:
                 parameters=parameters,
                 versions=versions,
                 owner_id=current_user.id,
+                trace_id=trace_id or uuid4(),
             )
         )
         for source in sources:
@@ -158,7 +170,9 @@ class RunService:
 
     @operation
     async def start(self, run_id):
-        require(await self.runs.get_by_id(run_id), RunNotFoundError)
+        row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
+        if row.attempt_count != 0 or row.attempt_id is not None:
+            raise InvalidRunStateError()
         return RunDetail.model_validate(
             require(
                 await self.runs.update_status(run_id, "pending", "running"),
@@ -172,7 +186,7 @@ class RunService:
     ):
         row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
         await self.session.refresh(row, with_for_update=True)
-        if row.status != "running":
+        if row.status != "running" or row.attempt_id != self.attempt_id:
             raise InvalidRunStateError()
         updated = require(
             await self.runs.update_statistics(
@@ -198,7 +212,7 @@ class RunService:
     async def complete(self, run_id, output: RunOutput):
         row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
         await self.session.refresh(row, with_for_update=True)
-        if row.status != "running":
+        if row.status != "running" or row.attempt_id != self.attempt_id:
             raise InvalidRunStateError()
         snapshot = await self.snapshots._get_by_id_internal(output.snapshot_id)
         if snapshot.as_of != row.as_of or row.snapshot_id not in {
@@ -273,7 +287,11 @@ class RunService:
     @operation
     async def fail(self, run_id, errors):
         row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
-        if row.status not in {"pending", "running"}:
+        await self.session.refresh(row, with_for_update=True)
+        if (
+            row.status not in {"pending", "running"}
+            or row.attempt_id != self.attempt_id
+        ):
             raise InvalidRunStateError()
         return RunDetail.model_validate(
             require(
@@ -283,43 +301,3 @@ class RunService:
                 InvalidRunStateError,
             )
         )
-
-    @operation
-    async def recover_interrupted(self):
-        recovered = []
-        for row in await self.runs.list_unfinished():
-            changed = await self.runs.update_status(
-                row.id,
-                row.status,
-                "failed",
-                errors=[{"code": "interrupted", "message": "Process interrupted."}],
-            )
-            if changed is not None:
-                recovered.append(row.id)
-        return recovered
-
-    async def execute(self, run_id):
-        # Caller must provide a dedicated, transaction-free session; no DB transaction during external work.
-        if self.executor is None:
-            raise ServiceUnavailableError("Radar pipeline is not configured.")
-        if self.session.in_transaction():
-            raise InvalidRunStateError("Executor needs its own session.")
-        context = await self.start(run_id)
-        try:
-            output = await self.executor.execute(context)
-            return await self.complete(run_id, output)
-        except Exception:
-            # Preserve the original exception if a concurrent worker already finished.
-            try:
-                await self.fail(
-                    run_id,
-                    [
-                        {
-                            "code": "pipeline_failed",
-                            "message": "Radar processing failed.",
-                        }
-                    ],
-                )
-            except InvalidRunStateError:
-                pass
-            raise

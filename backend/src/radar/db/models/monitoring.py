@@ -10,6 +10,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Text,
     UniqueConstraint,
@@ -186,6 +187,9 @@ class SourceRecord(Base):
 class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (
+        CheckConstraint("attempt_count >= 0", name="attempt_count_nonnegative"),
+        Index("ix_runs_queue_pending", "status", "next_retry_at", "last_enqueued_at"),
+        Index("ix_runs_queue_heartbeat", "status", "heartbeat_at"),
         CheckConstraint(
             "jsonb_typeof(parameters) = 'object'",
             name="parameters_shape",
@@ -253,6 +257,14 @@ class Run(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=text("now()"),
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    attempt_id: Mapped[UUID | None] = mapped_column(PG_UUID)
+    last_enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trace_id: Mapped[UUID] = mapped_column(
+        PG_UUID, server_default=text("gen_random_uuid()")
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

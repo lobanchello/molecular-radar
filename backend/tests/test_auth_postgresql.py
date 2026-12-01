@@ -100,24 +100,23 @@ def test_sessions_rotation_replay_logout_and_disable(url, caplog):
                         username=name.upper(), password=PASSWORD, role="viewer"
                     ),
                 )
-            async with sessions() as db:
-                async with db.begin():
-                    row = await UserRepository(db).insert_user(
-                        username=admin_name,
-                        password_hash="$argon2id$test-admin-fixture",
-                        role="admin",
-                    )
-                    ids.append(row.id)
-                    admin_id = row.id
-                    saved = await UserRepository(db).get_by_username(name.upper())
-                    assert (
-                        saved.password_hash.startswith("$argon2id$")
-                        and PASSWORD not in saved.password_hash
-                    )
-                    assert (
-                        saved.password_hash not in caplog.text
-                        and PASSWORD not in caplog.text
-                    )
+            async with sessions() as db, db.begin():
+                row = await UserRepository(db).insert_user(
+                    username=admin_name,
+                    password_hash="$argon2id$test-admin-fixture",
+                    role="admin",
+                )
+                ids.append(row.id)
+                admin_id = row.id
+                saved = await UserRepository(db).get_by_username(name.upper())
+                assert (
+                    saved.password_hash.startswith("$argon2id$")
+                    and PASSWORD not in saved.password_hash
+                )
+                assert (
+                    saved.password_hash not in caplog.text
+                    and PASSWORD not in caplog.text
+                )
             for u, p in (
                 (name, "Incorrect long password"),
                 ("missing_" + uuid4().hex, PASSWORD),
@@ -196,170 +195,163 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
         engine = create_async_engine(url, hide_parameters=True)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         # One explicit rollback transaction; no persistent fixtures.
-        async with sessions() as db:
-            async with db.begin():
-                now = datetime.now(UTC)
-                today = now.date()
-                unique = uuid4().hex
-                users = []
-                for role in ("researcher", "viewer", "researcher", "admin"):
-                    row = User(
-                        id=uuid4(),
-                        username="acl_" + uuid4().hex,
-                        password_hash="$argon2id$fixture",
-                        role=role,
-                        is_active=True,
+        async with sessions() as db, db.begin():
+            now = datetime.now(UTC)
+            today = now.date()
+            unique = uuid4().hex
+            users = []
+            for role in ("researcher", "viewer", "researcher", "admin"):
+                row = User(
+                    id=uuid4(),
+                    username="acl_" + uuid4().hex,
+                    password_hash="$argon2id$fixture",
+                    role=role,
+                    is_active=True,
+                )
+                db.add(row)
+                users.append(CurrentUser(row.id, row.username, role, uuid4()))
+            disease = Disease(id=uuid4(), name=unique, name_en=unique)
+            db.add(disease)
+            await db.flush()
+            owner, viewer, outsider, admin = users
+            snap = Snapshot(id=uuid4(), as_of=today, kind="observed", frozen_at=now)
+            db.add(snap)
+            candidate = Candidate(
+                id=uuid4(), name="fixture", product_type="small_molecule"
+            )
+            db.add(candidate)
+            source = Source(
+                id=uuid4(),
+                name=unique,
+                base_url="https://example.test",
+                kind="registry",
+                access_method="import",
+            )
+            db.add(source)
+            await db.flush()
+            record = SourceRecord(
+                id=uuid4(),
+                source_id=source.id,
+                external_id=unique,
+                url="https://example.test/record",
+                content="private-fixture",
+                content_hash="a" * 64,
+            )
+            db.add(record)
+            await db.flush()
+            db.add(SnapshotRecord(snapshot_id=snap.id, source_record_id=record.id))
+            report = Run(
+                id=uuid4(),
+                owner_id=owner.id,
+                snapshot_id=snap.id,
+                disease_id=disease.id,
+                period_start=today,
+                period_end=today,
+                as_of=today,
+                status="completed",
+                result={
+                    k: []
+                    for k in (
+                        "candidates",
+                        "events",
+                        "studies",
+                        "cohorts",
+                        "study_results",
+                        "patents",
+                        "alternatives",
+                        "record_ids",
                     )
-                    db.add(row)
-                    users.append(CurrentUser(row.id, row.username, role, uuid4()))
-                disease = Disease(id=uuid4(), name=unique, name_en=unique)
-                db.add(disease)
-                await db.flush()
-                owner, viewer, outsider, admin = users
-                snap = Snapshot(id=uuid4(), as_of=today, kind="observed", frozen_at=now)
-                db.add(snap)
-                candidate = Candidate(
-                    id=uuid4(), name="fixture", product_type="small_molecule"
-                )
-                db.add(candidate)
-                source = Source(
-                    id=uuid4(),
-                    name=unique,
-                    base_url="https://example.test",
-                    kind="registry",
-                    access_method="import",
-                )
-                db.add(source)
-                await db.flush()
-                record = SourceRecord(
-                    id=uuid4(),
-                    source_id=source.id,
-                    external_id=unique,
-                    url="https://example.test/record",
-                    content="private-fixture",
-                    content_hash="a" * 64,
-                )
-                db.add(record)
-                await db.flush()
-                db.add(SnapshotRecord(snapshot_id=snap.id, source_record_id=record.id))
-                report = Run(
-                    id=uuid4(),
-                    owner_id=owner.id,
-                    snapshot_id=snap.id,
-                    disease_id=disease.id,
-                    period_start=today,
-                    period_end=today,
-                    as_of=today,
-                    status="completed",
-                    result={
-                        k: []
-                        for k in (
-                            "candidates",
-                            "events",
-                            "studies",
-                            "cohorts",
-                            "study_results",
-                            "patents",
-                            "alternatives",
-                            "record_ids",
-                        )
-                    },
-                )
-                other = Run(
-                    id=uuid4(),
-                    owner_id=outsider.id,
-                    disease_id=disease.id,
-                    period_start=today,
-                    period_end=today,
-                    as_of=today,
-                )
-                db.add_all([report, other])
-                await db.flush()
-                dossier = Dossier(
-                    id=uuid4(),
-                    run_id=report.id,
-                    candidate_id=candidate.id,
-                    disease_id=disease.id,
-                    snapshot_id=snap.id,
-                    content={"run_id": str(report.id)},
-                )
-                db.add(dossier)
-                await db.flush()
-                access = AccessService(db)
-                for user in (viewer, outsider, admin):
-                    with pytest.raises(ForbiddenError):
-                        await access.require_run_read(report.id, user)
-                    with pytest.raises(ForbiddenError):
-                        await access.grant(report.id, user.username, user)
-                    with pytest.raises(ForbiddenError):
-                        await access.revoke(report.id, user.id, user)
-                    with pytest.raises(ForbiddenError):
-                        await SourceService(db).get_record(record.id, current_user=user)
-                    with pytest.raises(ForbiddenError):
-                        await DossierService(db).get_by_id(
-                            dossier.id, current_user=user
-                        )
-                    with pytest.raises(ForbiddenError):
-                        await ExportService(db).export(
-                            ExportRequest(
-                                resource_type="run",
-                                resource_id=report.id,
-                                format="json",
-                            ),
-                            current_user=user,
-                        )
-                assert (
-                    await RunService(db).list(disease_id=disease.id, current_user=owner)
-                ).total == 1
-                assert (
-                    await RunService(db).list(
-                        disease_id=disease.id, current_user=viewer
-                    )
-                ).total == 0
-                assert (
-                    await RunService(db).list(disease_id=disease.id, current_user=admin)
-                ).total == 0
-                await access.grant(report.id, viewer.username.upper(), owner)
-                assert (
-                    await RunService(db).list(
-                        disease_id=disease.id, current_user=viewer
-                    )
-                ).total == 1
-                assert (
-                    await RunService(db).get_by_id(report.id, current_user=viewer)
-                ).id == report.id
-                assert (
-                    await SnapshotService(db).get_by_id(snap.id, current_user=viewer)
-                ).run_ids == [report.id]
-                assert (
-                    await SourceService(db).get_record(record.id, current_user=viewer)
-                ).content == "private-fixture"
-                assert (
-                    await DossierService(db).list(
-                        candidate_id=candidate.id, current_user=viewer
-                    )
-                ).total == 1
-                assert (
+                },
+            )
+            other = Run(
+                id=uuid4(),
+                owner_id=outsider.id,
+                disease_id=disease.id,
+                period_start=today,
+                period_end=today,
+                as_of=today,
+            )
+            db.add_all([report, other])
+            await db.flush()
+            dossier = Dossier(
+                id=uuid4(),
+                run_id=report.id,
+                candidate_id=candidate.id,
+                disease_id=disease.id,
+                snapshot_id=snap.id,
+                content={"run_id": str(report.id)},
+            )
+            db.add(dossier)
+            await db.flush()
+            access = AccessService(db)
+            for user in (viewer, outsider, admin):
+                with pytest.raises(ForbiddenError):
+                    await access.require_run_read(report.id, user)
+                with pytest.raises(ForbiddenError):
+                    await access.grant(report.id, user.username, user)
+                with pytest.raises(ForbiddenError):
+                    await access.revoke(report.id, user.id, user)
+                with pytest.raises(ForbiddenError):
+                    await SourceService(db).get_record(record.id, current_user=user)
+                with pytest.raises(ForbiddenError):
+                    await DossierService(db).get_by_id(dossier.id, current_user=user)
+                with pytest.raises(ForbiddenError):
                     await ExportService(db).export(
                         ExportRequest(
-                            resource_type="run", resource_id=report.id, format="json"
+                            resource_type="run",
+                            resource_id=report.id,
+                            format="json",
                         ),
-                        current_user=viewer,
+                        current_user=user,
                     )
-                ).media_type == "application/json"
-                with pytest.raises(ForbiddenError):
-                    await access.require_run_write(report.id, viewer)
-                with pytest.raises(ForbiddenError):
-                    await access.grant(report.id, outsider.username, viewer)
-                with pytest.raises(ForbiddenError):
-                    await access.revoke(report.id, viewer.id, viewer)
-                did, rid = disease.id, report.id
-                await access.revoke(rid, viewer.id, owner)
-                visible = await RunService(db).list(disease_id=did, current_user=viewer)
-                with pytest.raises(ForbiddenError):
-                    await access.require_run_read(rid, viewer)
-                assert visible.total == 0
-                await db.rollback()
+            assert (
+                await RunService(db).list(disease_id=disease.id, current_user=owner)
+            ).total == 1
+            assert (
+                await RunService(db).list(disease_id=disease.id, current_user=viewer)
+            ).total == 0
+            assert (
+                await RunService(db).list(disease_id=disease.id, current_user=admin)
+            ).total == 0
+            await access.grant(report.id, viewer.username.upper(), owner)
+            assert (
+                await RunService(db).list(disease_id=disease.id, current_user=viewer)
+            ).total == 1
+            assert (
+                await RunService(db).get_by_id(report.id, current_user=viewer)
+            ).id == report.id
+            assert (
+                await SnapshotService(db).get_by_id(snap.id, current_user=viewer)
+            ).run_ids == [report.id]
+            assert (
+                await SourceService(db).get_record(record.id, current_user=viewer)
+            ).content == "private-fixture"
+            assert (
+                await DossierService(db).list(
+                    candidate_id=candidate.id, current_user=viewer
+                )
+            ).total == 1
+            assert (
+                await ExportService(db).export(
+                    ExportRequest(
+                        resource_type="run", resource_id=report.id, format="json"
+                    ),
+                    current_user=viewer,
+                )
+            ).media_type == "application/json"
+            with pytest.raises(ForbiddenError):
+                await access.require_run_write(report.id, viewer)
+            with pytest.raises(ForbiddenError):
+                await access.grant(report.id, outsider.username, viewer)
+            with pytest.raises(ForbiddenError):
+                await access.revoke(report.id, viewer.id, viewer)
+            did, rid = disease.id, report.id
+            await access.revoke(rid, viewer.id, owner)
+            visible = await RunService(db).list(disease_id=did, current_user=viewer)
+            with pytest.raises(ForbiddenError):
+                await access.require_run_read(rid, viewer)
+            assert visible.total == 0
+            await db.rollback()
         await engine.dispose()
 
     run(work())
