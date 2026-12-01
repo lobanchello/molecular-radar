@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.models import ReviewHistory
+from radar.repositories.access_scope import readable_dossier_ids
 from radar.repositories.base import BaseRepository
 
 
@@ -20,8 +21,14 @@ class ReviewRepository(BaseRepository[ReviewHistory]):
         entity_id: UUID | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[ReviewHistory], int]:
         statement = select(ReviewHistory)
+        if user_id is not None:
+            statement = statement.where(
+                ReviewHistory.dossier_id.in_(readable_dossier_ids(user_id))
+            )
         if dossier_id is not None:
             statement = statement.where(ReviewHistory.dossier_id == dossier_id)
         if entity_type is not None:

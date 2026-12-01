@@ -14,6 +14,7 @@ from radar.api.exception_handlers import register_exception_handlers
 from radar.api.router import api_router
 from radar.api.routers import runs
 from radar.core.exceptions.diseases import DiseaseNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.schemas.diseases import DiseaseRead
 from radar.schemas.runs import RunAccepted
 from radar.services.exports import ExportFile
@@ -21,6 +22,7 @@ from radar.services.exports import ExportFile
 ID = UUID(int=1)
 OTHER_ID = UUID(int=2)
 PREFIX = "/api/v1"
+PRINCIPAL = CurrentUser(ID, "test-admin", "admin", OTHER_ID)
 
 
 @pytest.fixture
@@ -29,6 +31,7 @@ def api():
     register_exception_handlers(app)
     app.include_router(api_router, prefix=PREFIX)
     app.state.run_recovery_ok = True
+    app.dependency_overrides[deps.get_current_user] = lambda: PRINCIPAL
     return app
 
 
@@ -48,7 +51,7 @@ def test_openapi_contract(api):
         for method in data
         if method in methods
     }
-    assert len(operations) == 49
+    assert len(operations) == 60
     assert (PREFIX + "/snapshots/compare", "get") in operations
     assert (PREFIX + "/market/scenarios/{scenario_id}", "patch") in operations
     assert spec["paths"][PREFIX + "/runs"]["post"]["responses"]["202"]
@@ -66,7 +69,9 @@ def test_disease_list_and_query_validation(api):
         )
         assert response.status_code == 200
         assert response.json()["total"] == 0
-        service.list.assert_awaited_once_with(q="CAH", limit=5, offset=2)
+        service.list.assert_awaited_once_with(
+            q="CAH", limit=5, offset=2, current_user=PRINCIPAL
+        )
         for query in ({"limit": 101}, {"offset": -1}, {"unexpected": "x"}):
             assert client.get(PREFIX + "/diseases", params=query).status_code == 422
         assert service.list.await_count == 1
@@ -142,7 +147,7 @@ def test_snapshot_compare_route_precedes_uuid(api):
             params={"from_run_id": str(ID), "to_run_id": str(OTHER_ID)},
         )
         assert response.status_code == 200
-        service.compare.assert_awaited_once_with(ID, OTHER_ID)
+        service.compare.assert_awaited_once_with(ID, OTHER_ID, current_user=PRINCIPAL)
         service.get_by_id.assert_not_awaited()
 
 

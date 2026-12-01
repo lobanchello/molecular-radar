@@ -28,9 +28,7 @@ if TYPE_CHECKING:
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint(
-            "username ~ '^[A-Za-z0-9_.-]{3,64}$'", name="username_format"
-        ),
+        CheckConstraint("username ~ '^[A-Za-z0-9_.-]{3,64}$'", name="username_format"),
         CheckConstraint("btrim(password_hash) <> ''", name="password_hash_nonempty"),
         CheckConstraint(
             "role IN ('viewer', 'researcher', 'admin')", name="role_values"
@@ -106,7 +104,10 @@ class RunPermission(Base):
         PG_UUID, ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
     )
     user_id: Mapped[UUID] = mapped_column(
-        PG_UUID, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+        PG_UUID,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     )
     granted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")

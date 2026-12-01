@@ -1,3 +1,4 @@
+from radar.core.exceptions.base import BusinessValidationError
 from radar.core.exceptions.events import EventNotInRunError
 from radar.core.exceptions.snapshots import SnapshotMismatchError, SnapshotNotFoundError
 from radar.core.exceptions.sources import (
@@ -5,12 +6,15 @@ from radar.core.exceptions.sources import (
     SourceNotFoundError,
     SourceRecordNotFoundError,
 )
+from radar.core.security.principal import CurrentUser
+from radar.repositories.access_scope import readable_record_ids
 from radar.repositories.snapshots import SnapshotRepository
 from radar.repositories.source_records import SourceRecordRepository
 from radar.repositories.sources import SourceRepository
 from radar.schemas.sources import SourceRead, SourceRecordDetail, SourceRecordSummary
 
 from ._common import by_id, evidence_ids, frozen_run, items, operation, page, require
+from .access import AccessService
 
 
 class SourceService:
@@ -32,13 +36,22 @@ class SourceService:
         )
 
     @operation
-    async def get_by_id(self, source_id):
+    async def get_by_id(self, source_id, *, current_user: CurrentUser):
         return self._read(
             require(await self.sources.get_by_id(source_id), SourceNotFoundError)
         )
 
     @operation
-    async def list(self, country=None, kind=None, enabled=None, limit=20, offset=0):
+    async def list(
+        self,
+        country=None,
+        kind=None,
+        enabled=None,
+        limit=20,
+        offset=0,
+        *,
+        current_user: CurrentUser,
+    ):
         rows, total = await self.sources.list(
             country=country, kind=kind, enabled=enabled, limit=limit, offset=offset
         )
@@ -71,17 +84,23 @@ class SourceService:
         return [self._read(await self.sources.upsert(dict(data))) for data in records]
 
     @operation
-    async def get_record(self, record_id):
+    async def get_record(self, record_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_record_read(record_id, current_user)
         return SourceRecordDetail.model_validate(
             require(await self.records.get_by_id(record_id), SourceRecordNotFoundError)
         )
 
     @operation
-    async def get_record_versions(self, source_id, external_id):
+    async def get_record_versions(
+        self, source_id, external_id, *, current_user: CurrentUser
+    ):
         require(await self.sources.get_by_id(source_id), SourceNotFoundError)
+        records = await self.records.list_versions(source_id, external_id)
+        visible = set(
+            (await self.session.scalars(readable_record_ids(current_user.id))).all()
+        )
         return [
-            SourceRecordSummary.model_validate(x)
-            for x in await self.records.list_versions(source_id, external_id)
+            SourceRecordSummary.model_validate(x) for x in records if x.id in visible
         ]
 
     @operation
@@ -93,7 +112,16 @@ class SourceService:
         run_id=None,
         limit=20,
         offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        access = AccessService(self.session)
+        if run_id is not None:
+            await access.require_run_read(run_id, current_user)
+        if snapshot_id is not None:
+            await access.require_snapshot_read(snapshot_id, current_user)
+        if event_id is not None and run_id is None:
+            raise BusinessValidationError("run_id is required with event_id.")
         record_ids = None
         if run_id is not None:
             run, result = await frozen_run(self.session, run_id)
@@ -115,5 +143,6 @@ class SourceService:
             record_ids=record_ids,
             limit=limit,
             offset=offset,
+            user_id=current_user.id,
         )
         return page(SourceRecordSummary, rows, total, limit, offset)

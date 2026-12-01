@@ -6,6 +6,7 @@ from radar.core.exceptions.candidates import (
     CandidateNotInRunError,
 )
 from radar.core.exceptions.diseases import DiseaseNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Candidate, CandidateAlias
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.diseases import DiseaseRepository
@@ -28,6 +29,7 @@ from ._common import (
     require,
     require_valid,
 )
+from .access import AccessService
 from .frozen import project
 
 
@@ -38,7 +40,8 @@ class CandidateService:
         self.diseases = DiseaseRepository(session)
 
     @operation
-    async def get_by_id(self, candidate_id, run_id):
+    async def get_by_id(self, candidate_id, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, result = await frozen_run(self.session, run_id)
         return CandidateDetail.model_validate(
             by_id(items(result, "candidates"), candidate_id, CandidateNotInRunError)
@@ -61,7 +64,9 @@ class CandidateService:
         verification_status=None,
         action=None,
         patent_status=None,
+        current_user: CurrentUser,
     ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         from .radar_filters import candidate_matches
 
         _, result = await frozen_run(self.session, run_id)
@@ -87,7 +92,7 @@ class CandidateService:
                 + [x["alias"] for x in row["aliases"]]
                 + [x["name"] for x in row.get("products", [])]
             )
-            if q and not any(normalize_text(q) in normalize_text(x) for x in names):
+            if q and (not any(normalize_text(q) in normalize_text(x) for x in names)):
                 continue
             rows.append(project(CandidateSummary, row))
         rows.sort(key=lambda x: (x["name"].casefold(), str(x["id"])))

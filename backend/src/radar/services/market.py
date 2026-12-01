@@ -5,6 +5,7 @@ from radar.core.exceptions.market import (
     ScenarioNotFoundError,
     ScenarioVersionConflictError,
 )
+from radar.core.security.principal import CurrentUser
 from radar.db.models import MarketScenario
 from radar.market.calculator import calculate
 from radar.repositories.dossiers import DossierRepository
@@ -18,6 +19,7 @@ from radar.schemas.market import (
 )
 
 from ._common import operation, page, require
+from .access import AccessService
 from .reviews import ReviewService
 
 
@@ -54,7 +56,10 @@ class MarketService:
                 raise EvidenceNotInSnapshotError()
 
     @operation
-    async def calculate(self, payload: CalculateRequest):
+    async def calculate(self, payload: CalculateRequest, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_write(
+            payload.dossier_id, current_user
+        )
         dossier = require(
             await self.dossiers.get_by_id(payload.dossier_id), DossierNotFoundError
         )
@@ -77,7 +82,12 @@ class MarketService:
         return ScenarioRead.model_validate(row)
 
     @operation
-    async def create_scenario(self, payload: CalculateRequest):
+    async def create_scenario(
+        self, payload: CalculateRequest, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_write(
+            payload.dossier_id, current_user
+        )
         dossier = require(
             await self.dossiers.get_for_update(payload.dossier_id), DossierNotFoundError
         )
@@ -85,7 +95,12 @@ class MarketService:
         return await self._save(dossier, payload.kind, payload.inputs, latest)
 
     @operation
-    async def recalculate(self, scenario_id, payload: ScenarioPatch):
+    async def recalculate(
+        self, scenario_id, payload: ScenarioPatch, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_scenario_write(
+            scenario_id, current_user
+        )
         old = require(await self.market.get_by_id(scenario_id), ScenarioNotFoundError)
         dossier = require(
             await self.dossiers.get_for_update(old.dossier_id), DossierNotFoundError
@@ -99,7 +114,7 @@ class MarketService:
             entity_id=dto.id,
             dossier_id=dossier.id,
             operation="edit",
-            actor=payload.actor,
+            actor=current_user.username,
             reason=payload.reason,
             before=ScenarioRead.model_validate(old).model_dump(mode="json"),
             after=dto.model_dump(mode="json"),
@@ -107,20 +122,27 @@ class MarketService:
         return dto
 
     @operation
-    async def get_by_id(self, scenario_id):
+    async def get_by_id(self, scenario_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_scenario_read(
+            scenario_id, current_user
+        )
         return ScenarioRead.model_validate(
             require(await self.market.get_by_id(scenario_id), ScenarioNotFoundError)
         )
 
     @operation
-    async def list(self, dossier_id, kind=None, limit=20, offset=0):
+    async def list(
+        self, dossier_id, kind=None, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         rows, total = await self.market.list_by_dossier(
             dossier_id=dossier_id, kind=kind, limit=limit, offset=offset
         )
         return page(ScenarioRead, rows, total, limit, offset)
 
     @operation
-    async def list_versions(self, dossier_id, kind):
+    async def list_versions(self, dossier_id, kind, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         return [
             ScenarioRead.model_validate(x)
             for x in await self.market.list_versions(dossier_id, kind)

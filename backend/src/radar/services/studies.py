@@ -9,6 +9,7 @@ from radar.core.exceptions.studies import (
     StudyAlreadyExistsError,
     StudyNotFoundError,
 )
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Cohort, Study, StudyIdentifier, StudyResult
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.diseases import DiseaseRepository
@@ -38,6 +39,7 @@ from ._common import (
     require,
     require_valid,
 )
+from .access import AccessService, require_admin
 
 
 class StudyService:
@@ -49,7 +51,8 @@ class StudyService:
         self.records = SourceRecordRepository(session)
 
     @operation
-    async def get_by_id(self, study_id, run_id):
+    async def get_by_id(self, study_id, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         return StudyRead.model_validate(
             by_id(items(r, "studies"), study_id, StudyNotFoundError)
@@ -65,7 +68,10 @@ class StudyService:
         status=None,
         limit=20,
         offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         rows = [
             x
@@ -100,7 +106,10 @@ class StudyService:
         endpoint_type=None,
         limit=20,
         offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         return paginate(
             StudyResultRead,
@@ -123,8 +132,17 @@ class StudyService:
 
     @operation
     async def list_cohorts(
-        self, run_id, study_id=None, disease_id=None, kind=None, limit=20, offset=0
+        self,
+        run_id,
+        study_id=None,
+        disease_id=None,
+        kind=None,
+        limit=20,
+        offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         return paginate(
             CohortRead,
@@ -189,7 +207,7 @@ class StudyService:
             await self.studies.link_candidate(study_id, candidate, role)
 
     @operation
-    async def create(self, payload: StudyCreate):
+    async def _create_internal(self, payload: StudyCreate):
         fields = mixed_dump(
             payload, ("design",), exclude={"identifiers", "candidates", "disease_ids"}
         )
@@ -235,6 +253,11 @@ class StudyService:
         for did in payload.disease_ids:
             await self.studies.link_disease(row.id, did)
         return await self._read_current(row)
+
+    @operation
+    async def create(self, payload: StudyCreate, *, current_user: CurrentUser):
+        require_admin(current_user)
+        return await self._create_internal(payload)
 
     @operation
     async def resolve(self, identifiers=(), protocol_number=None, sponsor=None):

@@ -22,13 +22,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from radar.db.base import Base
 
 if TYPE_CHECKING:
-    from .auth import RunPermission, User
     from .analysis import (
         Alternative,
         Claim,
         Dossier,
         Patent,
     )
+    from .auth import RunPermission, User
     from .clinical import (
         CandidateAlias,
         Disease,

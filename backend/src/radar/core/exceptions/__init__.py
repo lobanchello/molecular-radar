@@ -1,3 +1,4 @@
+from .auth import AuthenticationError, ForbiddenError, UsernameConflictError
 from .base import (
     ApplicationError,
     BusinessValidationError,
@@ -51,6 +52,7 @@ from .studies import (
 
 __all__ = [
     "ApplicationError",
+    "AuthenticationError",
     "BusinessValidationError",
     "CandidateNotFoundError",
     "CandidateNotInRunError",
@@ -69,6 +71,7 @@ __all__ = [
     "EventNotFoundError",
     "EventNotInRunError",
     "EvidenceNotInSnapshotError",
+    "ForbiddenError",
     "InvalidDossierStateError",
     "InvalidDuplicateResolutionError",
     "InvalidMarketInputsError",
@@ -93,5 +96,6 @@ __all__ = [
     "StudyAlreadyExistsError",
     "StudyNotFoundError",
     "UnsupportedExportError",
+    "UsernameConflictError",
     "VersionConflictError",
 ]

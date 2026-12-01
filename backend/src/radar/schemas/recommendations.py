@@ -25,7 +25,6 @@ class RecommendationCreate(Schema):
     main_risk: NonEmptyStr
     reconsider_if: NonEmptyStr
     conditional: bool = True
-    author: NonEmptyStr
     checked_at: datetime | None = None
 
 
@@ -33,6 +32,7 @@ class RecommendationRead(RecommendationCreate):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     created_at: datetime
+    author: NonEmptyStr
 
 
 RecommendationSummary = RecommendationRead

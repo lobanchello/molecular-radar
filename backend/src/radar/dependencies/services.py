@@ -1,10 +1,7 @@
-from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from radar.db.session import async_session_maker
 from radar.services.candidates import CandidateService
 from radar.services.claims import ClaimService
 from radar.services.diseases import DiseaseService
@@ -20,14 +17,7 @@ from radar.services.snapshots import SnapshotService
 from radar.services.sources import SourceService
 from radar.services.studies import StudyService
 
-
-async def get_session() -> AsyncIterator[AsyncSession]:
-    """One session per request; transaction ownership stays in services."""
-    async with async_session_maker() as session:
-        yield session
-
-
-DatabaseSession = Annotated[AsyncSession, Depends(get_session)]
+from .database import DatabaseSession
 
 
 async def get_pipeline_executor(request: Request) -> PipelineExecutor | None:

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from radar.db.models import Dossier
+from radar.repositories.access_scope import readable_run_ids
 from radar.repositories.base import BaseRepository
 
 
@@ -23,8 +24,12 @@ class DossierRepository(BaseRepository[Dossier]):
         status: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[Dossier], int]:
         statement = select(Dossier)
+        if user_id is not None:
+            statement = statement.where(Dossier.run_id.in_(readable_run_ids(user_id)))
         if candidate_id is not None:
             statement = statement.where(Dossier.candidate_id == candidate_id)
         if disease_id is not None:
@@ -77,9 +82,7 @@ class DossierRepository(BaseRepository[Dossier]):
         )
         return (await self.session.scalars(stmt)).one_or_none()
 
-    async def list_versions(
-        self, run_id: UUID, candidate_id: UUID
-    ) -> list[Dossier]:
+    async def list_versions(self, run_id: UUID, candidate_id: UUID) -> list[Dossier]:
         stmt = (
             select(Dossier)
             .where(

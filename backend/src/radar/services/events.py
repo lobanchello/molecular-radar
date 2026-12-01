@@ -4,6 +4,7 @@ from radar.core.exceptions.candidates import CandidateNotFoundError
 from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.events import EventNotFoundError, EventNotInRunError
 from radar.core.exceptions.studies import StudyNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Event
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.diseases import DiseaseRepository
@@ -23,6 +24,7 @@ from ._common import (
     require,
     require_valid,
 )
+from .access import AccessService
 
 
 class EventService:
@@ -34,7 +36,8 @@ class EventService:
         self.diseases = DiseaseRepository(session)
 
     @operation
-    async def get_by_id(self, event_id, run_id):
+    async def get_by_id(self, event_id, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         return EventRead.model_validate(
             by_id(items(r, "events"), event_id, EventNotInRunError)
@@ -59,7 +62,9 @@ class EventService:
         date_from=None,
         date_to=None,
         date_precision=None,
+        current_user: CurrentUser,
     ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         from .radar_filters import event_matches
 
         _, r = await frozen_run(self.session, run_id)
@@ -163,5 +168,8 @@ class EventService:
         await check_records(self.session, record_ids)
         await self.events.link_records(event_id, record_ids)
 
-    async def list_evidence(self, event_id, run_id):
-        return (await self.get_by_id(event_id, run_id)).evidence
+    @operation
+    async def list_evidence(self, event_id, run_id, *, current_user: CurrentUser):
+        return (
+            await self.get_by_id(event_id, run_id, current_user=current_user)
+        ).evidence

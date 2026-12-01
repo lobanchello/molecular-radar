@@ -6,10 +6,12 @@ from dataclasses import dataclass
 from io import BytesIO
 
 from radar.core.exceptions.exports import UnsupportedExportError
+from radar.core.security.principal import CurrentUser
 from radar.schemas.exports import ExportRequest
 from radar.schemas.runs import RunDetail
 
 from ._common import frozen_run, operation
+from .access import AccessService
 from .dossiers import DossierService
 from .market import MarketService
 from .runs import RunService
@@ -47,17 +49,21 @@ class ExportService:
     def __init__(self, session):
         self.session = session
 
-    async def _collect_export_data(self, payload):
+    async def _collect_export_data(self, payload, *, current_user: CurrentUser):
         if payload.resource_type == "run":
             run, result = await frozen_run(self.session, payload.resource_id)
-            sources = await RunService(self.session).get_sources(run.id)
+            sources = await RunService(self.session).get_sources(
+                run.id, current_user=current_user
+            )
             return {
                 "run": RunDetail.model_validate(run).model_dump(mode="json"),
                 "sources": [x.model_dump(mode="json") for x in sources],
                 "result": result,
             }
         if payload.resource_type == "dossier":
-            dto = await DossierService(self.session).get_by_id(payload.resource_id)
+            dto = await DossierService(self.session).get_by_id(
+                payload.resource_id, current_user=current_user
+            )
             data = dto.model_dump(mode="json")
             run, result = await frozen_run(self.session, dto.content.run_id)
             data["run_metadata"] = {
@@ -68,7 +74,9 @@ class ExportService:
             }
             return data
         if payload.resource_type == "market_scenario":
-            dto = await MarketService(self.session).get_by_id(payload.resource_id)
+            dto = await MarketService(self.session).get_by_id(
+                payload.resource_id, current_user=current_user
+            )
             return dto.model_dump(mode="json")
         raise UnsupportedExportError()
 
@@ -80,8 +88,9 @@ class ExportService:
         }
 
     @operation
-    async def export(self, payload: ExportRequest):
-        data = await self._collect_export_data(payload)
+    async def export(self, payload: ExportRequest, *, current_user: CurrentUser):
+        await AccessService(self.session).require_export(payload, current_user)
+        data = await self._collect_export_data(payload, current_user=current_user)
         meta = self._build_metadata(payload)
         filename = f"{payload.resource_type}-{payload.resource_id}"
         if payload.format == "json":

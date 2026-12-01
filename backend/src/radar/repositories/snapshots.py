@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.models import Run, Snapshot, SnapshotRecord, SourceRecord
+from radar.repositories.access_scope import readable_snapshot_ids
 from radar.repositories.base import BaseRepository
 
 
@@ -23,8 +24,14 @@ class SnapshotRepository(BaseRepository[Snapshot]):
         disease_id: UUID | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[Snapshot], int]:
         statement = select(Snapshot)
+        if user_id is not None:
+            statement = statement.where(
+                Snapshot.id.in_(readable_snapshot_ids(user_id, disease_id=disease_id))
+            )
         if as_of is not None:
             statement = statement.where(Snapshot.as_of == as_of)
         if kind is not None:

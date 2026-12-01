@@ -8,6 +8,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.models import Run, Snapshot, SourceRun
+from radar.repositories.access_scope import readable_run
 from radar.repositories.base import BaseRepository
 
 
@@ -22,8 +23,15 @@ class RunRepository(BaseRepository[Run]):
         snapshot_id: UUID | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
+        owner_id: UUID | None = None,
     ) -> tuple[list[Run], int]:
         statement = select(Run)
+        if user_id is not None:
+            statement = statement.where(readable_run(user_id))
+        if owner_id is not None:
+            statement = statement.where(Run.owner_id == owner_id)
         if disease_id is not None:
             statement = statement.where(Run.disease_id == disease_id)
         if status is not None:
