@@ -1,0 +1,120 @@
+import asyncio
+
+from radar_ai.core.errors import AIError
+from radar_ai.schemas.contracts import ToolCall, Usage
+from radar_ai.tools.definitions import external_toolset
+
+
+def usage_of(result):
+    u = result.usage
+
+    return Usage(
+        requests=u.requests, input_tokens=u.input_tokens, output_tokens=u.output_tokens
+    )
+
+
+class GroqProvider:
+    def __init__(self, settings):
+        self.s = settings
+        self.client = None
+
+    async def close(self):
+        if self.client is not None:
+            await self.client.close()
+
+    def model(self, name):
+        from groq import AsyncGroq
+        from pydantic_ai.models.groq import GroqModel
+        from pydantic_ai.providers.groq import GroqProvider as SDKProvider
+
+        if self.client is None:
+            self.client = AsyncGroq(
+                api_key=self.s.groq_api_key.get_secret_value(), max_retries=0
+            )
+        return GroqModel(name, provider=SDKProvider(groq_client=self.client))
+
+    async def _run(self, agent, *args, **kwargs):
+        from groq import APIConnectionError, APITimeoutError
+        from pydantic_ai import UsageLimits
+        from pydantic_ai.exceptions import (
+            ModelHTTPError,
+            UnexpectedModelBehavior,
+            UsageLimitExceeded,
+        )
+
+        try:
+            async with asyncio.timeout(self.s.ai_timeout_seconds):
+                return await agent.run(
+                    *args,
+                    **kwargs,
+                    usage_limits=UsageLimits(request_limit=1),
+                    model_settings={
+                        "max_tokens": self.s.ai_max_output_tokens,
+                        "timeout": self.s.ai_timeout_seconds,
+                    },
+                )
+        except ModelHTTPError as exc:
+            status = exc.status_code
+            if status == 429:
+                raise AIError("PROVIDER_RATE_LIMIT", 429, 60) from None
+            if status >= 500:
+                raise AIError("PROVIDER_UNAVAILABLE", 503) from None
+            raise AIError("PROVIDER_REJECTED", 502) from None
+        except (TimeoutError, APITimeoutError):
+            raise AIError("PROVIDER_TIMEOUT", 503) from None
+        except APIConnectionError:
+            raise AIError("PROVIDER_UNAVAILABLE", 503) from None
+        except (UnexpectedModelBehavior, UsageLimitExceeded):
+            raise AIError("MODEL_OUTPUT_INVALID", 502) from None
+        except Exception as exc:
+            # Never include upstream response bodies, prompts, or API keys in errors.
+            if isinstance(exc, AIError):
+                raise
+            raise AIError("PROVIDER_ERROR", 502) from None
+
+    async def structured(self, model, prompt, output_type, context):
+        from pydantic_ai import Agent, NativeOutput
+
+        from radar_ai.prompts.manager import SYSTEM
+
+        agent = Agent(
+            self.model(model),
+            instructions=SYSTEM,
+            output_type=NativeOutput(output_type, strict=False),
+            retries=0,
+        )
+        r = await self._run(agent, prompt)
+        return r.output, usage_of(r)
+
+    async def step(self, model, prompt, context, history=None, results=None):
+        from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults
+        from pydantic_ai.messages import ModelMessagesTypeAdapter
+
+        from radar_ai.prompts.manager import SYSTEM
+
+        agent = Agent(
+            self.model(model),
+            instructions=SYSTEM
+            + " During search use permitted tools or return a short search summary. Do not output final clinical conclusions yet.",
+            output_type=[str, DeferredToolRequests],
+            toolsets=[external_toolset(context)],
+            retries=0,
+        )
+        kwargs = {}
+        if history is not None:
+            kwargs["message_history"] = ModelMessagesTypeAdapter.validate_json(history)
+            kwargs["deferred_tool_results"] = DeferredToolResults(calls=results)
+        r = await self._run(agent, prompt if history is None else None, **kwargs)
+        if isinstance(r.output, DeferredToolRequests):
+            calls = [
+                ToolCall(
+                    id=c.tool_call_id, name=c.tool_name, arguments=c.args_as_dict()
+                )
+                for c in r.output.calls
+            ]
+            return (
+                calls,
+                ModelMessagesTypeAdapter.dump_json(r.all_messages()).decode(),
+                usage_of(r),
+            )
+        return str(r.output), None, usage_of(r)

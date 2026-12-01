@@ -1,0 +1,236 @@
+import asyncio
+import hashlib
+import json
+import logging
+
+from prometheus_client import Counter, Histogram
+
+from radar_ai.core.budget import BudgetManager
+from radar_ai.core.errors import AIError
+from radar_ai.core.security import decode_state, encode_state
+from radar_ai.prompts.manager import SYSTEM, VERSION, prompt_for
+from radar_ai.schemas.contracts import OUTPUTS, Reply, ToolCall, Usage
+from radar_ai.services.evidence import check_input, verify_output
+from radar_ai.tools.definitions import validate_call
+
+CALLS = Counter("radar_ai_calls_total", "LLM calls", ["model", "outcome"])
+TOKENS = Counter(
+    "radar_ai_tokens_total", "Reported token usage", ["model", "direction"]
+)
+LATENCY = Histogram("radar_ai_call_seconds", "LLM latency", ["model"])
+log = logging.getLogger("radar_ai")
+
+
+def evidence_digest(req):
+    return sorted(
+        {hashlib.sha256(e.model_dump_json().encode()).hexdigest() for e in req.evidence}
+    )
+
+
+class Engine:
+    def __init__(self, settings, provider):
+        self.s = settings
+        self.provider = provider
+        self.budget = BudgetManager(settings)
+        self.sem = asyncio.Semaphore(settings.ai_concurrency)
+
+    def reply(self, model, usage, **kwargs):
+        return Reply(model=model, prompt_version=VERSION, usage=usage, **kwargs)
+
+    async def invoke(self, model, req, prompt, method, *args, overhead=0):
+        check_input(req)
+        if len(prompt.encode()) > self.s.ai_max_context_bytes:
+            raise AIError("CONTEXT_TOO_LARGE", 422)
+        estimate = self.budget.estimate(prompt + SYSTEM, overhead)
+        self.budget.check_run(req.used, estimate)
+        async with self.sem:
+            reservation = await self.budget.reserve(model, estimate)
+            try:
+                with LATENCY.labels(model).time():
+                    result = await method(model, prompt, *args)
+                usage = result[-1]
+                await self.budget.reconcile(reservation, usage.tokens)
+                CALLS.labels(model, "ok").inc()
+                TOKENS.labels(model, "input").inc(usage.input_tokens)
+                TOKENS.labels(model, "output").inc(usage.output_tokens)
+                log.info(
+                    "llm_completed run_id=%s attempt_id=%s trace_id=%s model=%s prompt_version=%s input_tokens=%d output_tokens=%d",
+                    req.context.run_id,
+                    req.context.attempt_id,
+                    req.context.trace_id,
+                    model,
+                    VERSION,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                )
+                return result
+            except Exception:
+                CALLS.labels(model, "error").inc()
+                raise
+
+    async def structured(self, op, req):
+        model = (
+            self.s.ai_fast_model
+            if op in {"relevance", "extract"}
+            else self.s.ai_primary_model
+        )
+        check_input(req)
+        if not req.evidence:
+            return self.reply(
+                model, Usage(), status="partial", limitations=["NO_EVIDENCE"]
+            )
+        schema = OUTPUTS[op]
+        prompt = prompt_for(op, req)
+        try:
+            output, usage = await self.invoke(
+                model,
+                req,
+                prompt,
+                self.provider.structured,
+                schema,
+                req.context,
+                overhead=len(json.dumps(schema.model_json_schema())) // 3,
+            )
+        except AIError as exc:
+            if exc.code in {
+                "RUN_BUDGET_EXHAUSTED",
+                "CONTEXT_TOO_LARGE",
+                "CONTEXT_BUDGET_EXCEEDED",
+            }:
+                return self.reply(
+                    model, Usage(), status="partial", limitations=[exc.code]
+                )
+            raise
+        try:
+            verify_output(output, req)
+        except AIError as exc:
+            return self.reply(model, usage, status="partial", limitations=[exc.code])
+        limits = list(output.limitations)
+        if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
+            limits.append("RUN_BUDGET_EXHAUSTED")
+        return self.reply(
+            model,
+            usage,
+            status="partial" if limits else "completed",
+            result=output.model_dump(mode="json"),
+            limitations=limits,
+        )
+
+    async def step(self, req):
+        model = self.s.ai_primary_model
+        history = None
+        results = None
+        iteration = 0
+        prior_tools = 0
+        secret = self.s.ai_service_token.get_secret_value()
+        ctx = req.context.model_dump(mode="json")
+        check_input(req)
+        if req.state:
+            st = decode_state(req.state, secret)
+            if (
+                st["context"] != ctx
+                or st["task"] != req.task
+                or st["prompt_version"] != VERSION
+            ):
+                raise AIError("STATE_CONTEXT_MISMATCH", 409)
+            if (
+                req.used.requests < st["used"]["requests"]
+                or req.used.tokens
+                < st["used"]["input_tokens"] + st["used"]["output_tokens"]
+                or req.used.tool_calls < st["used"]["tool_calls"]
+            ):
+                raise AIError("BUDGET_ROLLBACK", 409)
+            calls = [ToolCall.model_validate(c) for c in st["calls"]]
+            expected = {c.id for c in calls}
+            if {r.id for r in req.tool_results} != expected or len(
+                req.tool_results
+            ) != len(expected):
+                raise AIError("TOOL_RESULT_MISMATCH", 422)
+            history = st["history"]
+            iteration = st["iteration"]
+            prior_tools = st["tool_count"]
+            # Every returned evidence fragment must be supplied in the new request corpus too.
+            known = check_input(req)
+            if not set(st["evidence_digests"]) <= set(evidence_digest(req)):
+                raise AIError("STATE_EVIDENCE_CHANGED", 409)
+            for tr in req.tool_results:
+                for e in tr.evidence:
+                    if known.get((e.source_record_id, e.locator)) != e:
+                        raise AIError("UNKNOWN_TOOL_EVIDENCE")
+            results = {r.id: r.model_dump(mode="json") for r in req.tool_results}
+        elif req.tool_results:
+            raise AIError("UNEXPECTED_TOOL_RESULTS")
+        if iteration >= self.s.ai_max_iterations:
+            return self.reply(
+                model, Usage(), status="partial", limitations=["ITERATION_LIMIT"]
+            )
+        prompt = prompt_for("agent", req)
+        # History and tool results also contribute to the resumed provider context.
+        if history is not None:
+            prompt = history + json.dumps(results, ensure_ascii=False)
+        try:
+            out, hist, usage = await self.invoke(
+                model,
+                req,
+                prompt,
+                self.provider.step,
+                req.context,
+                history,
+                results,
+                overhead=900,
+            )
+        except AIError as exc:
+            if exc.code in {
+                "RUN_BUDGET_EXHAUSTED",
+                "CONTEXT_TOO_LARGE",
+                "CONTEXT_BUDGET_EXCEEDED",
+            }:
+                return self.reply(
+                    model, Usage(), status="partial", limitations=[exc.code]
+                )
+            raise
+        if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
+            return self.reply(
+                model, usage, status="partial", limitations=["RUN_BUDGET_EXHAUSTED"]
+            )
+        if not isinstance(out, list):
+            # Search summaries are not grounded facts; final output via /extract or /analyze.
+            return self.reply(
+                model, usage, status="completed", result={"search_summary": out}
+            )
+        if (
+            not out
+            or prior_tools + len(out) > self.s.ai_max_tool_calls
+            or req.used.tool_calls + len(out) > self.s.ai_max_tool_calls
+        ):
+            return self.reply(
+                model, usage, status="partial", limitations=["TOOL_LIMIT"]
+            )
+        try:
+            calls = [validate_call(c, req.context) for c in out]
+        except AIError as exc:
+            return self.reply(model, usage, status="partial", limitations=[exc.code])
+        if len({c.id for c in calls}) != len(calls):
+            return self.reply(
+                model, usage, status="partial", limitations=["DUPLICATE_TOOL_ID"]
+            )
+        usage = usage.plus(Usage(tool_calls=len(calls)))
+        state = encode_state(
+            {
+                "context": ctx,
+                "task": req.task,
+                "history": hist,
+                "iteration": iteration + 1,
+                "tool_count": prior_tools + len(calls),
+                "calls": [c.model_dump(mode="json") for c in calls],
+                "used": req.used.plus(usage).model_dump(),
+                "prompt_version": VERSION,
+                "evidence_digests": evidence_digest(req),
+            },
+            secret,
+        )
+        if len(state) > 180000:
+            return self.reply(
+                model, usage, status="partial", limitations=["STATE_LIMIT"]
+            )
+        return self.reply(model, usage, status="needs_tools", calls=calls, state=state)
