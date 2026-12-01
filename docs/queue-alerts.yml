@@ -1,0 +1,29 @@
+# Example Prometheus rules. No deployment of Prometheus/Alertmanager in this stage.
+groups:
+  - name: radar-queue
+    rules:
+      - alert: RadarQueueBacklog
+        expr: radar_queue_pending > 0 and radar_queue_oldest_age_seconds > 300
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Radar pending jobs older than five minutes"}
+      - alert: RadarQueueNoWorker
+        expr: radar_queue_pending > 0 and radar_workers_alive == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "No live worker with pending jobs"}
+      - alert: RadarQueueRedisUnavailable
+        expr: radar_redis_ok == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations: {summary: "Redis unavailable to reconciler"}
+      - alert: RadarQueueReconcileFailed
+        expr: radar_reconcile_ok == 0 or up{job="radar-reconciler"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Reconciler failed or unavailable"}
+      - alert: RadarQueueFailedAttempts
+        expr: sum(increase(radar_jobs_total{outcome="failed"}[5m])) > 3
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "Increase in failed radar jobs"}

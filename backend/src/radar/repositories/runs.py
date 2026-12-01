@@ -57,6 +57,8 @@ class RunRepository(BaseRepository[Run]):
         values["started_at" if status == "running" else "finished_at"] = datetime.now(
             UTC
         )
+        if status == "failed":
+            values.update(attempt_id=None, heartbeat_at=None, next_retry_at=None)
         if errors is not None:
             values["errors"] = errors
         stmt = (
@@ -104,6 +106,9 @@ class RunRepository(BaseRepository[Run]):
                 errors=errors,
                 status=status,
                 finished_at=datetime.now(UTC),
+                attempt_id=None,
+                heartbeat_at=None,
+                next_retry_at=None,
             )
             .returning(Run)
             .execution_options(populate_existing=True)

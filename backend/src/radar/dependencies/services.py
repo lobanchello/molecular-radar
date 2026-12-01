@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends
 
 from radar.services.candidates import CandidateService
 from radar.services.claims import ClaimService
@@ -12,21 +12,12 @@ from radar.services.imports import ImportService
 from radar.services.market import MarketService
 from radar.services.recommendations import RecommendationService
 from radar.services.reviews import ReviewService
-from radar.services.runs import PipelineExecutor, RunService
+from radar.services.runs import RunService
 from radar.services.snapshots import SnapshotService
 from radar.services.sources import SourceService
 from radar.services.studies import StudyService
 
 from .database import DatabaseSession
-
-
-async def get_pipeline_executor(request: Request) -> PipelineExecutor | None:
-    """Optional application-level factory; never capture the request session."""
-    factory = getattr(request.app.state, "pipeline_executor_factory", None)
-    return factory() if factory is not None else None
-
-
-PipelineExecutorDep = Annotated[PipelineExecutor | None, Depends(get_pipeline_executor)]
 
 
 async def get_disease_service(session: DatabaseSession) -> DiseaseService:

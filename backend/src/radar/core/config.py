@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[3]
@@ -43,6 +43,54 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=60, ge=1, le=1440)
     refresh_token_expire_days: int = Field(default=7, ge=1, le=30)
     docs_enabled: bool = False
+
+    # Redis / durable task queue. Password and URL are excluded from repr.
+    redis_host: str = "127.0.0.1"
+    redis_port: int = Field(default=6379, ge=1, le=65535)
+    redis_db: int = Field(default=0, ge=0)
+    redis_password: SecretStr | None = Field(default=None, repr=False)
+    redis_url: SecretStr | None = Field(default=None, repr=False)
+    redis_connect_timeout: float = Field(default=3, gt=0)
+    redis_command_timeout: float = Field(default=5, gt=1)
+    queue_name: str = Field(default="radar:runs", min_length=1)
+    queue_group: str = Field(default="radar-workers", min_length=1)
+    job_timeout: int = Field(default=900, ge=1)
+    job_max_tries: int = Field(default=3, ge=1, le=10)
+    job_retry_window_seconds: int = Field(default=3600, ge=1)
+    retry_base_seconds: float = Field(default=5, gt=0)
+    retry_cap_seconds: float = Field(default=120, gt=0)
+    heartbeat_interval_seconds: int = Field(default=15, ge=1)
+    heartbeat_expire_seconds: int = Field(default=90, ge=3)
+    reconcile_interval_seconds: int = Field(default=15, ge=1)
+    pending_requeue_seconds: int = Field(default=120, ge=1)
+    reconcile_batch_size: int = Field(default=100, ge=1, le=1000)
+    pipeline_factory: str = ""
+    queue_smoke_enabled: bool = False
+    metrics_host: str = "127.0.0.1"
+    api_metrics_port: int = Field(default=9101, ge=0, le=65535)
+    worker_metrics_port: int = Field(default=9102, ge=0, le=65535)
+    reconciler_metrics_port: int = Field(default=9103, ge=0, le=65535)
+
+    @model_validator(mode="after")
+    def validate_queue(self):
+        if self.heartbeat_expire_seconds <= 2 * self.heartbeat_interval_seconds:
+            raise ValueError("Heartbeat expiry must exceed twice its interval.")
+        if self.retry_cap_seconds < self.retry_base_seconds:
+            raise ValueError("Retry cap must be >= base.")
+        if self.job_retry_window_seconds < self.job_timeout:
+            raise ValueError("Retry window must be >= task timeout.")
+        ports = [
+            p
+            for p in (
+                self.api_metrics_port,
+                self.worker_metrics_port,
+                self.reconciler_metrics_port,
+            )
+            if p
+        ]
+        if len(ports) != len(set(ports)):
+            raise ValueError("Metrics ports must differ.")
+        return self
 
     @field_validator("jwt_secret_key")
     @classmethod

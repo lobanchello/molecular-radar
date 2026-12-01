@@ -5,32 +5,45 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.exc import SQLAlchemyError
+from prometheus_client import start_http_server
 
 from radar.api.exception_handlers import register_exception_handlers
 from radar.api.router import api_router
 from radar.core.config import settings
-from radar.db.session import async_session_maker, engine
-from radar.services.runs import RunService
+from radar.core.redis import create_redis
+from radar.db.session import engine
+from radar.queue.broker import broker
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    app.state.run_recovery_ok = False
+    app.state.redis = create_redis()
+    metrics = None
     try:
+        if settings.api_metrics_port:
+            metrics = start_http_server(
+                settings.api_metrics_port, addr=settings.metrics_host
+            )
         try:
-            async with asyncio.timeout(5):
-                async with async_session_maker() as session:
-                    await RunService(session).recover_interrupted()
-            app.state.run_recovery_ok = True
-        except (SQLAlchemyError, OSError, TimeoutError):
-            # Keep diagnostics and health available, but refuse new jobs until restart/recovery.
-            logger.error("Interrupted run recovery failed")
+            async with asyncio.timeout(settings.redis_connect_timeout + 2):
+                await broker.startup()
+        except Exception:
+            # Keep login/read APIs available and let reconciler restore jobs.
+            logger.warning("Redis broker startup unavailable")
         yield
     finally:
-        await engine.dispose()
+        try:
+            await broker.shutdown()
+        finally:
+            try:
+                await app.state.redis.aclose()
+            finally:
+                await engine.dispose()
+                if metrics:
+                    metrics[0].shutdown()
+                    metrics[0].server_close()
 
 
 app = FastAPI(
