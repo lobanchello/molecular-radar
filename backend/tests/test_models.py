@@ -32,6 +32,9 @@ TABLES = {
     "candidate_patents",
     "snapshot_records",
     "event_records",
+    "users",
+    "auth_sessions",
+    "run_permissions",
 }
 
 
@@ -53,6 +56,7 @@ def test_all_tables_share_metadata_and_compile_for_postgresql():
         ("candidate_patents", ("candidate_id", "patent_id")),
         ("snapshot_records", ("snapshot_id", "source_record_id")),
         ("event_records", ("event_id", "source_record_id")),
+        ("run_permissions", ("run_id", "user_id")),
     ],
 )
 def test_link_primary_keys(table_name, columns):

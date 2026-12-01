@@ -9,6 +9,7 @@ from .analysis import (
     Recommendation,
     ReviewHistory,
 )
+from .auth import AuthSession, RunPermission, User
 from .clinical import (
     Candidate,
     CandidateAlias,
@@ -37,6 +38,7 @@ from .monitoring import (
 
 __all__ = [
     "Alternative",
+    "AuthSession",
     "Base",
     "Candidate",
     "CandidateAlias",
@@ -53,6 +55,7 @@ __all__ = [
     "Recommendation",
     "ReviewHistory",
     "Run",
+    "RunPermission",
     "Snapshot",
     "SnapshotRecord",
     "Source",
@@ -63,4 +66,5 @@ __all__ = [
     "StudyDisease",
     "StudyIdentifier",
     "StudyResult",
+    "User",
 ]

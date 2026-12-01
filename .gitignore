@@ -1,9 +1,36 @@
+# Python
 .venv/
 __pycache__/
 *.py[cod]
-.env
+*.egg-info/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated backend artifacts
+/backend/openapi.json
+
+# Frontend
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# IDE
 .idea/
 .vscode/
-backend/.env
+
+# OS
+.DS_Store
+Thumbs.db

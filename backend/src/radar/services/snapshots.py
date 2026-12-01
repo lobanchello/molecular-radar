@@ -5,6 +5,7 @@ from radar.core.exceptions.snapshots import (
     SnapshotMismatchError,
     SnapshotNotFoundError,
 )
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Snapshot
 from radar.repositories.runs import RunRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -24,6 +25,7 @@ from ._common import (
     require_valid,
     utcnow,
 )
+from .access import AccessService
 
 
 class SnapshotService:
@@ -35,12 +37,15 @@ class SnapshotService:
         self.records = SourceRecordRepository(session)
         self.runs = RunRepository(session)
 
-    async def _read(self, row):
+    async def _read(self, row, *, current_user: CurrentUser | None = None):
         ids = []
         offset = 0
         while True:
             runs, total = await self.runs.list(
-                snapshot_id=row.id, limit=100, offset=offset
+                snapshot_id=row.id,
+                limit=100,
+                offset=offset,
+                user_id=current_user.id if current_user is not None else None,
             )
             ids.extend(r.id for r in runs)
             offset += len(runs)
@@ -58,18 +63,46 @@ class SnapshotService:
         )
 
     @operation
-    async def get_by_id(self, snapshot_id):
+    async def _get_by_id_internal(self, snapshot_id):
         return await self._read(
             require(await self.snapshots.get_by_id(snapshot_id), SnapshotNotFoundError)
         )
 
     @operation
-    async def list(self, as_of=None, kind=None, disease_id=None, limit=20, offset=0):
+    async def get_by_id(self, snapshot_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_snapshot_read(
+            snapshot_id, current_user
+        )
+        return await self._read(
+            require(await self.snapshots.get_by_id(snapshot_id), SnapshotNotFoundError),
+            current_user=current_user,
+        )
+
+    @operation
+    async def list(
+        self,
+        as_of=None,
+        kind=None,
+        disease_id=None,
+        limit=20,
+        offset=0,
+        *,
+        current_user: CurrentUser,
+    ):
         rows, total = await self.snapshots.list(
-            as_of=as_of, kind=kind, disease_id=disease_id, limit=limit, offset=offset
+            as_of=as_of,
+            kind=kind,
+            disease_id=disease_id,
+            limit=limit,
+            offset=offset,
+            user_id=current_user.id,
         )
         return page(
-            SnapshotRead, [await self._read(r) for r in rows], total, limit, offset
+            SnapshotRead,
+            [await self._read(r, current_user=current_user) for r in rows],
+            total,
+            limit,
+            offset,
         )
 
     @operation
@@ -121,7 +154,12 @@ class SnapshotService:
         return await self._read(row)
 
     @operation
-    async def list_records(self, snapshot_id, limit=20, offset=0):
+    async def list_records(
+        self, snapshot_id, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_snapshot_read(
+            snapshot_id, current_user
+        )
         require(await self.snapshots.get_by_id(snapshot_id), SnapshotNotFoundError)
         rows, total = await self.snapshots.list_records(snapshot_id, limit, offset)
         return page(SourceRecordSummary, rows, total, limit, offset)
@@ -136,13 +174,15 @@ class SnapshotService:
         return await self._read(row)
 
     @operation
-    async def validate_reuse(self, snapshot_id, payload):
+    async def validate_reuse(self, snapshot_id, payload, *, current_user: CurrentUser):
+        await AccessService(self.session).require_snapshot_read(
+            snapshot_id, current_user, owned=True
+        )
         row = require(
             await self.snapshots.get_by_id(snapshot_id), SnapshotNotFoundError
         )
         if row.frozen_at is None or row.as_of != payload.as_of:
             raise SnapshotMismatchError()
-        # One original run must cover the requested filters, not a union of unrelated runs.
         offset = 0
         while True:
             runs, total = await self.runs.list(
@@ -150,13 +190,14 @@ class SnapshotService:
                 disease_id=payload.disease_id,
                 limit=100,
                 offset=offset,
+                owner_id=current_user.id,
             )
             for run in runs:
                 p = run.parameters or {}
                 if (
                     run.status in {"completed", "partial"}
                     and run.period_start <= payload.period_start
-                    and run.period_end >= payload.period_end
+                    and (run.period_end >= payload.period_end)
                     and all(
                         set(map(str, getattr(payload, k)))
                         <= set(map(str, p.get(k, [])))
@@ -176,7 +217,9 @@ class SnapshotService:
         raise SnapshotMismatchError("Snapshot does not cover these filters.")
 
     @operation
-    async def compare(self, from_run_id, to_run_id):
+    async def compare(self, from_run_id, to_run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(from_run_id, current_user)
+        await AccessService(self.session).require_run_read(to_run_id, current_user)
         a, ar = await frozen_run(self.session, from_run_id)
         b, br = await frozen_run(self.session, to_run_id)
         if a.disease_id != b.disease_id:
@@ -185,8 +228,8 @@ class SnapshotService:
         def index(r, k):
             return {str(x["id"]): x for x in items(r, k)}
 
-        ae, be = index(ar, "events"), index(br, "events")
-        ac, bc = index(ar, "candidates"), index(br, "candidates")
+        ae, be = (index(ar, "events"), index(br, "events"))
+        ac, bc = (index(ar, "candidates"), index(br, "candidates"))
 
         def summary(x):
             return CandidateSummary.model_validate(

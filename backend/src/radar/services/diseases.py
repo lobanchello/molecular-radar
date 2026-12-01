@@ -5,6 +5,7 @@ from radar.core.exceptions.diseases import (
     DiseaseNotFoundError,
     DiseaseVersionConflictError,
 )
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Disease
 from radar.repositories.diseases import DiseaseRepository
 from radar.schemas.diseases import DiseaseCreate, DiseaseRead, DiseaseUpdate
@@ -19,6 +20,7 @@ from ._common import (
     require,
     require_valid,
 )
+from .access import require_admin
 
 
 class DiseaseService:
@@ -28,13 +30,13 @@ class DiseaseService:
         self.adapter_keys = None if adapter_keys is None else set(adapter_keys)
 
     @operation
-    async def get_by_id(self, disease_id):
+    async def get_by_id(self, disease_id, *, current_user: CurrentUser):
         return DiseaseRead.model_validate(
             require(await self.diseases.get_by_id(disease_id), DiseaseNotFoundError)
         )
 
     @operation
-    async def list(self, q=None, limit=20, offset=0):
+    async def list(self, q=None, limit=20, offset=0, *, current_user: CurrentUser):
         rows, total = await self.diseases.list(q=q, limit=limit, offset=offset)
         return page(DiseaseRead, rows, total, limit, offset)
 
@@ -104,7 +106,8 @@ class DiseaseService:
             raise DiseaseAlreadyExistsError()
 
     @operation
-    async def create(self, payload: DiseaseCreate):
+    async def create(self, payload: DiseaseCreate, *, current_user: CurrentUser):
+        require_admin(current_user)
         data = await self._prepare(payload)
         await self._unique(data["name_en"], data["subtype"])
         try:
@@ -117,16 +120,17 @@ class DiseaseService:
         return DiseaseRead.model_validate(obj)
 
     @operation
-    async def update(self, disease_id, payload: DiseaseUpdate):
+    async def update(
+        self, disease_id, payload: DiseaseUpdate, *, current_user: CurrentUser
+    ):
+        require_admin(current_user)
         row = require(await self.diseases.get_by_id(disease_id), DiseaseNotFoundError)
-        # Lock and refresh even for a no-op; version check must be atomic.
         await self.session.refresh(row, with_for_update=True)
         if row.version != payload.expected_version:
             raise DiseaseVersionConflictError()
         values = await self._prepare(
             payload, exclude_unset=True, exclude={"expected_version"}
         )
-        # Normalize legacy nested DTO defaults before comparing, not ORM raw JSON shape.
         baseline = mixed_dump(
             DiseaseRead.model_validate(row),
             ("aliases", "related_terms", "search_queries"),

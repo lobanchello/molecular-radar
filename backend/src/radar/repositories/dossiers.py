@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from radar.db.models import Dossier
+from radar.repositories.access_scope import readable_run_ids
 from radar.repositories.base import BaseRepository
 
 
@@ -23,8 +24,12 @@ class DossierRepository(BaseRepository[Dossier]):
         status: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[Dossier], int]:
         statement = select(Dossier)
+        if user_id is not None:
+            statement = statement.where(Dossier.run_id.in_(readable_run_ids(user_id)))
         if candidate_id is not None:
             statement = statement.where(Dossier.candidate_id == candidate_id)
         if disease_id is not None:
@@ -77,29 +82,25 @@ class DossierRepository(BaseRepository[Dossier]):
         )
         return (await self.session.scalars(stmt)).one_or_none()
 
-    async def list_versions(
-        self, candidate_id: UUID, disease_id: UUID, snapshot_id: UUID
-    ) -> list[Dossier]:
+    async def list_versions(self, run_id: UUID, candidate_id: UUID) -> list[Dossier]:
         stmt = (
             select(Dossier)
             .where(
+                Dossier.run_id == run_id,
                 Dossier.candidate_id == candidate_id,
-                Dossier.disease_id == disease_id,
-                Dossier.snapshot_id == snapshot_id,
             )
             .order_by(Dossier.version.desc())
         )
         return list((await self.session.scalars(stmt)).all())
 
     async def get_latest_version(
-        self, candidate_id: UUID, disease_id: UUID, snapshot_id: UUID
+        self, run_id: UUID, candidate_id: UUID
     ) -> Dossier | None:
         stmt = (
             select(Dossier)
             .where(
+                Dossier.run_id == run_id,
                 Dossier.candidate_id == candidate_id,
-                Dossier.disease_id == disease_id,
-                Dossier.snapshot_id == snapshot_id,
             )
             .order_by(Dossier.version.desc())
             .limit(1)

@@ -6,6 +6,7 @@ from radar.core.exceptions.recommendations import (
     RecommendationNotFoundError,
     ScenarioDossierMismatchError,
 )
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Recommendation
 from radar.repositories.dossiers import DossierRepository
 from radar.repositories.market import MarketScenarioRepository
@@ -14,6 +15,7 @@ from radar.repositories.snapshots import SnapshotRepository
 from radar.schemas.recommendations import RecommendationCreate, RecommendationRead
 
 from ._common import mixed_dump, operation, page, require, require_valid
+from .access import AccessService
 
 
 class RecommendationService:
@@ -38,7 +40,10 @@ class RecommendationService:
                 raise EvidenceNotInSnapshotError()
 
     @operation
-    async def create(self, payload: RecommendationCreate):
+    async def create(self, payload: RecommendationCreate, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_write(
+            payload.dossier_id, current_user
+        )
         dossier = require(
             await self.dossiers.get_by_id(payload.dossier_id), DossierNotFoundError
         )
@@ -51,12 +56,17 @@ class RecommendationService:
             )
         return RecommendationRead.model_validate(
             await self.recommendations.add(
-                Recommendation(**mixed_dump(payload, ("rationale",)))
+                Recommendation(
+                    **mixed_dump(payload, ("rationale",)), author=current_user.username
+                )
             )
         )
 
     @operation
-    async def get_by_id(self, recommendation_id):
+    async def get_by_id(self, recommendation_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_recommendation_read(
+            recommendation_id, current_user
+        )
         return RecommendationRead.model_validate(
             require(
                 await self.recommendations.get_by_id(recommendation_id),
@@ -65,7 +75,10 @@ class RecommendationService:
         )
 
     @operation
-    async def list(self, dossier_id, action=None, limit=20, offset=0):
+    async def list(
+        self, dossier_id, action=None, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         rows, total = await self.recommendations.list_by_dossier(
             dossier_id=dossier_id, action=action, limit=limit, offset=offset
         )

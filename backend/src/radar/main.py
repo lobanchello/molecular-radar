@@ -27,7 +27,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             app.state.run_recovery_ok = True
         except (SQLAlchemyError, OSError, TimeoutError):
             # Keep diagnostics and health available, but refuse new jobs until restart/recovery.
-            logger.exception("Interrupted run recovery failed")
+            logger.error("Interrupted run recovery failed")
         yield
     finally:
         await engine.dispose()
@@ -39,6 +39,9 @@ app = FastAPI(
     version=settings.app_version,
     debug=settings.debug,
     lifespan=lifespan,
+    docs_url="/docs" if settings.docs_enabled else None,
+    redoc_url="/redoc" if settings.docs_enabled else None,
+    openapi_url="/openapi.json" if settings.docs_enabled else None,
 )
 register_exception_handlers(app)
 app.add_middleware(

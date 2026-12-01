@@ -1,11 +1,13 @@
 from uuid import NAMESPACE_URL, uuid5
 
+from radar.core.exceptions.auth import ForbiddenError
 from radar.core.exceptions.base import NotFoundError
 from radar.core.exceptions.reviews import (
     DuplicateResolutionConflictError,
     InvalidDuplicateResolutionError,
 )
 from radar.core.exceptions.runs import RunNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import ReviewHistory
 from radar.repositories.reviews import ReviewRepository
 from radar.repositories.runs import RunRepository
@@ -20,6 +22,7 @@ from ._common import (
     require,
     require_valid,
 )
+from .access import AccessService
 
 
 class ReviewService:
@@ -65,33 +68,61 @@ class ReviewService:
         )
 
     @operation
-    async def get_by_id(self, review_id):
-        return ReviewEntry.model_validate(
-            require(await self.reviews.get_by_id(review_id), NotFoundError)
+    async def get_by_id(self, review_id, *, current_user: CurrentUser):
+        row = require(await self.reviews.get_by_id(review_id), NotFoundError)
+        if row.dossier_id is None:
+            raise ForbiddenError()
+        await AccessService(self.session).require_dossier_read(
+            row.dossier_id, current_user
         )
+        return ReviewEntry.model_validate(row)
 
     @operation
     async def list(
-        self, dossier_id=None, entity_type=None, entity_id=None, limit=20, offset=0
+        self,
+        dossier_id=None,
+        entity_type=None,
+        entity_id=None,
+        limit=20,
+        offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        if dossier_id is not None:
+            await AccessService(self.session).require_dossier_read(
+                dossier_id, current_user
+            )
         rows, total = await self.reviews.list(
             dossier_id=dossier_id,
             entity_type=entity_type,
             entity_id=entity_id,
             limit=limit,
             offset=offset,
+            user_id=current_user.id,
         )
         return page(ReviewEntry, rows, total, limit, offset)
 
     @operation
-    async def list_by_entity(self, entity_type, entity_id):
-        return [
-            ReviewEntry.model_validate(x)
-            for x in await self.reviews.list_by_entity(entity_type, entity_id)
-        ]
+    async def list_by_entity(
+        self, entity_type, entity_id, *, current_user: CurrentUser
+    ):
+        rows = await self.reviews.list_by_entity(entity_type, entity_id)
+        visible = []
+        for row in rows:
+            if row.dossier_id is None:
+                continue
+            try:
+                await AccessService(self.session).require_dossier_read(
+                    row.dossier_id, current_user
+                )
+            except ForbiddenError:
+                continue
+            visible.append(ReviewEntry.model_validate(row))
+        return visible
 
     @operation
-    async def list_by_dossier(self, dossier_id):
+    async def list_by_dossier(self, dossier_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         return [
             ReviewEntry.model_validate(x)
             for x in await self.reviews.list_by_dossier(dossier_id)
@@ -101,7 +132,10 @@ class ReviewService:
         return uuid5(NAMESPACE_URL, f"radar:{run_id}:{proposal_id}")
 
     @operation
-    async def list_duplicate_proposals(self, run_id, limit=20, offset=0):
+    async def list_duplicate_proposals(
+        self, run_id, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, result = await frozen_run(self.session, run_id)
         rows = []
         for p in items(result, "duplicate_proposals"):
@@ -121,7 +155,12 @@ class ReviewService:
         )
 
     @operation
-    async def resolve_duplicate(self, payload: DuplicateResolution):
+    async def resolve_duplicate(
+        self, payload: DuplicateResolution, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_run_write(
+            payload.run_id, current_user
+        )
         if payload.decision != "reject":
             raise InvalidDuplicateResolutionError(
                 "Reversible merge/unmerge is not implemented in MVP."
@@ -146,7 +185,7 @@ class ReviewService:
             entity_type="duplicate_proposal",
             entity_id=entity_id,
             operation="reject",
-            actor=payload.actor,
+            actor=current_user.username,
             reason=payload.reason,
             before={**proposal, "status": "pending"},
             after={**proposal, "status": "rejected"},

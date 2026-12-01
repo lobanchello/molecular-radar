@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -30,11 +31,17 @@ def clinical_database_url() -> str:
 
 
 def test_clinical_repositories_with_postgresql(clinical_database_url: str) -> None:
-    asyncio.run(_exercise_clinical_repositories(clinical_database_url))
+    asyncio.run(
+        _exercise_clinical_repositories(clinical_database_url),
+        loop_factory=asyncio.SelectorEventLoop if sys.platform == "win32" else None,
+    )
 
 
 def test_disease_version_conflict_with_postgresql(clinical_database_url: str) -> None:
-    asyncio.run(_exercise_disease_version_conflict(clinical_database_url))
+    asyncio.run(
+        _exercise_disease_version_conflict(clinical_database_url),
+        loop_factory=asyncio.SelectorEventLoop if sys.platform == "win32" else None,
+    )
 
 
 async def _exercise_disease_version_conflict(url: str) -> None:

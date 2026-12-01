@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.models import EventRecord, SnapshotRecord, SourceRecord
+from radar.repositories.access_scope import readable_record_ids
 from radar.repositories.base import BaseRepository
 
 
@@ -77,8 +78,12 @@ class SourceRecordRepository(BaseRepository[SourceRecord]):
         record_ids: Sequence[UUID] | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[SourceRecord], int]:
         stmt = select(SourceRecord)
+        if user_id is not None:
+            stmt = stmt.where(SourceRecord.id.in_(readable_record_ids(user_id)))
         if source_id is not None:
             stmt = stmt.where(SourceRecord.source_id == source_id)
         if snapshot_id is not None:

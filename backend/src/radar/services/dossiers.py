@@ -11,6 +11,7 @@ from radar.core.exceptions.dossiers import (
     InvalidDossierStateError,
 )
 from radar.core.exceptions.studies import CohortMismatchError, CohortNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Claim, Dossier
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.claims import ClaimRepository
@@ -40,6 +41,7 @@ from ._common import (
     require_valid,
     utcnow,
 )
+from .access import AccessService
 from .frozen import project
 from .reviews import ReviewService
 
@@ -79,7 +81,8 @@ class DossierService:
         )
 
     @operation
-    async def get_by_id(self, dossier_id):
+    async def get_by_id(self, dossier_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         return await self._read(
             require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
         )
@@ -93,7 +96,13 @@ class DossierService:
         status=None,
         limit=20,
         offset=0,
+        *,
+        current_user: CurrentUser,
     ):
+        if snapshot_id is not None:
+            await AccessService(self.session).require_snapshot_read(
+                snapshot_id, current_user
+            )
         rows, total = await self.dossiers.list(
             candidate_id=candidate_id,
             disease_id=disease_id,
@@ -101,13 +110,19 @@ class DossierService:
             status=status,
             limit=limit,
             offset=offset,
+            user_id=current_user.id,
         )
         return page(DossierSummary, rows, total, limit, offset)
 
-    async def _validate_cohort(self, cohort_id, disease_id):
+    async def _validate_cohort(self, cohort_id, disease_id, *, run_id: UUID):
         if cohort_id is None:
             return None
-        row = require(await self.studies.get_cohort(cohort_id), CohortNotFoundError)
+        from radar.schemas.studies import CohortRead
+
+        _, result = await frozen_run(self.session, run_id)
+        row = CohortRead.model_validate(
+            by_id(items(result, "cohorts"), cohort_id, CohortNotFoundError)
+        )
         if row.disease_id != disease_id or row.kind != "russian_target":
             raise CohortMismatchError()
         return row
@@ -156,7 +171,10 @@ class DossierService:
         ).model_dump(mode="json")
 
     @operation
-    async def create(self, payload: DossierCreate):
+    async def create(self, payload: DossierCreate, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_write(
+            payload.run_id, current_user
+        )
         run, result = await frozen_run(self.session, payload.run_id)
         require_valid(run.disease_id == payload.disease_id, "Run disease mismatch.")
         candidate = by_id(
@@ -166,17 +184,18 @@ class DossierService:
             await self.candidates.get_for_update(payload.candidate_id),
             CandidateNotFoundError,
         )
-        cohort = await self._validate_cohort(payload.cohort_id, payload.disease_id)
-        latest = await self.dossiers.get_latest_version(
-            payload.candidate_id, payload.disease_id, run.snapshot_id
+        cohort = await self._validate_cohort(
+            payload.cohort_id, payload.disease_id, run_id=payload.run_id
         )
+        latest = await self.dossiers.get_latest_version(run.id, payload.candidate_id)
         row = await self.dossiers.add(
             Dossier(
+                run_id=run.id,
                 candidate_id=payload.candidate_id,
                 disease_id=payload.disease_id,
                 cohort_id=payload.cohort_id,
                 snapshot_id=run.snapshot_id,
-                version=(latest.version + 1 if latest else 1),
+                version=latest.version + 1 if latest else 1,
                 status="draft",
                 content=self._build_content(payload.run_id, result, candidate, cohort),
             )
@@ -217,7 +236,12 @@ class DossierService:
                 )
 
     @operation
-    async def update(self, dossier_id, payload: DossierPatch):
+    async def update(
+        self, dossier_id, payload: DossierPatch, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_write(
+            dossier_id, current_user
+        )
         row = require(
             await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
         )
@@ -230,8 +254,7 @@ class DossierService:
         if "content" in payload.model_fields_set:
             content = payload.content.model_dump(mode="json")
             require_valid(
-                str(content["run_id"]) == str(row.content["run_id"]),
-                "Dossier run cannot change.",
+                str(content["run_id"]) == str(row.run_id), "Dossier run cannot change."
             )
             await self.session.refresh(row, attribute_names=["claims"])
             for c in row.claims:
@@ -243,7 +266,9 @@ class DossierService:
             if content != row.content:
                 values["content"] = content
         if "cohort_id" in payload.model_fields_set:
-            cohort = await self._validate_cohort(payload.cohort_id, row.disease_id)
+            cohort = await self._validate_cohort(
+                payload.cohort_id, row.disease_id, run_id=row.run_id
+            )
             if payload.cohort_id != row.cohort_id:
                 from radar.schemas.studies import CohortRead
 
@@ -278,7 +303,7 @@ class DossierService:
             if status == "published":
                 await self._validate_publication(row, row.content)
             values.update(
-                status=status, reviewed_at=utcnow(), reviewed_by=payload.actor
+                status=status, reviewed_at=utcnow(), reviewed_by=current_user.username
             )
         if values:
             row = require(
@@ -291,7 +316,7 @@ class DossierService:
                 entity_id=row.id,
                 dossier_id=row.id,
                 operation="edit",
-                actor=payload.actor,
+                actor=current_user.username,
                 reason=payload.reason,
                 before=before,
                 after=after,
@@ -299,9 +324,13 @@ class DossierService:
         return await self._read(row)
 
     @operation
-    async def create_revision(self, dossier_id, payload: DossierRevision):
+    async def create_revision(
+        self, dossier_id, payload: DossierRevision, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_write(
+            dossier_id, current_user
+        )
         old = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
-        # Lock candidate first, then dossier; version group serialized across all revisions.
         require(
             await self.candidates.get_for_update(old.candidate_id),
             CandidateNotFoundError,
@@ -309,11 +338,10 @@ class DossierService:
         old = require(
             await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
         )
-        latest = await self.dossiers.get_latest_version(
-            old.candidate_id, old.disease_id, old.snapshot_id
-        )
+        latest = await self.dossiers.get_latest_version(old.run_id, old.candidate_id)
         row = await self.dossiers.add(
             Dossier(
+                run_id=old.run_id,
                 candidate_id=old.candidate_id,
                 disease_id=old.disease_id,
                 cohort_id=old.cohort_id,
@@ -334,7 +362,7 @@ class DossierService:
             entity_id=row.id,
             dossier_id=row.id,
             operation="edit",
-            actor=payload.actor,
+            actor=current_user.username,
             reason=payload.reason,
             before={"revision_of": str(old.id)},
             after={"version": row.version},
@@ -342,27 +370,33 @@ class DossierService:
         return await self._read(row)
 
     @operation
-    async def list_revisions(self, dossier_id):
+    async def list_revisions(self, dossier_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         row = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
         return [
             DossierSummary.model_validate(x)
-            for x in await self.dossiers.list_versions(
-                row.candidate_id, row.disease_id, row.snapshot_id
-            )
+            for x in await self.dossiers.list_versions(row.run_id, row.candidate_id)
         ]
 
-    async def review(self, dossier_id, actor, reason):
+    async def review(self, dossier_id, reason, *, current_user: CurrentUser):
         return await self.update(
-            dossier_id, DossierPatch(status="reviewed", actor=actor, reason=reason)
+            dossier_id,
+            DossierPatch(status="reviewed", reason=reason),
+            current_user=current_user,
         )
 
-    async def publish(self, dossier_id, actor, reason):
+    async def publish(self, dossier_id, reason, *, current_user: CurrentUser):
         return await self.update(
-            dossier_id, DossierPatch(status="published", actor=actor, reason=reason)
+            dossier_id,
+            DossierPatch(status="published", reason=reason),
+            current_user=current_user,
         )
 
     @operation
-    async def list_patents(self, candidate_id, run_id, limit=20, offset=0):
+    async def list_patents(
+        self, candidate_id, run_id, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         _, r = await frozen_run(self.session, run_id)
         return paginate(
             PatentRead,
@@ -376,7 +410,10 @@ class DossierService:
         )
 
     @operation
-    async def list_alternatives(self, dossier_id, limit=20, offset=0):
+    async def list_alternatives(
+        self, dossier_id, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         row = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
         _, r = await frozen_run(self.session, UUID(row.content["run_id"]))
         return paginate(

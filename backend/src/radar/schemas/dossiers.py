@@ -15,7 +15,6 @@ ClaimStatus = Literal[
 
 
 class ActorReason(Schema):
-    actor: NonEmptyStr
     reason: NonEmptyStr
 
 
@@ -118,6 +117,7 @@ class DossierSummary(ReadSchema):
     created_at: datetime
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
+    run_id: UUID
 
 
 class DossierDetail(DossierSummary):

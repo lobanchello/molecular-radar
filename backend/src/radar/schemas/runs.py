@@ -51,6 +51,7 @@ class RunSummary(ReadSchema):
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    owner_id: UUID
 
 
 class RunError(Schema):

@@ -2,7 +2,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Response
 
-from radar.dependencies import ExportServiceDep
+from radar.dependencies import CurrentUserDep, ExportServiceDep
 from radar.schemas.exports import ExportRequest
 
 router = APIRouter(prefix="/exports", tags=["Exports"])
@@ -24,13 +24,13 @@ router = APIRouter(prefix="/exports", tags=["Exports"])
     },
 )
 async def export_resource(
-    payload: ExportRequest, service: ExportServiceDep
+    payload: ExportRequest, service: ExportServiceDep, *, current_user: CurrentUserDep
 ) -> Response:
-    file = await service.export(payload)
+    file = await service.export(payload, current_user=current_user)
     return Response(
         content=file.content,
         media_type=file.media_type,
         headers={
-            "Content-Disposition": f"attachment; filename=\"{quote(file.filename, safe='.-_')}\"; filename*=UTF-8''{quote(file.filename, safe='')}"
+            "Content-Disposition": f"""attachment; filename="{quote(file.filename, safe=".-_")}"; filename*=UTF-8''{quote(file.filename, safe="")}"""
         },
     )

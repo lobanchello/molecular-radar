@@ -1,7 +1,7 @@
 # Molecule Radar — контракт REST API v1
 
 **Статус:** проект для согласования frontend/backend · 29.11.2026  
-**Стек:** FastAPI + Vue 3 + PostgreSQL; 26 таблиц, без пользователей и авторизации.  
+**Стек:** FastAPI + Vue 3 + PostgreSQL; 29 таблиц, JWT-аутентификация, RBAC и ACL отчётов.  
 **Основа:** ТЗ «Радар перспективных лекарственных молекул», разделы 3–11; «Проектирование БД — спецификация»; маршруты и сценарий с доски.
 
 ## 1. Общие соглашения
@@ -11,7 +11,7 @@
 - Списки: `limit` (default 20, 1..100), `offset` (default 0, >=0), ответ `{"items": [...], "total": 0, "limit": 20, "offset": 0}`. `total` — до пагинации, после фильтрации. Стабильная сортировка с ID как последним ключом. Пустая выдача — 200 с пустым массивом.
 - Успех: 200 чтение/изменение/расчёт, 201 создание ресурса, 202 принята фоновая операция. Формат и HTTP-статусы ошибок приведены ниже.
 - `id`, даты создания, нормализованные алиасы, fingerprint, хеш, статус исполнения, результаты вычислений задаёт сервер. `null` — неизвестно/не применимо согласно статусу claim; `0` — известный ноль. Пустой массив — известный пустой список, не автоматически «сведений нет».
-- Автор/проверяющий — строка; это не подтверждённая идентичность. Без авторизации API предназначен только для доверенной локальной среды. CORS — точный origin Vue (например, `http://localhost:5173`).
+- Автор/проверяющий определяется сервером из аутентифицированного пользователя. Все ресурсные маршруты требуют access JWT. CORS — точный origin Vue (например, `http://localhost:5173`).
 - В примерах `<id>` и аналогичные обозначения — подставляемые UUID. Условные данные не являются фактической медицинской или экономической оценкой.
 
 ### Ошибки
@@ -189,7 +189,7 @@
 | POST | `/dossiers` | DossierCreate | 201 DossierDetail (draft) |
 | GET | `/dossiers/{id}` | UUID | DossierDetail |
 | PATCH | `/dossiers/{id}` | DossierPatch | DossierDetail |
-| POST | `/dossiers/{id}/revisions` | actor, reason | 201 DossierDetail (новая версия) |
+| POST | `/dossiers/{id}/revisions` | reason | 201 DossierDetail (новая версия) |
 | GET | `/dossiers/{id}/claims` | status?, пагинация | Page<Claim> |
 | POST | `/dossiers/{id}/claims` | ClaimCreate | 201 Claim |
 | PATCH | `/claims/{id}` | ClaimPatch | Claim |
@@ -203,9 +203,9 @@
 
 Фиксированные верхнеуровневые ключи `content`: `run_id`, `passport`, `target_cohort`, `clinical_evidence`, `comparability`, `russian_alternatives`, `patent_assessment`, `technology`, `world_context`, `limitations`. Блоки, о которых нет сведений, — null; `limitations` — массив строк. Passport включает показания, исследования/фазы, регистрационные события, мишени и механизм; клинический блок — исходы обеих групп, безопасность, ограничения и ссылки; comparability — популяция, контроль, фон, исход, срок; патентный блок — RU/EA, статус и вопросы; альтернативы — регистрация, рекомендации, доступ и цена; мировой контекст — география, конкуренты и ограничения. В MVP это структурированные JSON-объекты с проверкой ключей и схемой каждого блока, а не произвольная строка. Детальные вложенные медицинские поля согласовать с медиком/биологом до фиксации frontend types; используемые записи определены в §5–6 и ниже.
 
-**DossierPatch:** `content?` (целиком заменяет объект, run_id неизменяем), `cohort_id?`, `status?`, `actor` (непустая строка), `reason` (непустая строка). Для смены на reviewed/published сервер задаёт reviewed_by=actor, reviewed_at=now. Draft → reviewed → published; изменение содержимого reviewed возвращает draft и сбрасывает проверку. Опубликованная версия неизменяема: только POST revisions с копированием содержания и claims, новый UUID, version+1, статус draft. Доказательства в копии сохраняются; изменение значения сбрасывает соответствующую верификацию. История append-only. Не разрешать «published» при отсутствии доказательств у существенного утверждения, но явные пробелы допустимы и не маскируются. При конфликте проверенного claim с редактируемым content требовать новую проверку или отклонять изменение.
+**DossierPatch:** `content?` (целиком заменяет объект, run_id неизменяем), `cohort_id?`, `status?`, `reason` (непустая строка). Для смены на reviewed/published сервер задаёт reviewed_by=логин текущего пользователя, reviewed_at=now. Draft → reviewed → published; изменение содержимого reviewed возвращает draft и сбрасывает проверку. Опубликованная версия неизменяема: только POST revisions с копированием содержания и claims, новый UUID, version+1, статус draft. Доказательства в копии сохраняются; изменение значения сбрасывает соответствующую верификацию. История append-only. Не разрешать «published» при отсутствии доказательств у существенного утверждения, но явные пробелы допустимы и не маскируются. При конфликте проверенного claim с редактируемым content требовать новую проверку или отклонять изменение.
 
-**ClaimCreate:** field_path (непустой путь к полю content), value (JSON/null), source_record_id? (из среза), excerpt?, status (default unverified), actor, reason. **ClaimPatch:** value?, source_record_id?, excerpt?, status?, actor, reason. **Claim:** id, dossier_id, field_path, value, source_record_id?, excerpt?, status, reviewed_by?, reviewed_at?, extraction_meta? (сервер). Статусы: unverified, verified, not_found, conflicting, not_applicable, assumption. verified требует непустого значения (ноль допустим), источника, фрагмента, проверяющего и даты. `not_found` не равен 0. Изменение проверенного значения/доказательства без новой явной проверки переводит в unverified. Несколько доказательств — несколько claims. При принятии исправления синхронизировать соответствующее поле content и журнал в одной транзакции; несовместимые утверждения отмечать conflicting и не затирать автоматически. `reviewed_by` берётся из actor при явной проверке. Исходные source_records не редактировать. Публичное досье нельзя редактировать через claims.
+**ClaimCreate:** field_path (непустой путь к полю content), value (JSON/null), source_record_id? (из среза), excerpt?, status (default unverified), reason. **ClaimPatch:** value?, source_record_id?, excerpt?, status?, reason. **Claim:** id, dossier_id, field_path, value, source_record_id?, excerpt?, status, reviewed_by?, reviewed_at?, extraction_meta? (сервер). Статусы: unverified, verified, not_found, conflicting, not_applicable, assumption. verified требует непустого значения (ноль допустим), источника, фрагмента, проверяющего и даты. `not_found` не равен 0. Изменение проверенного значения/доказательства без новой явной проверки переводит в unverified. Несколько доказательств — несколько claims. При принятии исправления синхронизировать соответствующее поле content и журнал в одной транзакции; несовместимые утверждения отмечать conflicting и не затирать автоматически. `reviewed_by` берётся из текущего пользователя при явной проверке. Исходные source_records не редактировать. Публичное досье нельзя редактировать через claims.
 
 **ReviewEntry:** id, dossier_id?, entity_type, entity_id, operation (`edit`, `verify`, `merge`, `unmerge`, `reject`), before?, after?, reason, actor, created_at. Журнал читается, но не изменяется клиентом.
 
@@ -223,7 +223,7 @@
 | GET | `/market/scenarios/{id}` | UUID | Scenario |
 | PATCH | `/market/scenarios/{id}` | ScenarioPatch | 201 Scenario (новая версия) |
 
-**CalculateRequest:** `dossier_id` (существующее досье с определённой целевой когортой), `kind` (`low`, `base`, `high`), `inputs` (MarketInputs). PATCH сценария принимает `inputs` (полный новый объект), `actor`, `reason`, создаёт новую строку с версией+1 и сохраняет старую; при попытке изменить не последнюю версию — 409. PATCH здесь команда создания ревизии для удобства UI; более строгая REST-альтернатива — POST `/market/scenarios/{id}/revisions`, не реализовывать оба без необходимости. Результаты рассчитываются только сервером. Три сценария — три сохранённых записи, сравнение на фронте по одному dossier_id и актуальным версиям.
+**CalculateRequest:** `dossier_id` (существующее досье с определённой целевой когортой), `kind` (`low`, `base`, `high`), `inputs` (MarketInputs). PATCH сценария принимает `inputs` (полный новый объект), `reason`, создаёт новую строку с версией+1 и сохраняет старую; при попытке изменить не последнюю версию — 409. PATCH здесь команда создания ревизии для удобства UI; более строгая REST-альтернатива — POST `/market/scenarios/{id}/revisions`, не реализовывать оба без необходимости. Результаты рассчитываются только сервером. Три сценария — три сохранённых записи, сравнение на фронте по одному dossier_id и актуальным версиям.
 
 **MarketInputs:**
 
@@ -259,9 +259,9 @@
 | GET | `/reviews/duplicates` | run_id, пагинация | Page<DuplicateProposal> |
 | POST | `/reviews/duplicates/resolve` | DuplicateResolution | 200 ReviewEntry |
 
-**RecommendationCreate:** dossier_id, market_scenario_id? (того же досье), action (`develop`, `license`, `manufacture`, `monitor`, `deprioritize`), rationale (объект с clinical, russian_demand, legal, technology, evidence_refs), main_risk, reconsider_if, conditional (bool, default true), author (непустая строка), checked_at? (datetime). **Recommendation:** + id, created_at. Неизвестный правовой статус требует conditional=true. Отрицательный сигнал инициирует пересмотр, а не автоматическое исключение. Новые условия/расчёт — новая рекомендация с привязкой к новой версии сценария; старые не перезаписывать. UI показывает риск, дату проверки и основания, а не только действие.
+**RecommendationCreate:** dossier_id, market_scenario_id? (того же досье), action (`develop`, `license`, `manufacture`, `monitor`, `deprioritize`), rationale (объект с clinical, russian_demand, legal, technology, evidence_refs), main_risk, reconsider_if, conditional (bool, default true), checked_at? (datetime). **Recommendation:** + id, author (логин текущего пользователя), created_at. Неизвестный правовой статус требует conditional=true. Отрицательный сигнал инициирует пересмотр, а не автоматическое исключение. Новые условия/расчёт — новая рекомендация с привязкой к новой версии сценария; старые не перезаписывать. UI показывает риск, дату проверки и основания, а не только действие.
 
-**DuplicateProposal:** proposal_id (стабильный вычисляемый ID), run_id, entity_type (`candidate`, `study`), left_id, right_id, reasons[], status (`pending`, `merged`, `rejected`, `unmerged`). Предложения хранить в замороженном runs.result; актуальный статус решения вычислять по review_history. **DuplicateResolution:** run_id, proposal_id, decision (`merge`, `reject`, `unmerge`), canonical_id? (обязателен для merge и один из пары), actor, reason. Сервер проверяет принадлежность пары, совместимость и предыдущие решения. Объединение транзакционное, фиксирует before/after со всеми затронутыми связями; unmerge восстанавливает связи только при отсутствии конфликтующих последующих изменений. Исторический выпуск не изменяется: эффект отражается при новом запуске. Для MVP, если автоматическое обратимое объединение не готово, endpoint возвращает явное ограничение, а решение проводится контролируемым ручным импортом/исправлением с журналом; не имитировать успешное объединение. Хранение канонического соответствия без дополнительной таблицы — через решения в review_history, это отдельная сложная часть сервиса.
+**DuplicateProposal:** proposal_id (стабильный вычисляемый ID), run_id, entity_type (`candidate`, `study`), left_id, right_id, reasons[], status (`pending`, `merged`, `rejected`, `unmerged`). Предложения хранить в замороженном runs.result; актуальный статус решения вычислять по review_history. **DuplicateResolution:** run_id, proposal_id, decision (`merge`, `reject`, `unmerge`), canonical_id? (обязателен для merge и один из пары), reason. Сервер проверяет принадлежность пары, совместимость и предыдущие решения. Объединение транзакционное, фиксирует before/after со всеми затронутыми связями; unmerge восстанавливает связи только при отсутствии конфликтующих последующих изменений. Исторический выпуск не изменяется: эффект отражается при новом запуске. Для MVP, если автоматическое обратимое объединение не готово, endpoint возвращает явное ограничение, а решение проводится контролируемым ручным импортом/исправлением с журналом; не имитировать успешное объединение. Хранение канонического соответствия без дополнительной таблицы — через решения в review_history, это отдельная сложная часть сервиса.
 
 Таблицы: recommendations, market_scenarios, review_history, runs, candidates, studies, таблицы связей.
 
@@ -303,3 +303,43 @@
 - С frontend подтвердить формат ответа из раздела «Ошибки». С разработчиком сервисного слоя подтвердить конструктор прикладных исключений: необязательное публичное сообщение, необязательный машинный код и необязательный объект публичных деталей.
 - Схемы вложенных клинических/технологических блоков и формула удержания/темпа/упаковок нуждаются в согласовании с экспертами; выше дана явная базовая формула, а не готовая экспертная методика. Расширение словаря классификаторами и детальный импорт оригинальных файлов — отдельные решения.
 - Фоновая работа без Redis/Celery для локального MVP имеет ограничения при перезапуске; строгая воспроизводимость требует реально сохранять полные версии результатов и исходных документов. Состав API — проектный контракт, не выполненная реализация и не сгенерированный/проверенный OpenAPI. После Pydantic-схем сверить Swagger с этим документом и передать frontend типы.
+
+
+## Authentication & authorization (revision 0003)
+
+This section supersedes earlier no-auth assumptions and actor/author input examples.
+### Authentication and roles
+
+All existing resource routes require `Authorization: Bearer <access_token>`, except public `/health`. Public entry points are registration, login and token refresh (refresh requires a valid refresh JWT). No `/admin` page. Disable Swagger/ReDoc/OpenAPI serving in deployed mode (`DOCS_ENABLED=false`); in trusted local development set `DOCS_ENABLED=true` to test OAuth2 password authorization. APIs cannot be hidden from authenticated clients using the Vue UI: enforce permissions server-side. Only Nginx should be exposed in deployment; DB and AI remain private.
+
+| Method | Path (relative to `/api/v1`) | Input | Success |
+|---|---|---|---|
+| POST | `/auth/register` | JSON `{username,password,role}`; role `viewer` or `researcher` required | 201 UserRead |
+| POST | `/auth/login` | form-urlencoded `username`, `password`; OAuth2 password form | 200 TokenPair |
+| POST | `/auth/refresh` | JSON `{refresh_token}` | 200 TokenPair |
+| POST | `/auth/logout` | Access Bearer | 204 |
+| GET | `/auth/me` | Access Bearer | 200 UserRead |
+| GET | `/users` | admin only; q,role,is_active,limit,offset | Page[UserRead] |
+| GET | `/users/{user_id}` | admin only | UserRead |
+| PATCH | `/users/{user_id}` | admin only; non-null role and/or is_active | UserRead |
+| GET | `/runs/{run_id}/permissions` | owner only | PermissionRead[] |
+| POST | `/runs/{run_id}/permissions` | owner only; `{username}` | 201 PermissionRead |
+| DELETE | `/runs/{run_id}/permissions/{user_id}` | owner only | 204 |
+
+`UserRead`: id, username, role, is_active, created_at. `TokenPair`: access_token, refresh_token, token_type='bearer'. `PermissionRead`: run_id, user_id, username, granted_at. Username: ASCII letters/digits/underscore/dot/hyphen, 3–64 chars, case-insensitive uniqueness. Password: 12–128 chars, no trimming, Argon2id. Registration cannot set activity or admin. This is the agreed explicit deviation from automatic baseline role in the initial assignment. Admin created with `scripts/create_admin.py` or existing admin changes role through the API. No email, MFA, public user directory, password reset or `/admin` UI.
+
+JWT HS256; required `sub`, `sid`, `jti`, `type`, `iat`, `exp`, `aud`. Token types are not interchangeable. Default access lifetime 60 minutes (1–1440); absolute refresh session lifetime 7 days (1–30). Refresh rotates the JTI under a PostgreSQL row lock; replay of a still-valid previously used refresh JWT revokes the whole session and commits before returning 401. Logout revokes only the caller's session. Role/activity read from DB on each authenticated request. Disabled accounts revoke all sessions. A request already authorized before logout may finish; later requests must fail. Concurrent refresh requests for one old token yield at most one pair, and replay revokes even that new pair. Client must serialize refresh operations; keep tokens in memory as agreed; do not retry an uncertain refresh exchange blindly. Token responses are not cacheable. HTTPS required outside local development.
+
+### Object authorization
+
+- Viewer: authenticated read of common disease/source catalogs and accessible reports. Researcher/admin: may create runs and change their own reports. Admin alone may mutate shared disease catalog and perform manual imports/study creation, manage users. No role, including admin, bypasses report ACL. Only a run owner can grant/revoke read-only access. No reshare, ownership transfer or grant to owner.
+- `Run.owner_id` and `Dossier.run_id` (FK) are public read fields. Neither is accepted in a creation payload as a client-chosen owner. Run creation derives owner from current user. Dossier creation derives run from authorized `run_id`; revisions stay within one run/candidate. All child resources inherit Run permissions. `POST /market/calculate` requires an owner with write role; `POST /exports` is a read operation and checks access to the exported resource.
+- Runs/dossiers/snapshots/source-record/review-history list scopes are applied before count and pagination. Comparisons require access to both runs. Snapshot run IDs are limited to visible runs. Snapshot reuse to create a new report requires ownership of a suitable original run; read-only sharing alone does not permit copying a snapshot into a newly owned report. Snapshot evidence can be viewed through an accessible snapshot; unlinked raw records are not exposed through report read routes. `event_id` filter on `/source-records` requires `run_id`, ensuring frozen, authorized evidence. Dossier target cohort must exist in the selected frozen run; the current live global cohort cannot be used to leak another report.
+- `/reviews` lists dossier-backed history only; duplicate review state is available through scoped `/reviews/duplicates` and resolution responses. No independent global review history without a parent scope.
+- A known but unauthorized resource returns 403; missing resource 404. Forbidden sharing/revocation is 403 even for admins who do not own the report. List endpoints never expose inaccessible rows or their totals. Missing/invalid credentials return 401 with `WWW-Authenticate: Bearer`. Domain errors continue to use `{code,message,details}`. Incorrect username/password and disabled accounts use the same login failure response.
+- Clients no longer send `actor` in DossierPatch, DossierRevision, ClaimCreate, ClaimPatch, ScenarioPatch, DuplicateResolution; no `author` in RecommendationCreate. Server records authenticated username; clients still supply `reason`. Responses retain audit author/reviewer fields. Supplying removed fields gives 422.
+- Internal pipeline operations (source import, manual study normalization, run lifecycle) have explicit trusted entry points, not publicly exposed. PostgreSQL is the source of truth for user/session/ACL state. Redis not required in this stage.
+
+### OpenAPI
+
+After dependencies and `.env` are configured, `uv run python scripts/export_openapi.py` in `backend/` generates `backend/openapi.json` directly from FastAPI. Expected 60 documented operations (49 original + 11). The existing frontend's schema and generated TypeScript are deliberately not overwritten until the frontend-auth stage. The generated schema exposes OAuth2 password flow with tokenUrl `/api/v1/auth/login`; all protected operations include security requirements. Review the actual generated file before committing it.

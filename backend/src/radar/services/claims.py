@@ -6,6 +6,7 @@ from radar.core.exceptions.claims import (
     EvidenceNotInSnapshotError,
 )
 from radar.core.exceptions.dossiers import DossierNotFoundError, DossierPublishedError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Claim
 from radar.repositories.claims import ClaimRepository
 from radar.repositories.dossiers import DossierRepository
@@ -13,6 +14,7 @@ from radar.repositories.snapshots import SnapshotRepository
 from radar.schemas.dossiers import ClaimCreate, ClaimPatch, ClaimRead, DossierContent
 
 from ._common import check_records, operation, page, require, require_valid, utcnow
+from .access import AccessService
 from .dossiers import content_value
 from .reviews import ReviewService
 
@@ -115,13 +117,17 @@ class ClaimService:
         )
 
     @operation
-    async def get_by_id(self, claim_id):
+    async def get_by_id(self, claim_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_claim_read(claim_id, current_user)
         return ClaimRead.model_validate(
             require(await self.claims.get_by_id(claim_id), ClaimNotFoundError)
         )
 
     @operation
-    async def list_by_dossier(self, dossier_id, status=None, limit=20, offset=0):
+    async def list_by_dossier(
+        self, dossier_id, status=None, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_read(dossier_id, current_user)
         require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
         rows, total = await self.claims.list_by_dossier(
             dossier_id=dossier_id, status=status, limit=limit, offset=offset
@@ -129,11 +135,16 @@ class ClaimService:
         return page(ClaimRead, rows, total, limit, offset)
 
     @operation
-    async def create(self, dossier_id, payload: ClaimCreate):
+    async def create(
+        self, dossier_id, payload: ClaimCreate, *, current_user: CurrentUser
+    ):
+        await AccessService(self.session).require_dossier_write(
+            dossier_id, current_user
+        )
         dossier = await self._lock_dossier(dossier_id)
         data = payload.model_dump(exclude={"actor", "reason"})
         if data["status"] == "verified":
-            data.update(reviewed_by=payload.actor, reviewed_at=utcnow())
+            data.update(reviewed_by=current_user.username, reviewed_at=utcnow())
         await self._validate_evidence(dossier, data)
         row = await self.claims.add(Claim(dossier_id=dossier_id, **data))
         await self._sync_dossier_content(dossier, row)
@@ -143,14 +154,15 @@ class ClaimService:
             entity_id=row.id,
             dossier_id=dossier.id,
             operation="verify" if row.status == "verified" else "edit",
-            actor=payload.actor,
+            actor=current_user.username,
             reason=payload.reason,
             after=dto.model_dump(mode="json"),
         )
         return dto
 
     @operation
-    async def update(self, claim_id, payload: ClaimPatch):
+    async def update(self, claim_id, payload: ClaimPatch, *, current_user: CurrentUser):
+        await AccessService(self.session).require_claim_write(claim_id, current_user)
         row = require(await self.claims.get_by_id(claim_id), ClaimNotFoundError)
         dossier = await self._lock_dossier(row.dossier_id)
         row = require(await self.claims.get_for_update(claim_id), ClaimNotFoundError)
@@ -160,11 +172,15 @@ class ClaimService:
             k in values and values[k] != getattr(row, k)
             for k in ("value", "source_record_id", "excerpt")
         )
-        if changed and row.status == "verified" and values.get("status") != "verified":
+        if (
+            changed
+            and row.status == "verified"
+            and (values.get("status") != "verified")
+        ):
             values["status"] = "unverified"
         status = values.get("status", row.status)
         if status == "verified" and values.get("status") == "verified":
-            values.update(reviewed_by=payload.actor, reviewed_at=utcnow())
+            values.update(reviewed_by=current_user.username, reviewed_at=utcnow())
         elif status != "verified":
             values.update(reviewed_by=None, reviewed_at=None)
         await self._validate_evidence(dossier, {**before.model_dump(), **values})
@@ -176,19 +192,32 @@ class ClaimService:
             entity_id=row.id,
             dossier_id=dossier.id,
             operation="verify" if values.get("status") == "verified" else "edit",
-            actor=payload.actor,
+            actor=current_user.username,
             reason=payload.reason,
             before=before.model_dump(mode="json"),
             after=dto.model_dump(mode="json"),
         )
         return dto
 
-    async def verify(self, claim_id, actor, reason):
+    async def verify(self, claim_id, reason, *, current_user: CurrentUser):
         return await self.update(
-            claim_id, ClaimPatch(status="verified", actor=actor, reason=reason)
+            claim_id,
+            ClaimPatch(status="verified", reason=reason),
+            current_user=current_user,
         )
 
-    async def list_history(self, claim_id, limit=20, offset=0):
+    @operation
+    async def list_history(
+        self, claim_id, limit=20, offset=0, *, current_user: CurrentUser
+    ):
+        row = await AccessService(self.session).require_claim_read(
+            claim_id, current_user
+        )
         return await self.reviews.list(
-            entity_type="claim", entity_id=claim_id, limit=limit, offset=offset
+            dossier_id=row.dossier_id,
+            entity_type="claim",
+            entity_id=claim_id,
+            limit=limit,
+            offset=offset,
+            current_user=current_user,
         )

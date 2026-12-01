@@ -20,11 +20,14 @@ from radar.core.exceptions import (
     NotFoundError,
     ServiceUnavailableError,
 )
+from radar.core.exceptions.auth import AuthenticationError, ForbiddenError
 from radar.schemas.errors import ErrorResponse, FieldError
 
 logger = logging.getLogger(__name__)
 
 _APPLICATION_STATUS = {
+    AuthenticationError: 401,
+    ForbiddenError: 403,
     NotFoundError: 404,
     ConflictError: 409,
     BusinessValidationError: 422,
@@ -89,8 +92,10 @@ async def application_error_handler(
             return _error_response(
                 status,
                 ErrorResponse(code=exc.code, message=exc.message, details=exc.details),
+                headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"}
+                if status == 401
+                else None,
             )
-
     logger.error("Unmapped application exception: %s", type(exc).__name__)
     return _internal_error_response()
 
@@ -227,7 +232,7 @@ class UnexpectedErrorMiddleware:
         except Exception:
             if response_started:
                 raise
-            logger.exception("Unhandled application error")
+            logger.error("Unhandled application error")
             await _internal_error_response()(scope, receive, send)
 
 

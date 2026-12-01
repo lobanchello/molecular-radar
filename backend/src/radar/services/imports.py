@@ -2,11 +2,13 @@ from datetime import UTC
 from urllib.parse import urlsplit
 
 from radar.core.exceptions.sources import SourceDisabledError, SourceNotFoundError
+from radar.core.security.principal import CurrentUser
 from radar.repositories.source_records import SourceRecordRepository
 from radar.repositories.sources import SourceRepository
 from radar.schemas.sources import ImportRequest, ImportResult
 
 from ._common import digest, mixed_dump, operation, require, require_valid
+from .access import require_admin
 
 
 class ImportService:
@@ -52,7 +54,7 @@ class ImportService:
         return data
 
     @operation
-    async def import_records(self, payload: ImportRequest):
+    async def _import_records_internal(self, payload: ImportRequest):
         source = require(
             await self.sources.get_by_id(payload.source_id), SourceNotFoundError
         )
@@ -60,10 +62,17 @@ class ImportService:
             raise SourceDisabledError()
         data = [self._normalize_record(source.id, r) for r in payload.records]
         results = await self.records.bulk_insert(data)
-        inserted = sum(created for _, created in results)
+        inserted = sum((created for _, created in results))
         return ImportResult(
             source_id=source.id,
             inserted=inserted,
             duplicates=len(results) - inserted,
             record_ids=[r.id for r, _ in results],
         )
+
+    @operation
+    async def import_records(
+        self, payload: ImportRequest, *, current_user: CurrentUser
+    ):
+        require_admin(current_user)
+        return await self._import_records_internal(payload)

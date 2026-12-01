@@ -3,10 +3,13 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
 
+from sqlalchemy import select
+
 from radar.core.exceptions.base import ServiceUnavailableError
 from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.runs import InvalidRunStateError, RunNotFoundError
 from radar.core.exceptions.snapshots import SnapshotMismatchError
+from radar.core.security.principal import CurrentUser
 from radar.db.models import Run, SourceRun
 from radar.repositories.diseases import DiseaseRepository
 from radar.repositories.runs import RunRepository
@@ -21,6 +24,7 @@ from radar.schemas.runs import (
 )
 
 from ._common import evidence_ids, frozen_run, operation, page, require, require_valid
+from .access import AccessService, require_researcher
 from .snapshots import SnapshotService
 from .sources import SourceService
 
@@ -58,7 +62,8 @@ class RunService:
         return RunCreate.model_validate(payload.model_dump())
 
     @operation
-    async def create(self, payload: RunCreate):
+    async def create(self, payload: RunCreate, *, current_user: CurrentUser):
+        require_researcher(current_user)
         payload = await self._validate_parameters(payload)
         disease = require(
             await self.diseases.get_by_id(payload.disease_id), DiseaseNotFoundError
@@ -72,7 +77,9 @@ class RunService:
             disease
         ).model_dump(mode="json")
         if payload.snapshot_id is not None:
-            original = await self.snapshots.validate_reuse(payload.snapshot_id, payload)
+            original = await self.snapshots.validate_reuse(
+                payload.snapshot_id, payload, current_user=current_user
+            )
             parameters["disease_dictionary"] = deepcopy(
                 original.parameters["disease_dictionary"]
             )
@@ -87,6 +94,7 @@ class RunService:
                 as_of=payload.as_of,
                 parameters=parameters,
                 versions=versions,
+                owner_id=current_user.id,
             )
         )
         for source in sources:
@@ -101,14 +109,28 @@ class RunService:
         return RunAccepted(id=row.id)
 
     @operation
-    async def get_by_id(self, run_id):
+    async def _get_by_id_internal(self, run_id):
+        row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
+        data = RunDetail.model_validate(row)
+        return data.model_copy(update={"stage": row.statistics.get("stage")})
+
+    @operation
+    async def get_by_id(self, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
         data = RunDetail.model_validate(row)
         return data.model_copy(update={"stage": row.statistics.get("stage")})
 
     @operation
     async def list(
-        self, disease_id=None, status=None, snapshot_id=None, limit=20, offset=0
+        self,
+        disease_id=None,
+        status=None,
+        snapshot_id=None,
+        limit=20,
+        offset=0,
+        *,
+        current_user: CurrentUser,
     ):
         rows, total = await self.runs.list(
             disease_id=disease_id,
@@ -116,11 +138,13 @@ class RunService:
             snapshot_id=snapshot_id,
             limit=limit,
             offset=offset,
+            user_id=current_user.id,
         )
         return page(RunSummary, rows, total, limit, offset)
 
     @operation
-    async def get_sources(self, run_id):
+    async def get_sources(self, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         require(await self.runs.get_by_id(run_id), RunNotFoundError)
         return [
             SourceRunRead.model_validate(r)
@@ -128,7 +152,8 @@ class RunService:
         ]
 
     @operation
-    async def get_result(self, run_id):
+    async def get_result(self, run_id, *, current_user: CurrentUser):
+        await AccessService(self.session).require_run_read(run_id, current_user)
         return (await frozen_run(self.session, run_id))[1]
 
     @operation
@@ -175,7 +200,7 @@ class RunService:
         await self.session.refresh(row, with_for_update=True)
         if row.status != "running":
             raise InvalidRunStateError()
-        snapshot = await self.snapshots.get_by_id(output.snapshot_id)
+        snapshot = await self.snapshots._get_by_id_internal(output.snapshot_id)
         if snapshot.as_of != row.as_of or row.snapshot_id not in {
             None,
             output.snapshot_id,
@@ -201,8 +226,18 @@ class RunService:
             ),
             "Incomplete frozen result contract.",
         )
-        # Freeze in the same transaction before membership check and terminal write.
         await self.snapshots.freeze(output.snapshot_id)
+        if row.snapshot_id is None:
+            existing_owner = await self.session.scalar(
+                select(Run.owner_id)
+                .where(
+                    Run.snapshot_id == output.snapshot_id, Run.owner_id != row.owner_id
+                )
+                .limit(1)
+            )
+            require_valid(
+                existing_owner is None, "Snapshot belongs to another report owner."
+            )
         repo = SnapshotRepository(self.session)
         for rid in evidence_ids(output.result):
             require_valid(

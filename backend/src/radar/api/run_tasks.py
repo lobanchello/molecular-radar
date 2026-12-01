@@ -19,11 +19,11 @@ async def execute_run(run_id: UUID, executor: PipelineExecutor) -> None:
         logger.warning("Invalid execution state for run %s", run_id)
     except Exception:
         # execute() normally marks failures itself. Cover errors before start as well.
-        logger.exception("Background run %s failed", run_id)
+        logger.error("Background run %s failed", run_id)
         try:
             async with async_session_maker() as session:
                 service = RunService(session)
-                current = await service.get_by_id(run_id)
+                current = await service._get_by_id_internal(run_id)
                 if current.status in {"pending", "running"}:
                     await service.fail(
                         run_id,
@@ -35,4 +35,4 @@ async def execute_run(run_id: UUID, executor: PipelineExecutor) -> None:
                         ],
                     )
         except Exception:
-            logger.exception("Could not mark run %s failed", run_id)
+            logger.error("Could not mark run %s failed", run_id)

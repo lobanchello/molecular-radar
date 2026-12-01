@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from radar.api import health
 from radar.api.routers import (
     alternatives,
+    auth,
     candidates,
     claims,
     cohorts,
@@ -13,6 +14,7 @@ from radar.api.routers import (
     imports,
     market,
     patents,
+    permissions,
     recommendations,
     reviews,
     runs,
@@ -21,10 +23,13 @@ from radar.api.routers import (
     sources,
     studies,
     study_results,
+    users,
 )
 from radar.schemas.errors import ErrorResponse
 
 ERROR_RESPONSES = {
+    401: {"model": ErrorResponse, "description": "Authentication required"},
+    403: {"model": ErrorResponse, "description": "Access denied"},
     404: {"model": ErrorResponse, "description": "Resource not found"},
     409: {"model": ErrorResponse, "description": "State or version conflict"},
     422: {"model": ErrorResponse, "description": "Validation error"},
@@ -56,3 +61,7 @@ for resource in (
     exports,
 ):
     api_router.include_router(resource.router)
+
+api_router.include_router(auth.router)
+api_router.include_router(users.router)
+api_router.include_router(permissions.router)

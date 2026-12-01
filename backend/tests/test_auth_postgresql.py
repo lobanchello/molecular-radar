@@ -1,0 +1,365 @@
+"""Opt-in integration tests. Use only a separate migrated PostgreSQL test DB."""
+
+import asyncio
+import os
+import sys
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from pydantic import SecretStr
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from radar.core.exceptions.auth import (
+    AuthenticationError,
+    ForbiddenError,
+    UsernameConflictError,
+)
+from radar.core.security.principal import CurrentUser
+from radar.core.security.tokens import TokenCodec
+from radar.db.models import (
+    Candidate,
+    Disease,
+    Dossier,
+    Run,
+    Snapshot,
+    SnapshotRecord,
+    Source,
+    SourceRecord,
+    User,
+)
+from radar.repositories.users import UserRepository
+from radar.schemas.auth import UserRegister
+from radar.schemas.exports import ExportRequest
+from radar.schemas.users import UserPatch
+from radar.services.access import AccessService
+from radar.services.auth import AuthService
+from radar.services.dossiers import DossierService
+from radar.services.exports import ExportService
+from radar.services.runs import RunService
+from radar.services.snapshots import SnapshotService
+from radar.services.sources import SourceService
+from radar.services.users import UserService
+
+PASSWORD = "Integration password ! 2026"
+
+
+def run(coro):
+    return asyncio.run(
+        coro,
+        loop_factory=asyncio.SelectorEventLoop if sys.platform == "win32" else None,
+    )
+
+
+@pytest.fixture
+def url():
+    value = os.getenv("RADAR_CLINICAL_TEST_DATABASE_URL")
+    if not value:
+        pytest.skip("Configure a separate PostgreSQL database migrated to 0003.")
+    if not value.startswith(("postgresql://", "postgresql+psycopg://")):
+        pytest.fail("A separate PostgreSQL/psycopg test database is required.")
+    return value.replace("postgresql://", "postgresql+psycopg://", 1)
+
+
+def new_codec():
+    return TokenCodec(
+        SimpleNamespace(
+            jwt_secret_key=SecretStr("test-only-" + uuid4().hex + uuid4().hex),
+            jwt_audience="test-radar",
+            access_token_expire_minutes=60,
+            refresh_token_expire_days=7,
+        )
+    )
+
+
+def test_sessions_rotation_replay_logout_and_disable(url, caplog):
+    async def work():
+        engine = create_async_engine(url, hide_parameters=True, echo=True)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        codec = new_codec()
+        name = "auth_" + uuid4().hex
+        admin_name = "admin_" + uuid4().hex
+        ids = []
+
+        async def service(method, *args):
+            async with sessions() as db:
+                return await getattr(AuthService(db, codec), method)(*args)
+
+        try:
+            user = await service(
+                "register",
+                UserRegister(username=name, password=PASSWORD, role="researcher"),
+            )
+            ids.append(user.id)
+            with pytest.raises(UsernameConflictError):
+                await service(
+                    "register",
+                    UserRegister(
+                        username=name.upper(), password=PASSWORD, role="viewer"
+                    ),
+                )
+            async with sessions() as db:
+                async with db.begin():
+                    row = await UserRepository(db).insert_user(
+                        username=admin_name,
+                        password_hash="$argon2id$test-admin-fixture",
+                        role="admin",
+                    )
+                    ids.append(row.id)
+                    admin_id = row.id
+                    saved = await UserRepository(db).get_by_username(name.upper())
+                    assert (
+                        saved.password_hash.startswith("$argon2id$")
+                        and PASSWORD not in saved.password_hash
+                    )
+                    assert (
+                        saved.password_hash not in caplog.text
+                        and PASSWORD not in caplog.text
+                    )
+            for u, p in (
+                (name, "Incorrect long password"),
+                ("missing_" + uuid4().hex, PASSWORD),
+            ):
+                with pytest.raises(AuthenticationError):
+                    await service("login", u, p)
+            a = await service("login", name.upper(), PASSWORD)
+            b = await service("login", name, PASSWORD)
+            first = await service("authenticate", a.access_token)
+            second = await service("authenticate", b.access_token)
+            assert first.session_id != second.session_id
+            with pytest.raises(AuthenticationError):
+                await service("authenticate", a.refresh_token)
+            with pytest.raises(AuthenticationError):
+                await service("refresh", a.access_token)
+            # Both calls use separate DB sessions and contend on the same row.
+            outcomes = await asyncio.gather(
+                service("refresh", a.refresh_token),
+                service("refresh", a.refresh_token),
+                return_exceptions=True,
+            )
+            good = [x for x in outcomes if not isinstance(x, BaseException)]
+            bad = [x for x in outcomes if isinstance(x, AuthenticationError)]
+            assert len(good) == 1 and len(bad) == 1, [
+                type(x).__name__ for x in outcomes
+            ]
+            for token in (a.access_token, good[0].access_token):
+                with pytest.raises(AuthenticationError):
+                    await service("authenticate", token)
+            with pytest.raises(AuthenticationError):
+                await service("refresh", good[0].refresh_token)
+            assert (
+                await service("authenticate", b.access_token)
+            ).session_id == second.session_id
+            # A normal refresh does not invalidate the current session's earlier access token.
+            c = await service("refresh", b.refresh_token)
+            assert (
+                await service("authenticate", c.access_token)
+            ).session_id == second.session_id
+            assert (
+                await service("authenticate", b.access_token)
+            ).session_id == second.session_id
+            d = await service("login", name, PASSWORD)
+            await service("logout", second)
+            for method, token in (
+                ("authenticate", b.access_token),
+                ("authenticate", c.access_token),
+                ("refresh", c.refresh_token),
+            ):
+                with pytest.raises(AuthenticationError):
+                    await service(method, token)
+            assert (await service("authenticate", d.access_token)).id == user.id
+            async with sessions() as db:
+                admin = CurrentUser(admin_id, admin_name, "admin", uuid4())
+                await UserService(db).update(user.id, UserPatch(role="viewer"), admin)
+            assert (await service("authenticate", d.access_token)).role == "viewer"
+            async with sessions() as db:
+                await UserService(db).update(user.id, UserPatch(is_active=False), admin)
+            for method, args in [
+                ("authenticate", (d.access_token,)),
+                ("refresh", (d.refresh_token,)),
+                ("login", (name, PASSWORD)),
+            ]:
+                with pytest.raises(AuthenticationError):
+                    await service(method, *args)
+        finally:
+            async with sessions.begin() as db:
+                await db.execute(delete(User).where(User.id.in_(ids)))
+            await engine.dispose()
+
+    run(work())
+
+
+def test_acl_owner_sharing_lists_and_nested_resources(url):
+    async def work():
+        engine = create_async_engine(url, hide_parameters=True)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        # One explicit rollback transaction; no persistent fixtures.
+        async with sessions() as db:
+            async with db.begin():
+                now = datetime.now(UTC)
+                today = now.date()
+                unique = uuid4().hex
+                users = []
+                for role in ("researcher", "viewer", "researcher", "admin"):
+                    row = User(
+                        id=uuid4(),
+                        username="acl_" + uuid4().hex,
+                        password_hash="$argon2id$fixture",
+                        role=role,
+                        is_active=True,
+                    )
+                    db.add(row)
+                    users.append(CurrentUser(row.id, row.username, role, uuid4()))
+                disease = Disease(id=uuid4(), name=unique, name_en=unique)
+                db.add(disease)
+                await db.flush()
+                owner, viewer, outsider, admin = users
+                snap = Snapshot(id=uuid4(), as_of=today, kind="observed", frozen_at=now)
+                db.add(snap)
+                candidate = Candidate(
+                    id=uuid4(), name="fixture", product_type="small_molecule"
+                )
+                db.add(candidate)
+                source = Source(
+                    id=uuid4(),
+                    name=unique,
+                    base_url="https://example.test",
+                    kind="registry",
+                    access_method="import",
+                )
+                db.add(source)
+                await db.flush()
+                record = SourceRecord(
+                    id=uuid4(),
+                    source_id=source.id,
+                    external_id=unique,
+                    url="https://example.test/record",
+                    content="private-fixture",
+                    content_hash="a" * 64,
+                )
+                db.add(record)
+                await db.flush()
+                db.add(SnapshotRecord(snapshot_id=snap.id, source_record_id=record.id))
+                report = Run(
+                    id=uuid4(),
+                    owner_id=owner.id,
+                    snapshot_id=snap.id,
+                    disease_id=disease.id,
+                    period_start=today,
+                    period_end=today,
+                    as_of=today,
+                    status="completed",
+                    result={
+                        k: []
+                        for k in (
+                            "candidates",
+                            "events",
+                            "studies",
+                            "cohorts",
+                            "study_results",
+                            "patents",
+                            "alternatives",
+                            "record_ids",
+                        )
+                    },
+                )
+                other = Run(
+                    id=uuid4(),
+                    owner_id=outsider.id,
+                    disease_id=disease.id,
+                    period_start=today,
+                    period_end=today,
+                    as_of=today,
+                )
+                db.add_all([report, other])
+                await db.flush()
+                dossier = Dossier(
+                    id=uuid4(),
+                    run_id=report.id,
+                    candidate_id=candidate.id,
+                    disease_id=disease.id,
+                    snapshot_id=snap.id,
+                    content={"run_id": str(report.id)},
+                )
+                db.add(dossier)
+                await db.flush()
+                access = AccessService(db)
+                for user in (viewer, outsider, admin):
+                    with pytest.raises(ForbiddenError):
+                        await access.require_run_read(report.id, user)
+                    with pytest.raises(ForbiddenError):
+                        await access.grant(report.id, user.username, user)
+                    with pytest.raises(ForbiddenError):
+                        await access.revoke(report.id, user.id, user)
+                    with pytest.raises(ForbiddenError):
+                        await SourceService(db).get_record(record.id, current_user=user)
+                    with pytest.raises(ForbiddenError):
+                        await DossierService(db).get_by_id(
+                            dossier.id, current_user=user
+                        )
+                    with pytest.raises(ForbiddenError):
+                        await ExportService(db).export(
+                            ExportRequest(
+                                resource_type="run",
+                                resource_id=report.id,
+                                format="json",
+                            ),
+                            current_user=user,
+                        )
+                assert (
+                    await RunService(db).list(disease_id=disease.id, current_user=owner)
+                ).total == 1
+                assert (
+                    await RunService(db).list(
+                        disease_id=disease.id, current_user=viewer
+                    )
+                ).total == 0
+                assert (
+                    await RunService(db).list(disease_id=disease.id, current_user=admin)
+                ).total == 0
+                await access.grant(report.id, viewer.username.upper(), owner)
+                assert (
+                    await RunService(db).list(
+                        disease_id=disease.id, current_user=viewer
+                    )
+                ).total == 1
+                assert (
+                    await RunService(db).get_by_id(report.id, current_user=viewer)
+                ).id == report.id
+                assert (
+                    await SnapshotService(db).get_by_id(snap.id, current_user=viewer)
+                ).run_ids == [report.id]
+                assert (
+                    await SourceService(db).get_record(record.id, current_user=viewer)
+                ).content == "private-fixture"
+                assert (
+                    await DossierService(db).list(
+                        candidate_id=candidate.id, current_user=viewer
+                    )
+                ).total == 1
+                assert (
+                    await ExportService(db).export(
+                        ExportRequest(
+                            resource_type="run", resource_id=report.id, format="json"
+                        ),
+                        current_user=viewer,
+                    )
+                ).media_type == "application/json"
+                with pytest.raises(ForbiddenError):
+                    await access.require_run_write(report.id, viewer)
+                with pytest.raises(ForbiddenError):
+                    await access.grant(report.id, outsider.username, viewer)
+                with pytest.raises(ForbiddenError):
+                    await access.revoke(report.id, viewer.id, viewer)
+                did, rid = disease.id, report.id
+                await access.revoke(rid, viewer.id, owner)
+                visible = await RunService(db).list(disease_id=did, current_user=viewer)
+                with pytest.raises(ForbiddenError):
+                    await access.require_run_read(rid, viewer)
+                assert visible.total == 0
+                await db.rollback()
+        await engine.dispose()
+
+    run(work())
