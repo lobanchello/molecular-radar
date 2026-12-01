@@ -1,0 +1,140 @@
+{
+  "metadata": {
+    "revision": "2",
+    "checked_date": "2026-11-29",
+    "document": "Радар_молекул_—_справочники_и_биологический_блок,_ред_2,_29_11_2026.docx",
+    "document_sha256": "2b8e85c7956bd1c8df0e7cf3b4384253a7c86135d8d06e139346279e2b97d556",
+    "verification": "team_reference_not_independently_verified"
+  },
+  "sources": [
+    {
+      "name": "clinicaltrials",
+      "base_url": "https://clinicaltrials.gov",
+      "country": null,
+      "kind": "registry",
+      "access_method": "api",
+      "enabled": true
+    },
+    {
+      "name": "pubmed",
+      "base_url": "https://pubmed.ncbi.nlm.nih.gov",
+      "country": null,
+      "kind": "publication",
+      "access_method": "api",
+      "enabled": true
+    },
+    {
+      "name": "fda",
+      "base_url": "https://www.accessdata.fda.gov",
+      "country": "US",
+      "kind": "regulator",
+      "access_method": "api",
+      "enabled": true
+    },
+    {
+      "name": "pubchem",
+      "base_url": "https://pubchem.ncbi.nlm.nih.gov",
+      "country": null,
+      "kind": "other",
+      "access_method": "api",
+      "enabled": true
+    },
+    {
+      "name": "jrct",
+      "base_url": "https://jrct.mhlw.go.jp",
+      "country": "JP",
+      "kind": "registry",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "pmda",
+      "base_url": "https://www.pmda.go.jp",
+      "country": "JP",
+      "kind": "regulator",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "mhlw",
+      "base_url": "https://www.mhlw.go.jp",
+      "country": "JP",
+      "kind": "regulator",
+      "access_method": "document",
+      "enabled": true
+    },
+    {
+      "name": "cde",
+      "base_url": "https://www.chinadrugtrials.org.cn",
+      "country": "CN",
+      "kind": "registry",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "nmpa",
+      "base_url": "https://www.nmpa.gov.cn",
+      "country": "CN",
+      "kind": "regulator",
+      "access_method": "document",
+      "enabled": true
+    },
+    {
+      "name": "chictr",
+      "base_url": "https://www.chictr.org.cn",
+      "country": "CN",
+      "kind": "registry",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "grls",
+      "base_url": "https://grls.rosminzdrav.ru",
+      "country": "RU",
+      "kind": "regulator",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "patents",
+      "base_url": "https://patentscope.wipo.int",
+      "country": null,
+      "kind": "patent",
+      "access_method": "import",
+      "enabled": false
+    },
+    {
+      "name": "fda_labels",
+      "base_url": "https://www.accessdata.fda.gov",
+      "country": "US",
+      "kind": "regulator",
+      "access_method": "document",
+      "enabled": true
+    },
+    {
+      "name": "pmc",
+      "base_url": "https://pmc.ncbi.nlm.nih.gov",
+      "country": null,
+      "kind": "publication",
+      "access_method": "document",
+      "enabled": true
+    },
+    {
+      "name": "company_visen",
+      "base_url": "https://www.visenpharma.com",
+      "country": null,
+      "kind": "company",
+      "access_method": "import",
+      "enabled": true
+    },
+    {
+      "name": "company_astrazeneca",
+      "base_url": "https://www.astrazeneca.com",
+      "country": null,
+      "kind": "company",
+      "access_method": "import",
+      "enabled": true
+    }
+  ],
+  "notes": "Canonical names are adapter keys; patents disabled pending explicit operator setup. Each manual record retains its actual primary URL."
+}
