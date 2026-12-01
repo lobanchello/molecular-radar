@@ -1,0 +1,6 @@
+from typing import Protocol
+
+
+class LLMProvider(Protocol):
+    async def structured(self, model, prompt, output_type, context): ...
+    async def step(self, model, prompt, context, history=None, results=None): ...
