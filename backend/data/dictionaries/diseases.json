@@ -1,0 +1,375 @@
+{
+  "metadata": {
+    "revision": "2",
+    "checked_date": "2026-11-29",
+    "document": "Радар_молекул_—_справочники_и_биологический_блок,_ред_2,_29_11_2026.docx",
+    "document_sha256": "2b8e85c7956bd1c8df0e7cf3b4384253a7c86135d8d06e139346279e2b97d556",
+    "verification": "team_reference_not_independently_verified"
+  },
+  "diseases": [
+    {
+      "name": "Врождённая дисфункция коры надпочечников",
+      "name_en": "Congenital adrenal hyperplasia",
+      "subtype": null,
+      "aliases": [
+        {
+          "name": "адреногенитальный синдром",
+          "language": "ru",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "врождённая гиперплазия надпочечников",
+          "language": "ru",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "ВДКН",
+          "language": "ru",
+          "kind": "abbreviation",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "АГС",
+          "language": "ru",
+          "kind": "abbreviation",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "CAH",
+          "language": "en",
+          "kind": "abbreviation",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "adrenogenital syndrome",
+          "language": "en",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "21-hydroxylase deficiency",
+          "language": "en",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "11-beta-hydroxylase deficiency",
+          "language": "en",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "21-OHD",
+          "language": "en",
+          "kind": "abbreviation",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "先天性副腎過形成症",
+          "language": "ja",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "先天性副腎皮質過形成",
+          "language": "ja",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "先天性副腎皮質酵素欠損症",
+          "language": "ja",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "先天性肾上腺皮质增生症",
+          "language": "zh",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "先天性肾上腺增生症",
+          "language": "zh",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        }
+      ],
+      "related_terms": [
+        {
+          "name": "CYP21A2",
+          "kind": "gene",
+          "relation": "associated enzyme deficiency",
+          "language": "en",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "CYP11B1",
+          "kind": "gene",
+          "relation": "associated enzyme deficiency",
+          "language": "en",
+          "verified": false,
+          "requires_review": true
+        }
+      ],
+      "search_queries": {
+        "clinicaltrials": [
+          "\"congenital adrenal hyperplasia\" OR \"21-hydroxylase deficiency\" OR \"21-OHD\" OR \"adrenogenital syndrome\" OR \"CYP21A2\" OR \"11-beta-hydroxylase deficiency\""
+        ],
+        "pubmed": [
+          "\"Adrenal Hyperplasia, Congenital\"[MeSH Terms] OR \"congenital adrenal hyperplasia\"[Title/Abstract] OR \"21-hydroxylase deficiency\"[Title/Abstract] OR \"11-beta-hydroxylase deficiency\"[Title/Abstract] OR CYP21A2[Title/Abstract]"
+        ],
+        "jrct": [
+          "先天性副腎過形成症",
+          "先天性副腎皮質過形成",
+          "先天性副腎皮質酵素欠損症"
+        ],
+        "cde": [
+          "先天性肾上腺皮质增生症",
+          "先天性肾上腺增生症"
+        ],
+        "chictr": [
+          "先天性肾上腺皮质增生症",
+          "先天性肾上腺增生症"
+        ]
+      }
+    },
+    {
+      "name": "Хронический гипопаратиреоз",
+      "name_en": "Chronic hypoparathyroidism",
+      "subtype": null,
+      "aliases": [
+        {
+          "name": "гипопаратиреоз",
+          "language": "ru",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "хронический послеоперационный гипопаратиреоз",
+          "language": "ru",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "hypoparathyroidism",
+          "language": "en",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "postsurgical hypoparathyroidism",
+          "language": "en",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "HypoPT",
+          "language": "en",
+          "kind": "abbreviation",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "副甲状腺機能低下症",
+          "language": "ja",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "術後性副甲状腺機能低下症",
+          "language": "ja",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "甲状旁腺功能减退症",
+          "language": "zh",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "甲旁减",
+          "language": "zh",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        },
+        {
+          "name": "慢性甲状旁腺功能减退症",
+          "language": "zh",
+          "kind": "synonym",
+          "verified": false,
+          "requires_review": true
+        }
+      ],
+      "related_terms": [],
+      "search_queries": {
+        "clinicaltrials": [
+          "hypoparathyroidism NOT pseudohypoparathyroidism"
+        ],
+        "pubmed": [
+          "(\"Hypoparathyroidism\"[MeSH Terms] OR hypoparathyroidism[Title/Abstract]) NOT pseudohypoparathyroidism[Title/Abstract]"
+        ],
+        "jrct": [
+          "副甲状腺機能低下症",
+          "術後性副甲状腺機能低下症"
+        ],
+        "cde": [
+          "甲状旁腺功能减退症",
+          "慢性甲状旁腺功能减退症"
+        ],
+        "chictr": [
+          "甲状旁腺功能减退症",
+          "慢性甲状旁腺功能减退症"
+        ]
+      }
+    }
+  ],
+  "original_names": [
+    {
+      "Уровень": "Болезнь в целом",
+      "Русский": "Врождённая дисфункция коры надпочечников (адреногенитальный синдром); ВДКН, АГС; врождённая гиперплазия надпочечников",
+      "Английский": "Congenital adrenal hyperplasia (CAH)",
+      "Японский": "先天性副腎過形成症; 先天性副腎皮質過形成; в перечне болезней: 先天性副腎皮質酵素欠損症 (№ 81)",
+      "Китайский": "先天性肾上腺皮质增生症; вариант 先天性肾上腺增生症"
+    },
+    {
+      "Уровень": "Дефицит 21-гидроксилазы (CYP21A2)",
+      "Русский": "Дефицит 21-гидроксилазы",
+      "Английский": "21-hydroxylase deficiency (21-OHD)",
+      "Японский": "21-水酸化酵素欠損症; 21−ヒドロキシラーゼ欠損症",
+      "Китайский": "21-羟化酶缺乏症; вариант 21-羟化酶缺陷"
+    },
+    {
+      "Уровень": "Классическая форма",
+      "Русский": "Классические формы: сольтеряющая и вирильная (простая вирильная)",
+      "Английский": "Classic CAH; salt wasting form; simple virilizing form",
+      "Японский": "古典型 CAH; термины для двух подформ — не найдено",
+      "Китайский": "经典型; 失盐型; 单纯男性化型"
+    },
+    {
+      "Уровень": "Неклассическая форма",
+      "Русский": "Неклассическая форма дефицита 21-гидроксилазы",
+      "Английский": "Non-classic CAH (NCAH, NCCAH, late-onset)",
+      "Японский": "遅発型",
+      "Китайский": "非经典型; 非典型"
+    },
+    {
+      "Уровень": "Дефицит 11β-гидроксилазы (CYP11B1)",
+      "Русский": "Дефицит 11β-гидроксилазы; гипертоническая форма ВДКН",
+      "Английский": "CAH due to 11-beta-hydroxylase deficiency",
+      "Японский": "11β-水酸化酵素欠損症",
+      "Китайский": "11β-羟化酶缺陷"
+    },
+    {
+      "Уровень": "Хронический гипопаратиреоз",
+      "Русский": "Гипопаратиреоз; хронический (стойкий) послеоперационный гипопаратиреоз",
+      "Английский": "Hypoparathyroidism; chronic hypoparathyroidism; HypoPT; postsurgical hypoparathyroidism",
+      "Японский": "副甲状腺機能低下症 (№ 235); 術後性副甲状腺機能低下症",
+      "Китайский": "甲状旁腺功能减退症; 甲旁减; 慢性甲状旁腺功能减退症"
+    }
+  ],
+  "classifications": [
+    {
+      "Уровень": "ВДКН в целом",
+      "МКБ-10": "E25.0 (в российских рекомендациях также E25, E25.8, E25.9)",
+      "МКБ-11": "5A71.01",
+      "Orphanet": "418",
+      "OMIM": "единого нет",
+      "MeSH": "D000312"
+    },
+    {
+      "Уровень": "Дефицит 21-гидроксилазы",
+      "МКБ-10": "E25.0",
+      "МКБ-11": "5A71.01",
+      "Orphanet": "общей записи нет",
+      "OMIM": "201910",
+      "MeSH": "C535979"
+    },
+    {
+      "Уровень": "Классическая форма",
+      "МКБ-10": "E25.0",
+      "МКБ-11": "5A71.01",
+      "Orphanet": "90794 (сольтеряющая 315306, простая вирильная 315311)",
+      "OMIM": "201910",
+      "MeSH": "—"
+    },
+    {
+      "Уровень": "Неклассическая форма",
+      "МКБ-10": "не найдено",
+      "МКБ-11": "не найдено",
+      "Orphanet": "95698",
+      "OMIM": "не найдено",
+      "MeSH": "C565977"
+    },
+    {
+      "Уровень": "Дефицит 11β-гидроксилазы",
+      "МКБ-10": "E25.0",
+      "МКБ-11": "5A71.01",
+      "Orphanet": "90795",
+      "OMIM": "202010",
+      "MeSH": "C535978"
+    },
+    {
+      "Уровень": "Гипопаратиреоз",
+      "МКБ-10": "E20.0, E20.8, E20.9, E89.2 (E20.1 — псевдогипопаратиреоз, не входит)",
+      "МКБ-11": "5A50; 5A50.0 с подрубриками .00–.03",
+      "Orphanet": "181405 (группа редких форм); записи «хронический» нет",
+      "OMIM": "для приобретённого нет",
+      "MeSH": "D007011"
+    }
+  ],
+  "original_queries": [
+    {
+      "Выражение": "congenital adrenal hyperplasia",
+      "Записей": "202",
+      "Комментарий": "базовый запрос"
+    },
+    {
+      "Выражение": "\"congenital adrenal hyperplasia\" OR \"21-hydroxylase deficiency\" OR \"21-OHD\" OR \"adrenogenital syndrome\" OR \"CYP21A2\" OR \"11-beta-hydroxylase deficiency\"",
+      "Записей": "203",
+      "Комментарий": "рекомендуемый широкий"
+    },
+    {
+      "Выражение": "\"non-classic congenital adrenal hyperplasia\" OR NCCAH",
+      "Записей": "0",
+      "Комментарий": "не работает: неклассическую форму отбирать по тексту записи"
+    },
+    {
+      "Выражение": "hypoparathyroidism NOT pseudohypoparathyroidism",
+      "Записей": "177",
+      "Комментарий": "рекомендуемый"
+    },
+    {
+      "Выражение": "\"chronic hypoparathyroidism\" OR \"postsurgical hypoparathyroidism\" …",
+      "Записей": "30",
+      "Комментарий": "слишком узко, теряет записи"
+    }
+  ],
+  "notes": "Only the two main diseases are seeded; subtypes remain available as reference for cohort filtering. PubMed expressions proposed by developers, not verified search counts. Terms deliberately require review rather than mislabeling this team document as primary evidence."
+}
