@@ -78,28 +78,26 @@ class DossierRepository(BaseRepository[Dossier]):
         return (await self.session.scalars(stmt)).one_or_none()
 
     async def list_versions(
-        self, candidate_id: UUID, disease_id: UUID, snapshot_id: UUID
+        self, run_id: UUID, candidate_id: UUID
     ) -> list[Dossier]:
         stmt = (
             select(Dossier)
             .where(
+                Dossier.run_id == run_id,
                 Dossier.candidate_id == candidate_id,
-                Dossier.disease_id == disease_id,
-                Dossier.snapshot_id == snapshot_id,
             )
             .order_by(Dossier.version.desc())
         )
         return list((await self.session.scalars(stmt)).all())
 
     async def get_latest_version(
-        self, candidate_id: UUID, disease_id: UUID, snapshot_id: UUID
+        self, run_id: UUID, candidate_id: UUID
     ) -> Dossier | None:
         stmt = (
             select(Dossier)
             .where(
+                Dossier.run_id == run_id,
                 Dossier.candidate_id == candidate_id,
-                Dossier.disease_id == disease_id,
-                Dossier.snapshot_id == snapshot_id,
             )
             .order_by(Dossier.version.desc())
             .limit(1)

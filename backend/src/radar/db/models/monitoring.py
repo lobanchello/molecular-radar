@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from radar.db.base import Base
 
 if TYPE_CHECKING:
+    from .auth import RunPermission, User
     from .analysis import (
         Alternative,
         Claim,
@@ -224,6 +225,9 @@ class Run(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
+    owner_id: Mapped[UUID] = mapped_column(
+        PG_UUID, ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
     snapshot_id: Mapped[UUID | None] = mapped_column(
         PG_UUID,
         ForeignKey("snapshots.id", ondelete="RESTRICT"),
@@ -262,6 +266,16 @@ class Run(Base):
     )
     result: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
 
+    owner: Mapped[User] = relationship(back_populates="owned_runs", lazy="raise")
+    permissions: Mapped[list[RunPermission]] = relationship(
+        back_populates="run",
+        lazy="raise",
+        cascade="save-update, merge, delete, delete-orphan",
+        passive_deletes=True,
+    )
+    dossiers: Mapped[list[Dossier]] = relationship(
+        back_populates="run", lazy="raise", passive_deletes="all"
+    )
     snapshot: Mapped[Snapshot | None] = relationship(
         back_populates="runs", lazy="raise"
     )

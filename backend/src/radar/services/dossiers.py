@@ -167,11 +167,10 @@ class DossierService:
             CandidateNotFoundError,
         )
         cohort = await self._validate_cohort(payload.cohort_id, payload.disease_id)
-        latest = await self.dossiers.get_latest_version(
-            payload.candidate_id, payload.disease_id, run.snapshot_id
-        )
+        latest = await self.dossiers.get_latest_version(run.id, payload.candidate_id)
         row = await self.dossiers.add(
             Dossier(
+                run_id=run.id,
                 candidate_id=payload.candidate_id,
                 disease_id=payload.disease_id,
                 cohort_id=payload.cohort_id,
@@ -230,7 +229,7 @@ class DossierService:
         if "content" in payload.model_fields_set:
             content = payload.content.model_dump(mode="json")
             require_valid(
-                str(content["run_id"]) == str(row.content["run_id"]),
+                str(content["run_id"]) == str(row.run_id),
                 "Dossier run cannot change.",
             )
             await self.session.refresh(row, attribute_names=["claims"])
@@ -309,11 +308,10 @@ class DossierService:
         old = require(
             await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
         )
-        latest = await self.dossiers.get_latest_version(
-            old.candidate_id, old.disease_id, old.snapshot_id
-        )
+        latest = await self.dossiers.get_latest_version(old.run_id, old.candidate_id)
         row = await self.dossiers.add(
             Dossier(
+                run_id=old.run_id,
                 candidate_id=old.candidate_id,
                 disease_id=old.disease_id,
                 cohort_id=old.cohort_id,
@@ -346,9 +344,7 @@ class DossierService:
         row = require(await self.dossiers.get_by_id(dossier_id), DossierNotFoundError)
         return [
             DossierSummary.model_validate(x)
-            for x in await self.dossiers.list_versions(
-                row.candidate_id, row.disease_id, row.snapshot_id
-            )
+            for x in await self.dossiers.list_versions(row.run_id, row.candidate_id)
         ]
 
     async def review(self, dossier_id, actor, reason):

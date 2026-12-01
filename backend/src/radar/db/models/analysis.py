@@ -33,6 +33,7 @@ if TYPE_CHECKING:
         CandidatePatent,
     )
     from .monitoring import (
+        Run,
         Snapshot,
         SourceRecord,
     )
@@ -58,11 +59,10 @@ class Dossier(Base):
             name="review_details",
         ),
         UniqueConstraint(
+            "run_id",
             "candidate_id",
-            "disease_id",
-            "snapshot_id",
             "version",
-            name="uq_dossiers_candidate_id_disease_id_snapshot_id_version",
+            name="uq_dossiers_run_id_candidate_id_version",
         ),
     )
 
@@ -71,9 +71,13 @@ class Dossier(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID, ForeignKey("runs.id", ondelete="RESTRICT"), index=True
+    )
     candidate_id: Mapped[UUID] = mapped_column(
         PG_UUID,
         ForeignKey("candidates.id", ondelete="RESTRICT"),
+        index=True,
     )
     disease_id: Mapped[UUID] = mapped_column(
         PG_UUID,
@@ -103,6 +107,7 @@ class Dossier(Base):
     reviewed_by: Mapped[str | None] = mapped_column(Text)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    run: Mapped[Run] = relationship(back_populates="dossiers", lazy="raise")
     candidate: Mapped[Candidate] = relationship(back_populates="dossiers", lazy="raise")
     disease: Mapped[Disease] = relationship(back_populates="dossiers", lazy="raise")
     cohort: Mapped[Cohort | None] = relationship(
