@@ -44,7 +44,9 @@ class Engine:
         estimate = self.budget.estimate(prompt + SYSTEM, overhead)
         self.budget.check_run(req.used, estimate)
         async with self.sem:
-            reservation = await self.budget.reserve(model, estimate)
+            model, reservation = await self.budget.reserve_any(
+                [model, self.s.ai_primary_model, self.s.ai_complex_model, self.s.ai_fast_model], estimate
+            )
             try:
                 with LATENCY.labels(model).time():
                     result = await method(model, prompt, *args)
@@ -63,7 +65,12 @@ class Engine:
                     usage.input_tokens,
                     usage.output_tokens,
                 )
-                return result
+                return (*result, model)
+            except AIError as exc:
+                if exc.status == 429:
+                    await self.budget.block(model, exc.retry_after or 60)
+                CALLS.labels(model, "error").inc()
+                raise
             except Exception:
                 CALLS.labels(model, "error").inc()
                 raise
@@ -73,27 +80,36 @@ class Engine:
 
         if req.context.replay or req.context.as_of != datetime.now(UTC).date():
             raise AIError("LIVE_SEARCH_DENIED", 422)
-        model = self.s.ai_fast_model
+        model = getattr(self.provider, "research_model", self.s.ai_fast_model)
+        if req.mode and model.startswith("tavily:"):
+            model = "tavily:" + req.mode
         prompt = (
             "Find primary public documents for the following research task. "
-            "Search only the listed domains. Return up to six direct HTTPS URLs, "
-            "one per line, no commentary. Never invent a URL. "
-            "Search results are leads, not verified evidence. "
+            "Use the supplied domain allowlist for targeted search. Prefer official and primary sources. "
+            "Return up to twelve cited HTTPS document URLs. Never invent a URL. "
+            "Search results are leads, not verified evidence.\nINPUT DATA:\n"
             + json.dumps(
                 {
                     "domains": req.domains,
                     "task": req.task,
                     "disease": req.context.disease,
+                    "countries": req.context.countries,
                     "period_start": str(req.context.period_start),
                     "period_end": str(req.context.period_end),
                 },
                 ensure_ascii=False,
             )
         )
-        estimate = max(6000, self.budget.estimate(prompt))
-        self.budget.check_run(req.used, estimate)
+        is_search = model.startswith("tavily:")
+        planned = model == "tavily:agent"
+        estimate = 1 if model == "tavily:search" else max(2000, self.budget.estimate(prompt, 300))
+        if req.used.tool_calls + 1 > self.s.ai_max_tool_calls:
+            raise AIError("RUN_BUDGET_EXHAUSTED", 422)
+        self.budget.check_run(req.used, estimate, requests=2 if planned else 1)
         async with self.sem:
-            reservation = await self.budget.reserve(model, estimate)
+            if is_search:
+                await self.budget.reserve_search()
+            reservation = await self.budget.reserve(self.s.ai_fast_model if planned else model, estimate)
             try:
                 urls, usage = await self.provider.research(model, prompt)
                 await self.budget.reconcile(reservation, usage.tokens)
@@ -104,7 +120,8 @@ class Engine:
                 CALLS.labels(model, "error").inc()
                 raise
         limitations = [] if urls else ["NO_SEARCH_LEADS"]
-        if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
+        if (req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run
+                or req.used.plus(usage).tool_calls > self.s.ai_max_tool_calls):
             limitations.append("RUN_BUDGET_EXHAUSTED")
         return self.reply(
             model,
@@ -114,10 +131,34 @@ class Engine:
             limitations=limitations,
         )
 
+    async def embeddings(self, req):
+        check_input(req)
+        model = self.s.ai_embedding_model
+        if not self.s.ai_embeddings_enabled:
+            raise AIError("LOCAL_EMBEDDINGS_DISABLED", 422)
+        texts = [req.task, *[item.text for item in req.evidence]]
+        estimate = 1
+        self.budget.check_run(req.used, estimate)
+        if len("".join(texts).encode()) > self.s.ai_max_context_bytes:
+            raise AIError("CONTEXT_TOO_LARGE", 422)
+        async with self.sem:
+            reservation = await self.budget.reserve(model, estimate)
+            try:
+                vectors, usage = await self.provider.embeddings(model, texts)
+                await self.budget.reconcile(reservation, usage.tokens)
+                CALLS.labels(model, "ok").inc()
+                TOKENS.labels(model, "input").inc(usage.input_tokens)
+            except Exception:
+                CALLS.labels(model, "error").inc()
+                raise
+        return self.reply(model, usage, status="completed", result={"vectors": vectors})
+
     async def structured(self, op, req):
         model = (
             self.s.ai_fast_model
             if op in {"relevance", "extract"}
+            else (self.s.ai_complex_model or self.s.ai_primary_model)
+            if op == "recommendations" or (op == "candidate_section" and any(term in req.task.lower() for term in ("sections: patents", "sections: demand")))
             else self.s.ai_primary_model
         )
         check_input(req)
@@ -128,7 +169,7 @@ class Engine:
         schema = OUTPUTS[op]
         prompt = prompt_for(op, req)
         try:
-            output, usage = await self.invoke(
+            output, usage, model = await self.invoke(
                 model,
                 req,
                 prompt,
@@ -215,7 +256,7 @@ class Engine:
         if history is not None:
             prompt = history + json.dumps(results, ensure_ascii=False)
         try:
-            out, hist, usage = await self.invoke(
+            out, hist, usage, model = await self.invoke(
                 model,
                 req,
                 prompt,

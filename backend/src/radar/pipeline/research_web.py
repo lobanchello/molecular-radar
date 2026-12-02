@@ -3,20 +3,28 @@
 import asyncio
 import hashlib
 import ipaddress
+import logging
+import re
 import socket
 import sys
 from datetime import UTC, datetime
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+
+from radar.db.models import Source, SourceRecord, SourceRun
+from radar.core.exceptions.tasks import PermanentError, TemporaryError
 
 from radar.adapters.schemas import RawSourceRecord
 from radar.pipeline.collection_stage import _store
 
 RUSSIA_SOURCE_KEYS = frozenset({"grls"})
 BROWSER_DOMAIN_LIMIT = 6
-BROWSER_ROUND_LIMIT = 2
+BROWSER_ROUND_LIMIT = 18
+log = logging.getLogger(__name__)
 
 HOSTS = {
     "clinicaltrials": ("clinicaltrials.gov",),
@@ -29,9 +37,9 @@ HOSTS = {
     "chictr": ("www.chictr.org.cn", "chictr.org.cn"),
     "grls": ("grls.rosminzdrav.ru",),
     "patents": (
-        "patentscope.wipo.int",
-        "worldwide.espacenet.com",
-        "patents.google.com",
+        "fips.ru",
+        "rospatent.gov.ru",
+        "eapo.org",
     ),
     "fda_labels": ("www.accessdata.fda.gov", "www.fda.gov"),
     "fda": ("www.accessdata.fda.gov", "www.fda.gov"),
@@ -62,6 +70,74 @@ def approved_url(url, pairs):
     except (ValueError, TypeError):
         pass
     return None
+
+
+def regional_key(key):
+    return key in RUSSIA_SOURCE_KEYS or (
+        key.startswith("web:") and key.endswith((".ru", ".su", ".xn--p1ai", ":eapo.org", ".eapo.org"))
+    )
+
+
+def dynamic_url(url):
+    """Untrusted search leads. Restrict URL syntax before resolving/pinning DNS."""
+    if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 33 for c in url):
+        return None
+    try:
+        p = urlsplit(url)
+        host = (p.hostname or "").encode("idna").decode("ascii").lower()
+        if (
+            p.scheme != "https" or p.username or p.password or p.port not in (None, 443)
+            or any(host == d or host.endswith("." + d) for d in ("patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com"))
+            or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
+            or host.endswith((".local", ".internal", ".localhost", ".test", ".invalid", ".example", ".onion"))
+            or len(host) > 253
+            or any(len(part) > 63 or part.startswith("-") or part.endswith("-") for part in host.split("."))
+            or any(name.casefold() in {"token", "access_token", "api_key", "key", "password", "signature", "sig", "auth", "session"} for name, _ in parse_qsl(p.query))
+        ):
+            return None
+        try:
+            ipaddress.ip_address(host)
+            return None
+        except ValueError:
+            pass
+        return host, urlunsplit(("https", host, p.path or "/", p.query, ""))
+    except (ValueError, UnicodeError):
+        return None
+
+
+async def register_source(attempt, pairs, host):
+    """Catalog successful public fetches; unknown publishers remain unclassified."""
+    known = next((key for key, hosts in HOSTS.items() if host in hosts), None)
+    # Keep the actual domain as catalog name; unknown resources are never promoted to official.
+    name = "web:" + host
+    async with attempt.transaction() as session:
+        candidates = [name] + ([known] if known else [])
+        existing = (await session.scalars(select(Source).where(Source.name.in_(candidates)))).all()
+        if any(not source.enabled for source in existing):
+            return None
+        source = next((item for item in existing if item.name == known), None)
+        if source is None:
+            country = "RU" if host.endswith((".ru", ".su", ".xn--p1ai")) else "JP" if host.endswith(".jp") else "CN" if host.endswith(".cn") else None
+            await session.execute(insert(Source).values(
+                name=name, base_url="https://" + host, country=country,
+                kind="other", access_method="web", enabled=True,
+            ).on_conflict_do_nothing(index_elements=[Source.name]))
+            source = await session.scalar(select(Source).where(Source.name == name))
+        if not source or not source.enabled:
+            return None
+        now = datetime.now(UTC)
+        await session.execute(insert(SourceRun).values(
+            run_id=attempt.run.id, source_id=source.id, method=source.access_method,
+            status="partial", started_at=now, finished_at=now,
+            records_count=0, error="SOURCE_COVERAGE_INCOMPLETE",
+            details={"queries": [], "collection_mode": "dynamic_web"},
+        ).on_conflict_do_nothing(index_elements=[SourceRun.run_id, SourceRun.source_id]))
+        sr = await session.scalar(select(SourceRun).where(
+            SourceRun.run_id == attempt.run.id, SourceRun.source_id == source.id
+        ))
+        key = source.name
+        pairs[key] = (sr.id, source.id, True, source.access_method)
+        return key
 
 
 class PageText(HTMLParser):
@@ -136,51 +212,72 @@ async def pinned_url(url):
 
 async def read_document(http, url):
     async with asyncio.timeout(20):
-        target, host = await pinned_url(url)
-        async with http.stream(
-            "GET",
-            target,
-            headers={
-                "Host": host,
-                "User-Agent": "MolecularRadar/1.0",
-                "Accept-Encoding": "identity",
-            },
-            extensions={"sni_hostname": host},
-        ) as response:
-            if response.status_code != 200:
-                raise ValueError(f"Document HTTP {response.status_code}")
-            encoding = response.headers.get("content-encoding", "identity").lower()
-            if encoding != "identity":
-                raise ValueError("Compressed document unsupported")
-            content_type = (
-                response.headers.get("content-type", "").split(";")[0].strip().lower()
-            )
-            if content_type not in {
-                "text/html",
-                "text/plain",
-                "application/xhtml+xml",
-                "application/pdf",
-            }:
-                raise ValueError("Document format unsupported")
-            data = bytearray()
-            async for chunk in response.aiter_raw():
-                if len(data) + len(chunk) > 2_000_000:
-                    raise ValueError("Document size limit reached")
-                data.extend(chunk)
-            text = (
-                await pdf_text(data)
-                if content_type == "application/pdf"
-                else data.decode(response.encoding or "utf-8", errors="replace")
-            )
+        for _ in range(3):
+            target, host = await pinned_url(url)
+            async with http.stream(
+                "GET",
+                target,
+                headers={
+                    "Host": host,
+                    "User-Agent": "MolecularRadar/1.0",
+                    "Accept-Encoding": "identity",
+                },
+                extensions={"sni_hostname": host},
+            ) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    next_url = dynamic_url(urljoin(url, response.headers.get("location", "")))
+                    if not next_url or next_url[0].removeprefix("www.") != host.removeprefix("www.") or next_url[1] == url:
+                        raise ValueError("Unsafe document redirect")
+                    url = next_url[1]
+                    continue
+                if response.status_code != 200:
+                    raise ValueError(f"Document HTTP {response.status_code}")
+                encoding = response.headers.get("content-encoding", "identity").lower()
+                if encoding != "identity":
+                    raise ValueError("Compressed document unsupported")
+                content_type = (
+                    response.headers.get("content-type", "").split(";")[0].strip().lower()
+                )
+                if content_type not in {
+                    "text/html",
+                    "text/plain",
+                    "application/xhtml+xml",
+                    "application/pdf",
+                }:
+                    raise ValueError("Document format unsupported")
+                data = bytearray()
+                async for chunk in response.aiter_raw():
+                    if len(data) + len(chunk) > 2_000_000:
+                        raise ValueError("Document size limit reached")
+                    data.extend(chunk)
+                text = (
+                    await pdf_text(data)
+                    if content_type == "application/pdf"
+                    else data.decode(response.encoding or "utf-8", errors="replace")
+                )
+            break
+        else:
+            raise ValueError("Document redirect limit")
     if "html" in content_type:
         parser = PageText()
         parser.feed(text)
         text = parser.text()
-    return text, hashlib.sha256(data).hexdigest()
+    return text.replace("\x00", "")[:120000], hashlib.sha256(data).hexdigest()
 
 
-async def retrieve(attempt, pairs, collected, urls):
-    """No redirects, private addresses, arbitrary hosts, or model-authored evidence."""
+def api_identity(host, url):
+    path = urlsplit(url).path
+    if host == "pubmed.ncbi.nlm.nih.gov":
+        match = re.fullmatch(r"/(\d+)/?", path)
+        return ("pubmed", match[1]) if match else None
+    if host in {"clinicaltrials.gov", "www.clinicaltrials.gov"}:
+        match = re.fullmatch(r"/(?:study|api/v2/studies)/(NCT\d{8})/?", path, re.I)
+        return ("clinicaltrials", match[1].upper()) if match else None
+    return None
+
+
+async def retrieve(attempt, pairs, collected, urls, *, registry=None):
+    """Fetch public search leads with pinned TLS, bounded same-host redirects and no model-authored evidence."""
     records = []
     notes = []
     if attempt.run.as_of != datetime.now(UTC).date() or attempt.run.snapshot_id:
@@ -193,30 +290,100 @@ async def retrieve(attempt, pairs, collected, urls):
         follow_redirects=False,
         limits=httpx.Limits(max_keepalive_connections=0),
     ) as http:
-        for url in list(dict.fromkeys(u for u in urls if isinstance(u, str)))[:6]:
-            approved = approved_url(url, pairs)
-            if not approved:
+        leads = list(dict.fromkeys(u for u in urls if isinstance(u, str)))[:10]
+        semaphore = asyncio.Semaphore(4)
+        host_locks = {}
+
+        async def prefetch(host, url):
+            async with host_locks.setdefault(host, asyncio.Lock()), semaphore:
+                try:
+                    return await read_document(http, url)
+                except (httpx.HTTPError, ValueError, UnicodeError, LookupError, TimeoutError, OSError) as exc:
+                    return exc
+
+        pending = {}
+        for lead in leads:
+            parsed = dynamic_url(lead)
+            if not parsed:
                 continue
-            key, url = approved
-            srid, sid, _, method = pairs[key]
+            host, url = parsed
+            if api_identity(host, url) and registry is not None:
+                continue
+            if url in collected.browser_cache or any(url in c.get("browser_urls", {}) for c in collected.coverage):
+                continue
+            if any(not pair[2] and (host in HOSTS.get(k, ()) or k == "web:" + host) for k, pair in pairs.items()):
+                continue
+            pending[url] = host
+        fetched = dict(zip(pending, await asyncio.gather(*(prefetch(host, url) for url, host in pending.items()))))
+        for url in leads:
+            parsed = dynamic_url(url)
+            if not parsed:
+                continue
+            host, url = parsed
+            identity = api_identity(host, url)
+            cache_key = ":".join(identity) if identity else url
+            if cache_key in collected.browser_cache:
+                records.extend(collected.browser_cache[cache_key])
+                continue
+            # Reuse fetched versions within this run (never query unrelated/private records).
+            cached = next((c.get("browser_urls", {}).get(url) for c in collected.coverage
+                           if url in c.get("browser_urls", {})), None)
+            if cached:
+                records.extend(cached)
+                continue
+            approved = approved_url(url, pairs)
+            key = approved[0] if approved else None
+            # Do not bypass an explicitly disabled catalog entry.
+            if any(not pair[2] and (host in HOSTS.get(k, ()) or k == "web:" + host)
+                   for k, pair in pairs.items()):
+                continue
             try:
-                text, original_hash = await read_document(http, url)
+                if identity and registry is not None:
+                    key, external_id = identity
+                    if key not in pairs or not pairs[key][2]:
+                        continue
+                    async with attempt.transaction() as session:
+                        existing = (await session.scalars(select(SourceRecord.id).where(
+                            SourceRecord.id.in_(collected.eligible_record_ids),
+                            SourceRecord.source_id == pairs[key][1],
+                            SourceRecord.external_id == external_id,
+                        ))).all()
+                    if existing:
+                        ids = sorted(map(str, existing))
+                        collected.browser_cache[cache_key] = ids
+                        records.extend(ids)
+                        continue
+                    raw = await registry.get(key).fetch(external_id)
+                    text, original_hash = raw.content, None
+                else:
+                    item = fetched.get(url)
+                    if isinstance(item, Exception):
+                        raise item
+                    text, original_hash = item if item is not None else await read_document(http, url)
                 if len(text.strip()) < 100:
-                    notes.append(f"{key}: no readable primary text")
+                    notes.append(f"{host}: no readable primary text")
+                    collected.browser_cache[cache_key] = []
                     continue
-                raw = RawSourceRecord(
-                    source_key=key,
-                    external_id="web:" + hashlib.sha256(url.encode()).hexdigest(),
-                    url=url,
-                    content=text,
-                    publisher=key,
-                    raw_payload={
-                        "collection_mode": "browser_verified_fetch",
-                        "publication_date": "unknown",
-                        "original_sha256": original_hash,
-                    },
-                    date_precision={"published_at": "unknown"},
-                )
+                if key is None:
+                    key = await register_source(attempt, pairs, host)
+                if key is None:
+                    continue
+                srid, sid, _, method = pairs[key]
+                if original_hash is not None:
+                    raw = RawSourceRecord(
+                        source_key=key if len(key) <= 80 else "dynamic_web",
+                        external_id="web:" + hashlib.sha256(url.encode()).hexdigest(),
+                        url=url,
+                        content=text,
+                        publisher=host,
+                        raw_payload={
+                            "collection_mode": "browser_verified_fetch",
+                            "publisher_unverified": key.startswith("web:"),
+                            "publication_date": "unknown",
+                            "original_sha256": original_hash,
+                        },
+                        date_precision={"published_at": "unknown"},
+                    )
                 page = await _store(attempt, sid, (raw,))
             except (
                 httpx.HTTPError,
@@ -225,14 +392,19 @@ async def retrieve(attempt, pairs, collected, urls):
                 LookupError,
                 TimeoutError,
                 OSError,
-            ):
-                notes.append(f"{key}: browser document retrieval failed")
+                PermanentError,
+                TemporaryError,
+            ) as exc:
+                log.info("document_retrieval_failed host=%s reason=%s", host, type(exc).__name__)
+                notes.append(f"{host}: document retrieval failed")
+                collected.browser_cache[cache_key] = []
                 continue
             new_records = set(page.record_ids) - collected.all_record_ids
             new_eligible = set(page.eligible_ids) - collected.eligible_record_ids
             collected.all_record_ids.update(page.record_ids)
             collected.eligible_record_ids.update(page.eligible_ids)
             records.extend(str(r) for r in page.eligible_ids)
+            collected.browser_cache[cache_key] = sorted(map(str, page.eligible_ids))
             if not page.eligible_ids:
                 continue
             coverage = next(
@@ -241,6 +413,7 @@ async def retrieve(attempt, pairs, collected, urls):
             if coverage is None:
                 coverage = {"source_id": str(sid), "adapter_key": key, "method": method}
                 collected.coverage.append(coverage)
+            coverage["browser_urls"] = {**coverage.get("browser_urls", {}), url: sorted(map(str, page.eligible_ids))}
             ids = set(coverage.get("browser_record_ids", []))
             ids.update(map(str, page.eligible_ids))
             if "primary_collection" not in coverage:
@@ -249,7 +422,7 @@ async def retrieve(attempt, pairs, collected, urls):
                     "warnings": coverage.get("warnings", []),
                 }
             warning = (
-                "Targeted official document retrieval; publication date not established"
+                "Targeted document retrieval; publication date and source authority require verification"
             )
             status = (
                 "completed"
@@ -288,7 +461,7 @@ async def retrieve(attempt, pairs, collected, urls):
             error = None if status == "completed" else "SOURCE_COVERAGE_INCOMPLETE"
             if error:
                 collected.limitations.append(
-                    key + ": targeted official documents found; coverage incomplete"
+                    key + ": targeted documents found; coverage incomplete"
                 )
                 collected.errors.append(
                     {"source_id": str(sid), "code": error, "message": warning}

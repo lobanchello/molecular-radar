@@ -108,7 +108,25 @@ watch(() => data.disease_id, async (id, prior, clean) => {
     if (!controller.signal.aborted) loadingSnapshots.value = false
   }
 })
-watch(currentSnapshot, (snapshot) => { if (snapshot) data.as_of = snapshot.as_of })
+watch(currentSnapshot, async (snapshot, _, clean) => {
+  if (!snapshot) { data.source_ids = []; return }
+  data.as_of = snapshot.as_of
+  const controller = new AbortController()
+  clean(() => controller.abort())
+  loadingSnapshots.value = true
+  try {
+    const original = await api<RunDetail>(runPath(snapshot.run_ids[0]), { signal: controller.signal })
+    if (!controller.signal.aborted) Object.assign(data, {
+      source_ids: stringArray(original.parameters.source_ids),
+      countries: stringArray(original.parameters.countries),
+      event_kinds: stringArray(original.parameters.event_kinds),
+      period_start: original.period_start,
+      period_end: original.period_end,
+    })
+  } catch (cause) {
+    if (!controller.signal.aborted) snapshotError.value = formatError(cause)
+  } finally { if (!controller.signal.aborted) loadingSnapshots.value = false }
+})
 watch(availableSources, (entries) => { data.source_ids = data.source_ids.filter((id) => entries.some((entry) => entry.id === id)) })
 
 async function submit() {
@@ -119,13 +137,13 @@ async function submit() {
     error.value = 'Выбери заболевание и укажи даты периода и среза.'
     return
   }
-  if (!data.source_ids.length || !data.countries.length || !data.event_kinds.length) {
-    error.value = 'Выбери хотя бы один источник, страну и тип события.'
+  if (!data.countries.length || !data.event_kinds.length) {
+    error.value = 'Выбери хотя бы одну страну и тип события.'
     return
   }
   submitting.value = true
   try {
-    const result = await api<{ id: string }>('/runs', { method: 'POST', body: data })
+    const result = await api<{ id: string }>('/runs', { method: 'POST', body: { ...data, source_ids: data.snapshot_id ? data.source_ids : [] } })
     await router.push(runPath(result.id))
   } catch (cause) {
     error.value = formatError(cause)
@@ -147,7 +165,7 @@ function useProfile(profile: DiseaseOption) {
 
 <template>
   <header class="page-head">
-    <div><h1>Новый поиск</h1><p class="muted">Укажи заболевание, период и источники для запуска мониторинга.</p></div>
+    <div><h1>Новый поиск</h1><p class="muted">Укажи заболевание и период. Источники будут подобраны автоматически.</p></div>
   </header>
   <p v-if="restored" class="notice">Параметры перенесены из предыдущего запуска. Подтверди их перед отправкой.</p>
   <p v-if="loading" class="notice" aria-live="polite">Загружаем справочники…</p>
@@ -180,11 +198,15 @@ function useProfile(profile: DiseaseOption) {
     <p v-if="periodError" class="notice" role="alert">{{ periodError }}</p>
 
     <div class="monitor-filters">
-      <fieldset>
-        <legend>Источники данных</legend>
+      <fieldset v-if="data.snapshot_id">
+        <legend>Источники сохранённого среза</legend>
         <p v-if="!availableSources.length" class="muted">Доступных источников нет.</p>
         <label v-for="source in availableSources" :key="source.id"><input v-model="data.source_ids" type="checkbox" :value="source.id"> {{ source.name }}{{ source.enabled ? '' : ' (отключён)' }}</label>
         <small v-if="fieldError('source_ids')" class="monitor-error">{{ fieldError('source_ids') }}</small>
+      </fieldset>
+      <fieldset v-else>
+        <legend>Источники данных</legend>
+        <p>Автоматический поиск первичных документов и медицинских API. Новые источники добавляются по мере обнаружения.</p>
       </fieldset>
       <fieldset>
         <legend>Страны</legend>
@@ -202,7 +224,7 @@ function useProfile(profile: DiseaseOption) {
       </fieldset>
     </div>
     <p v-if="error" class="notice" role="alert">{{ error }}</p>
-    <button class="primary" type="submit" :disabled="submitting || !!periodError">{{ submitting ? 'Запускаем…' : 'Запустить мониторинг' }}</button>
+    <button class="primary" type="submit" :disabled="submitting || loadingSnapshots || !!periodError">{{ submitting ? 'Запускаем…' : 'Запустить мониторинг' }}</button>
   </form>
 </template>
 

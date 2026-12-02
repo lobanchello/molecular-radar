@@ -114,6 +114,8 @@ class RadarPipelineExecutor:
 
             if previous.statistics.get("test_only") or previous_version not in {
                 "radar-release-1",
+                "radar-release-1.1",
+                "radar-release-2",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -431,7 +433,6 @@ class RadarPipelineExecutor:
             and ai_token
             and settings.pipeline_browser_search
             and context.as_of == datetime.now(UTC).date()
-            and bool(domains_for(pairs))
         )
         if state:
             # Only the checkpoint's exact corpus is reused; no live collection on resumption.
@@ -554,9 +555,7 @@ class RadarPipelineExecutor:
                             for k, v in annotations.items()
                         },
                     }
-                    if browser_ready and (
-                        not jobs or discovery_domains(pairs, collected.coverage)
-                    ):
+                    if browser_ready:
                         state["discovery"] = {"step": "search"}
                     elif not jobs:
                         state["notes"].append(
@@ -586,7 +585,7 @@ class RadarPipelineExecutor:
                         timeout=settings.pipeline_ai_timeout,
                     ) as ai:
                         await discovery_step(
-                            self.attempt, ai, state, collected, pairs, public_rows
+                            self.attempt, ai, state, collected, pairs, public_rows, registry=registry
                         )
                 if discovery and not discovery.get("ranked") and not stopped:
                     state["jobs"] = ranked_jobs()
@@ -606,18 +605,44 @@ class RadarPipelineExecutor:
                         ai_token,
                         timeout=settings.pipeline_ai_timeout,
                     ) as ai:
-                        await agent_step(
-                            self.attempt,
-                            ai,
-                            state,
-                            collected,
-                            pairs,
-                            public_rows,
-                            molecules,
-                            registry=registry,
-                        )
+                        # Keep durable checkpoints, but execute short consecutive stages
+                        # without waiting for the reconciler after every successful call.
+                        from radar.db.models import Run as ActiveRun
+
+                        batch_deadline = time.monotonic() + 15
+                        for _ in range(6):
+                            async with self.attempt.transaction() as session:
+                                active = await session.get(ActiveRun, context.id)
+                                stop_requested = active.statistics.get("control") in {"stop_requested", "pause_requested", "paused"}
+                            if stop_requested:
+                                raise StageDeferred(0)
+                            try:
+                                await agent_step(
+                                    self.attempt, ai, state, collected, pairs,
+                                    public_rows, molecules, registry=registry,
+                                )
+                            except StageDeferred as exc:
+                                if exc.delay > 0:
+                                    raise
+                            if not any(j["step"] != "done" for j in state["jobs"]):
+                                break
+                            if time.monotonic() >= batch_deadline:
+                                raise StageDeferred(0)
+                            rows = await self.rows(collected.eligible_record_ids)
+                            public_rows = [
+                                r for r in rows if r.id not in annotations
+                                or annotations[r.id].get("public_for_ai") is True
+                            ]
+                        else:
+                            raise StageDeferred(0)
+                    rows = await self.rows(collected.eligible_record_ids)
+                    studies, events, unstructured = self.normalize(
+                        rows, pairs, annotations, dictionary, molecules
+                    )
+                    if state.get("discovery"):
+                        events.extend(saved_events(state, rows))
                 self.outputs = state["outputs"]
-                self.notes.extend(state["notes"])
+                self.notes = list(dict.fromkeys([*self.notes, *state["notes"]]))
                 ai_state = "responses_saved" if self.outputs else "no_responses"
             elif (
                 settings.ai_service_token is not None
@@ -709,6 +734,7 @@ class RadarPipelineExecutor:
                     for j in (state or {}).get("jobs", [])
                     if j.get("russia")
                 },
+                market_observations={j["name"]: j["market_observations"] for j in (state or {}).get("jobs", []) if j.get("market_observations")},
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -757,11 +783,9 @@ class RadarPipelineExecutor:
                 ),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
-                "ai_diagnostics": [
-                    n
-                    for n in self.notes
-                    if n.startswith(("AI ", "Agent ", "Unstructured records were not"))
-                ],
+                "ai_diagnostics": list(dict.fromkeys(
+                    n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))
+                )),
                 "ai_responses_count": len(self.outputs),
                 "ai_reported_requests": sum(
                     u.get("requests", 0) for u in reported_usage
@@ -889,6 +913,14 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
                         content["limitations"] + assessment.get("limitations", [])
                     )
                 )
+        observations = next(
+            (v for k, v in result.get("market_observations", {}).items() if canonical_text(k) in names), []
+        )
+        if observations:
+            content["russian_alternatives"] = {
+                **(content.get("russian_alternatives") or {}),
+                "market_observations": observations,
+            }
         if not russian:
             content["limitations"].append(
                 "Недостаточно сверенных российских источников для оценки регистрации, терапии и спроса."

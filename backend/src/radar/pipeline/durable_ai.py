@@ -59,10 +59,10 @@ class DurableAIClient(AIClient):
             prior = {**ZERO, **row.statistics.get(KEY, {})}
             reserve = {
                 **ZERO,
-                "requests": 1,
-                "input_tokens": 8000,
+                "requests": 2 if path == "research/search" and payload.get("mode") != "search" else 1,
+                "input_tokens": 1 if path == "embeddings" or (path == "research/search" and payload.get("mode") == "search") else 8000,
                 "tool_calls": (
-                    max(0, settings.pipeline_ai_max_tools - prior["tool_calls"])
+                    min(2, max(0, settings.pipeline_ai_max_tools - prior["tool_calls"]))
                     if path == "agent/step"
                     else 1
                     if path == "research/search"
@@ -91,6 +91,8 @@ class DurableAIClient(AIClient):
                 "RUN_BUDGET_EXHAUSTED",
                 "LIVE_SEARCH_DENIED",
                 "INVALID_REQUEST",
+                "LOCAL_EMBEDDINGS_DISABLED",
+                "SEARCH_DAILY_LIMIT",
             }
             async with self.attempt.transaction() as session:
                 row = await session.get(Run, self.attempt.run.id)

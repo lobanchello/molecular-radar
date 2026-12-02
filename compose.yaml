@@ -36,11 +36,14 @@ x-backend: &backend
     PIPELINE_AGENT_CANDIDATES: "${RADAR_PIPELINE_AGENT_CANDIDATES:-3}"
     PIPELINE_BROWSER_SEARCH: "${RADAR_PIPELINE_BROWSER_SEARCH:-true}"
     PIPELINE_AI_DOCUMENT_LIMIT: "${RADAR_PIPELINE_AI_DOCUMENT_LIMIT:--1}"
-    PIPELINE_AI_MAX_REQUESTS: "${RADAR_AI_MAX_REQUESTS_PER_RUN:-300}"
-    PIPELINE_AI_MAX_TOKENS: "${RADAR_AI_MAX_TOKENS_PER_RUN:-500000}"
+    PIPELINE_AI_MAX_REQUESTS: "${RADAR_AI_MAX_REQUESTS_PER_RUN:-100}"
+    PIPELINE_AI_MAX_TOKENS: "${RADAR_AI_MAX_TOKENS_PER_RUN:-120000}"
     PIPELINE_AI_MAX_TOOLS: "${RADAR_AI_MAX_TOOL_CALLS:-30}"
     JOB_TIMEOUT: "${RADAR_JOB_TIMEOUT:-2700}"
     JOB_RETRY_WINDOW_SECONDS: "${RADAR_JOB_RETRY_WINDOW_SECONDS:-7200}"
+    PIPELINE_EMBEDDING_MODEL: "${RADAR_EMBEDDING_MODEL:-bge-m3}"
+    PIPELINE_RAG_ENABLED: "${RADAR_RAG_ENABLED:-false}"
+    RECONCILE_INTERVAL_SECONDS: "3"
     PIPELINE_AI_TIMEOUT: "${RADAR_PIPELINE_AI_TIMEOUT:-135}"
     METRICS_HOST: 127.0.0.1
   secrets: [postgres_password, jwt_secret_key, redis_password]
@@ -49,7 +52,7 @@ x-backend: &backend
 
 services:
   db:
-    image: postgres:18-bookworm
+    image: pgvector/pgvector:0.8.7-pg18-bookworm
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: molecule_radar
@@ -84,6 +87,20 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  vector-init:
+    image: pgvector/pgvector:0.8.7-pg18-bookworm
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['PGPASSWORD="$$(cat /run/secrets/postgres_admin_password)" psql -h db -U postgres -d molecule_radar -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"']
+    secrets: [postgres_admin_password]
+    networks: [data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
   migrate:
     <<: *backend
     command: ["/bin/sh", "-ec", "alembic upgrade head && python -m scripts.seed_dictionaries --apply"]
@@ -92,6 +109,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      vector-init:
+        condition: service_completed_successfully
     restart: "no"
 
   backend:
@@ -171,11 +190,17 @@ services:
     environment:
       AI_HOST: 0.0.0.0
       AI_PORT: "8001"
-      AI_PROVIDER: groq
-      AI_PRIMARY_MODEL: openai/gpt-oss-120b
-      AI_FAST_MODEL: openai/gpt-oss-20b
-      AI_MAX_REQUESTS_PER_RUN: "${RADAR_AI_MAX_REQUESTS_PER_RUN:-300}"
-      AI_MAX_TOKENS_PER_RUN: "${RADAR_AI_MAX_TOKENS_PER_RUN:-500000}"
+      AI_PROVIDER: groq-tavily
+      AI_PRIMARY_MODEL: "${RADAR_AI_PRIMARY_MODEL:-qwen/qwen3.8-27b}"
+      AI_FAST_MODEL: "${RADAR_AI_FAST_MODEL:-openai/gpt-oss-20b}"
+      AI_COMPLEX_MODEL: "${RADAR_AI_COMPLEX_MODEL-openai/gpt-oss-120b}"
+      AI_CONCURRENCY: "${RADAR_AI_CONCURRENCY:-3}"
+      AI_EMBEDDING_MODEL: "${RADAR_EMBEDDING_MODEL:-bge-m3}"
+      AI_EMBEDDINGS_ENABLED: "${RADAR_RAG_ENABLED:-false}"
+      AI_TAVILY_DAILY_LIMIT: "${RADAR_TAVILY_DAILY_LIMIT:-30}"
+      AI_MAX_OUTPUT_TOKENS: "${RADAR_AI_MAX_OUTPUT_TOKENS:-1800}"
+      AI_MAX_REQUESTS_PER_RUN: "${RADAR_AI_MAX_REQUESTS_PER_RUN:-100}"
+      AI_MAX_TOKENS_PER_RUN: "${RADAR_AI_MAX_TOKENS_PER_RUN:-120000}"
       AI_MAX_TOOL_CALLS: "${RADAR_AI_MAX_TOOL_CALLS:-30}"
       AI_TPM: "${RADAR_AI_TPM:-8000}"
       AI_RPM: "${RADAR_AI_RPM:-30}"
@@ -183,7 +208,7 @@ services:
       AI_RPD: "${RADAR_AI_RPD:-1000}"
       AI_DOCS_ENABLED: "false"
       PYDANTIC_AI_NO_BANNER: "1"
-    secrets: [ai_service_token, groq_api_key]
+    secrets: [ai_service_token, groq_api_key, tavily_api_key]
     networks: [ai_net, egress_net]
     healthcheck:
       test: ["CMD", "python", "/app/docker/health.py"]
@@ -191,6 +216,20 @@ services:
       timeout: 8s
       retries: 5
       start_period: 30s
+    restart: unless-stopped
+    logging: *logging
+
+  embeddings:
+    image: ollama/ollama:latest
+    profiles: [rag]
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - embedding_models:/root/.ollama
+    networks: [ai_net, egress_net]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     logging: *logging
 
@@ -236,6 +275,7 @@ networks:
 volumes:
   postgres_data:
   redis_data:
+  embedding_models:
 
 secrets:
   postgres_admin_password:
@@ -250,3 +290,5 @@ secrets:
     file: ./secrets/ai_service_token
   groq_api_key:
     file: ./secrets/groq_api_key
+  tavily_api_key:
+    file: ./secrets/tavily_api_key

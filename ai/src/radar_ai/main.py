@@ -11,9 +11,10 @@ from pydantic import create_model
 
 from radar_ai.core.config import Settings
 from radar_ai.core.errors import AIError
-from radar_ai.providers.groq import GroqProvider
+from radar_ai.providers.hybrid import HybridProvider
 from radar_ai.schemas.contracts import (
     OUTPUTS,
+    EmbeddingRequest,
     Reply,
     Request,
     ResearchRequest,
@@ -23,11 +24,25 @@ from radar_ai.services.disease_planner import PlannerRequest, plan_disease
 from radar_ai.services.engine import Engine
 
 
+class OfflineProvider:
+    research_model = "offline"
+
+    async def unavailable(self, *args, **kwargs):
+        raise AIError("OFFLINE_MODE", 422)
+
+    structured = research = embeddings = step = unavailable
+
+
 def create_app(settings=None, provider=None):
     s = settings or Settings()
-    if s.ai_provider != "groq" and provider is None:
-        raise ValueError("Unsupported AI provider")
-    active_provider = provider or GroqProvider(s)
+    if provider is None and s.ai_provider == "offline":
+        provider = OfflineProvider()
+    if provider is None:
+        if s.ai_provider != "groq-tavily":
+            raise ValueError("Unsupported AI provider")
+        if not all(key and key.get_secret_value().strip() for key in (s.groq_api_key, s.tavily_api_key)):
+            raise ValueError("Groq and Tavily API keys are required")
+    active_provider = provider or HybridProvider(s)
     engine = Engine(s, active_provider)
 
     @asynccontextmanager
@@ -113,7 +128,8 @@ def create_app(settings=None, provider=None):
             "status": "ok",
             "provider": s.ai_provider,
             "contract_version": "1",
-            "models": [s.ai_primary_model, s.ai_fast_model],
+            "models": list(dict.fromkeys(m for m in [s.ai_primary_model, s.ai_fast_model, s.ai_complex_model] if m)),
+            "researcher": getattr(active_provider, "research_model", "injected"),
         }
 
     @app.get("/internal/v1/metrics", dependencies=auth, include_in_schema=False)
@@ -129,6 +145,8 @@ def create_app(settings=None, provider=None):
 
     for path, op in [
         ("candidate-analysis", "candidate_analysis"),
+        ("candidate-section", "candidate_section"),
+        ("market-evidence", "market_evidence"),
         ("relevance", "relevance"),
         ("extract", "extract"),
         ("resolve", "resolve"),
@@ -153,6 +171,10 @@ def create_app(settings=None, provider=None):
     @app.post("/internal/v1/research/search", response_model=Reply, dependencies=auth)
     async def research(payload: ResearchRequest):
         return await engine.research(payload)
+
+    @app.post("/internal/v1/embeddings", response_model=Reply, dependencies=auth)
+    async def embeddings(payload: EmbeddingRequest):
+        return await engine.embeddings(payload)
 
     @app.post("/internal/v1/agent/step", response_model=Reply, dependencies=auth)
     async def step(payload: StepRequest):

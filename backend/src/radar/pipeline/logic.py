@@ -10,7 +10,7 @@ from uuid import UUID, uuid5
 
 from radar.normalization.identifiers import canonical_text
 
-VERSION = "radar-release-1.1"
+VERSION = "radar-release-3"
 NAMESPACE = UUID("7db00e40-22e8-44b9-9ac4-1e1dc67237e5")
 COUNTRIES = {"United States": "US", "Japan": "JP", "China": "CN"}
 CLINICAL = {
@@ -129,6 +129,7 @@ def disease_match(conditions, dictionary):
             t = canonical_text(term)
             if t and (
                 c == t
+                or (len(t) >= 4 and re.search(r"[\u3400-\u9fff\u3040-\u30ff]", t) and t in c)
                 or (len(t) >= 8 and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", c))
             ):
                 return True

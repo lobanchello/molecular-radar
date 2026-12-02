@@ -14,8 +14,17 @@ from radar.pipeline.durable_ai import BudgetExhausted
 from radar.pipeline.extraction import ai_context, ai_events
 from radar.pipeline.logic import canonical_text, disease_match, disease_terms
 from radar.pipeline.research_web import BROWSER_DOMAIN_LIMIT, domains_for, retrieve
+from radar.pipeline.source_policy import DISCOVERY_DOMAINS, regional_task
 
 DOCUMENT_LIMIT = 2
+REGION_HINTS = DISCOVERY_DOMAINS
+
+
+def next_region(discovery, regions):
+    discovery["region_index"] = discovery.get("region_index", 0) + 1
+    discovery["step"] = "search" if discovery["region_index"] < len(regions) else "done"
+    discovery.pop("pending", None)
+    discovery.pop("urls", None)
 
 
 def discovery_domains(pairs, coverage):
@@ -127,36 +136,45 @@ def saved_events(state, rows):
     return events
 
 
-async def discovery_step(attempt, ai, state, collected, pairs, rows):
+async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry=None):
     discovery = state["discovery"]
     run = attempt.run
     dictionary = run.parameters["disease_dictionary"]
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
+    regions = context["countries"] or ["US"]
+    region = regions[min(discovery.get("region_index", 0), len(regions) - 1)]
+    context["countries"] = [region]
     stage = discovery["step"]
     try:
         if stage == "search":
-            domains = discovery_domains(pairs, collected.coverage)
-            if not domains:
-                domains = domains_for(pairs)[:BROWSER_DOMAIN_LIMIT]
+            domains = list(REGION_HINTS[region])
             state["browser_searches"] = state.get("browser_searches", 0) + 1
-            task = "Find primary public registry or regulator records of investigational interventions matching this indication and period."
+            task = regional_task(dictionary, region)
             answer = await ai.request(
                 "research/search",
-                {"context": context, "domains": domains, "task": task},
+                {"context": context, "domains": domains, "task": task, "mode": "search"},
             )
             state["outputs"].append(
                 {"role": "discovery_researcher", "response": answer}
             )
             discovery["urls"] = (answer.get("result") or {}).get("urls", [])
-            discovery["step"] = "fetch" if discovery["urls"] else "done"
+            if discovery["urls"]:
+                discovery["step"] = "fetch"
+            else:
+                next_region(discovery, regions)
         elif stage == "fetch":
             record_ids, notes = await retrieve(
-                attempt, pairs, collected, discovery.pop("urls", [])
+                attempt, pairs, collected, discovery.pop("urls", []), registry=registry
             )
             state["notes"].extend(notes)
-            discovery["pending"] = record_ids[:DOCUMENT_LIMIT]
-            discovery["step"] = "extract" if discovery["pending"] else "done"
+            seen = set(discovery.get("seen", []))
+            discovery["pending"] = [rid for rid in record_ids if rid not in seen][:DOCUMENT_LIMIT]
+            discovery["seen"] = sorted(seen | set(discovery["pending"]))
+            if discovery["pending"]:
+                discovery["step"] = "extract"
+            else:
+                next_region(discovery, regions)
         elif stage == "extract":
             record_id = discovery["pending"][0]
             row = next((row for row in rows if str(row.id) == record_id), None)
@@ -192,7 +210,7 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows):
                 )
             discovery["pending"].pop(0)
             if not discovery["pending"]:
-                discovery["step"] = "done"
+                next_region(discovery, regions)
     except RateLimitError as exc:
         from radar.core.config import settings
 
@@ -213,7 +231,12 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows):
         discovery["step"] = "done"
         state["notes"].append("AI run budget exhausted before discovery completed")
     except (TemporaryError, PermanentError):
-        discovery["step"] = "done"
+        if stage == "extract" and discovery.get("pending"):
+            discovery["pending"].pop(0)
+            if not discovery["pending"]:
+                next_region(discovery, regions)
+        else:
+            next_region(discovery, regions)
         state["notes"].append(f"Official document discovery incomplete at {stage}")
     await checkpoint(attempt, state, collected, stage="researching")
     raise StageDeferred(0)

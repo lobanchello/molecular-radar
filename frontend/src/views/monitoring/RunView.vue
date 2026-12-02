@@ -67,6 +67,16 @@ const elapsed = computed(() => {
   const seconds = Math.max(0, Math.floor((Date.parse(current.finished_at) - Date.parse(current.started_at)) / 1000))
   return Number.isFinite(seconds) ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : '—'
 })
+const regionalSearch = computed(() => {
+  const value = run.value?.statistics.regional_search_progress
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.entries(value).flatMap(([candidate, item]) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const regions = Array.isArray(item.regions) ? item.regions.filter((r: unknown): r is string => typeof r === 'string') : []
+    const done = typeof item.finished_searches === 'number' ? item.finished_searches : 0
+    return [{ candidate, regions, done }]
+  })
+})
 const records = computed(() => {
   const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
   return typeof figure === 'number' ? figure : '—'
@@ -157,6 +167,12 @@ watch([runId, retry], ([id], _prior, clean) => {
         <strong>Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
         <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
         <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Получено заключений с проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
+        <p v-if="typeof run.statistics.agent_candidates_analyzed_russia === 'number'" class="muted">Заключения по России: {{ run.statistics.agent_candidates_analyzed_russia }}</p>
+        <p v-if="typeof run.statistics.market_candidates_with_observations === 'number'" class="muted">Кандидатов с экономическими наблюдениями: {{ run.statistics.market_candidates_with_observations }}</p>
+        <div v-for="item in regionalSearch" :key="item.candidate" class="muted">
+          {{ item.candidate }}: {{ item.done }} / {{ item.regions.length }} региональных поисковых этапов
+          <span v-if="item.regions.length">({{ item.regions.join(', ') }})</span>
+        </div>
         <p v-if="run.statistics.agent_candidate && updating" class="muted">Текущий кандидат: {{ run.statistics.agent_candidate }}</p>
       </div>
       <dl class="monitor-details">

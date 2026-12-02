@@ -197,6 +197,7 @@ class SnapshotService:
                 if run.statistics.get("pipeline_version") in {
                     "radar-release-1",
                     "radar-release-1.1",
+                    "radar-release-2",
                 }:
                     if (
                         run.status in {"completed", "partial"}

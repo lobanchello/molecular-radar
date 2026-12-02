@@ -262,7 +262,52 @@ class CandidateAnalysis(Result):
     conditions: list[Short] = Field(max_length=4)
 
 
+SectionName = Literal["clinical", "safety", "regulatory", "patents", "technology", "alternatives", "demand"]
+
+
+class SectionClaim(DTO):
+    section: SectionName
+    statement: Short
+    evidence: list[Reference] = Field(min_length=1, max_length=2)
+    requires_review: bool = True
+
+
+class CandidateSection(DTO):
+    candidate_name: Short
+    claims: list[SectionClaim] = Field(default_factory=list, max_length=3)
+    limitations: list[Short] = Field(default_factory=list, max_length=4)
+
+
+class MarketObservation(DTO):
+    key: Literal[
+        "population", "prevalence", "incidence", "eligibility_share",
+        "access_share", "uptake_share", "annual_dropout_share",
+        "daily_dose", "package_amount", "net_price", "price_reference",
+        "launch_year", "launch_month",
+    ]
+    value: Short
+    unit: Short
+    denominator: Short | None
+    scope: Short
+    country: Literal["RU", "US", "JP", "CN", "other", "unknown"]
+    evidence: list[Reference] = Field(min_length=1, max_length=2)
+
+
+class MarketEvidence(Result):
+    candidate_name: Short
+    observations: list[MarketObservation] = Field(max_length=8)
+
+
+class EmbeddingRequest(DTO):
+    context: Context
+    task: Short
+    evidence: list[Evidence] = Field(max_length=8)
+    used: Usage = Field(default_factory=Usage)
+
+
 OUTPUTS = {
+    "candidate_section": CandidateSection,
+    "market_evidence": MarketEvidence,
     "candidate_analysis": CandidateAnalysis,
     "relevance": Relevance,
     "extract": Extraction,
@@ -275,9 +320,10 @@ OUTPUTS = {
 
 
 class ResearchRequest(DTO):
+    mode: Literal["search", "agent"] | None = None
     context: Context
     task: Short
-    domains: list[Short] = Field(min_length=1, max_length=20)
+    domains: list[Short] = Field(default_factory=list, max_length=20)
     used: Usage = Field(default_factory=Usage)
 
 

@@ -11,6 +11,7 @@ from radar.core.exceptions.market import (
 from radar.core.security.principal import CurrentUser
 from radar.db.models import MarketScenario
 from radar.market.calculator import calculate
+from radar.market.scenario_builder import build_scenarios, sensitivity
 from radar.repositories.dossiers import DossierRepository
 from radar.repositories.market import MarketScenarioRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -18,6 +19,7 @@ from radar.schemas.market import (
     CalculateRequest,
     MarketInputs,
     ScenarioPatch,
+    ScenarioPlanRequest,
     ScenarioRead,
 )
 
@@ -139,6 +141,38 @@ class MarketService:
         )
         latest = await self.market.get_latest_version(dossier.id, payload.kind)
         return await self._save(dossier, payload.kind, payload.inputs, latest)
+
+    @operation
+    async def prepare_scenarios(self, payload: ScenarioPlanRequest, *, current_user: CurrentUser):
+        await AccessService(self.session).require_dossier_write(payload.dossier_id, current_user)
+        dossier = require(await self.dossiers.get_for_update(payload.dossier_id), DossierNotFoundError)
+        await self._validate_inputs(dossier, payload.inputs)
+        try:
+            inputs = build_scenarios(payload.inputs)
+        except ValueError as exc:
+            raise InvalidMarketInputsError("Invalid scenario ranges or units.") from exc
+        # Prepare all three drafts atomically as versioned scenarios, preserving audit history.
+        saved = []
+        for kind, values in inputs.items():
+            latest = await self.market.get_latest_version(dossier.id, kind)
+            dto = await self._save(dossier, kind, values, latest)
+            if latest:
+                await self.reviews.record(
+                    entity_type="market_scenario", entity_id=dto.id, dossier_id=dossier.id,
+                    operation="edit", actor=current_user.username, reason=payload.reason,
+                    before=ScenarioRead.model_validate(latest).model_dump(mode="json"),
+                    after=dto.model_dump(mode="json"),
+                )
+            saved.append(dto.model_dump(mode="json"))
+        return {
+            "scenarios": saved,
+            "sensitivity": sensitivity(inputs["base"]),
+            "limitations": [
+                "Scenario bounds come only from supplied ranges; absent bounds keep the base value.",
+                "Uniform monthly initiation is an explicit assumption, not predicted patient behavior.",
+                "Price, access and uptake bounds are independent; review their joint feasibility.",
+            ],
+        }
 
     @operation
     async def recalculate(

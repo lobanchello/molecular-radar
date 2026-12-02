@@ -16,10 +16,15 @@ class Settings(BaseSettings):
     ai_host: str = "127.0.0.1"
     ai_port: int = 8001
     ai_service_token: SecretStr = Field(min_length=32)
-    ai_provider: str = "groq"
-    groq_api_key: SecretStr = Field(min_length=1)
-    ai_primary_model: str = "openai/gpt-oss-120b"
+    ai_provider: str = "groq-tavily"
+    groq_api_key: SecretStr | None = None
+    tavily_api_key: SecretStr | None = None
+    ai_primary_model: str = "qwen/qwen3.8-27b"
     ai_fast_model: str = "openai/gpt-oss-20b"
+    ai_complex_model: str = "openai/gpt-oss-120b"
+    ai_embedding_model: str = "bge-m3"
+    ai_embeddings_enabled: bool = False
+    ai_tavily_daily_limit: int = Field(default=30, ge=1, le=1000)
     ai_timeout_seconds: float = Field(default=120, gt=0, le=300)
     ai_max_iterations: int = Field(default=10, ge=1, le=30)
     ai_max_tool_calls: int = Field(default=8, ge=0, le=30)
@@ -30,6 +35,6 @@ class Settings(BaseSettings):
     ai_rpm: int = Field(default=30, ge=1)
     ai_rpd: int = Field(default=1000, ge=1)
     ai_tpd: int = Field(default=200000, ge=1000)
-    ai_max_output_tokens: int = Field(default=1600, ge=256, le=4000)
+    ai_max_output_tokens: int = Field(default=1800, ge=256, le=4000)
     ai_max_context_bytes: int = Field(default=14000, ge=1000, le=40000)
     ai_docs_enabled: bool = False

@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
+from urllib.parse import urlsplit
 
 from radar.clients.ai import AIResponseError
 from radar.clients.ai_tools import EXTERNAL, AIToolExecutor, evidence_fragment
@@ -20,10 +21,12 @@ from radar.pipeline.logic import canonical_candidate, canonical_text, in_window
 from radar.pipeline.research_web import (
     BROWSER_DOMAIN_LIMIT,
     BROWSER_ROUND_LIMIT,
-    RUSSIA_SOURCE_KEYS,
+    regional_key,
     domains_for,
     retrieve,
 )
+from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
@@ -102,6 +105,7 @@ def pack_collection(collected):
         "coverage": collected.coverage,
         "errors": collected.errors,
         "limitations": collected.limitations,
+        "browser_cache": collected.browser_cache,
     }
 
 
@@ -112,6 +116,7 @@ def unpack_collection(data):
         coverage=data["coverage"],
         errors=data["errors"],
         limitations=data["limitations"],
+        browser_cache=data.get("browser_cache", {}),
     )
 
 
@@ -222,7 +227,7 @@ def merge_analysis(previous, incoming):
 
 def regional_corpus(job, rows, molecules, pairs):
     ids = {
-        pairs[key][1] for key in RUSSIA_SOURCE_KEYS if key in pairs and pairs[key][2]
+        pairs[key][1] for key in pairs if regional_key(key) and pairs[key][2]
     }
     return corpus_for(job, [row for row in rows if row.source_id in ids], molecules)
 
@@ -259,223 +264,331 @@ async def checkpoint(attempt, state, collected, *, stage):
             "agent_candidates_analyzed": sum(
                 bool(j.get("analysis")) for j in state["jobs"]
             ),
+            "agent_candidates_analyzed_russia": sum(bool(j.get("russia")) for j in state["jobs"]),
+            "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in state["jobs"]},
+            "regional_search_progress": {j["name"]: {"finished_searches": j.get("search_round", 0), "regions": j.get("search_regions", [])} for j in state["jobs"]},
+            "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in state["jobs"]),
         }
     )
 
 
-async def agent_step(
-    attempt, ai, state, collected, pairs, rows, molecules, *, registry=None
-):
-    """Execute at most one network step; defer the next one through the durable queue."""
-    job = next((x for x in state["jobs"] if x["step"] != "done"), None)
-    if not job:
+# One Analyst, several independent, checkpointed tasks.
+ANALYSIS_TASKS = (
+    ("global_clinical", ("clinical", "safety"), False),
+    ("russia_access", ("regulatory", "alternatives"), True),
+    ("global_regulatory", ("regulatory",), False),
+    ("russia_market", ("demand",), True),
+    ("global_legal", ("patents", "technology"), False),
+    ("russia_legal", ("patents", "technology"), True),
+)
+
+
+def empty_assessment(name):
+    return {
+        "candidate_name": name, **{key: [] for key in SECTIONS},
+        "proposed_action": "monitor", "main_risk": "Необходима экспертная проверка.",
+        "conditions": [], "limitations": [],
+    }
+
+
+def section_assessment(answer, job, corpus, sections):
+    value = answer.get("result")
+    if not isinstance(value, dict) or canonical_text(value.get("candidate_name", "")) != canonical_text(job["name"]):
+        return None
+    clean = empty_assessment(job["name"])
+    for claim in value.get("claims", []):
+        if not isinstance(claim, dict):
+            continue
+        key = claim.get("section")
+        if key not in sections or not validate_refs(claim.get("evidence"), corpus):
+            continue
+        if not isinstance(claim.get("statement"), str) or not supports_numbers(claim):
+            continue
+        clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
+    if not any(clean[s] for s in sections):
+        return None
+    clean["limitations"] = list(dict.fromkeys(value.get("limitations", [])))
+    return clean
+
+
+def advance_section(job, status):
+    index = job.get("section_cursor", 0)
+    label, _, _ = ANALYSIS_TASKS[index]
+    previous = job.setdefault("section_status", {}).get(label)
+    job["section_status"][label] = previous if previous in {"grounded", "partial"} and status not in {"grounded", "partial"} else status
+    job["section_cursor"] = index + 1
+    job.pop("packet", None)
+    job.pop("section_retry", None)
+    if job.pop("gap_retry_active", False):
+        job["section_cursor"] = len(ANALYSIS_TASKS)
+        job["step"] = "decision"
+    else:
+        job["step"] = "rag" if index + 1 < len(ANALYSIS_TASKS) else "decision"
+
+
+def region_rows(rows, pairs, russian):
+    ids = {pair[1] for key, pair in pairs.items() if regional_key(key)}
+    def local(row):
+        host = urlsplit(row.url or "").hostname or ""
+        return row.source_id in ids or any(domain_matches(host, domain) for domain in REGIONAL_DOMAINS["RU"]) or host.endswith((".ru", ".su", ".xn--p1ai"))
+    return [row for row in rows if local(row) == russian]
+
+
+def decision_packet(job, rows):
+    by_id = {str(r.id): r for r in rows}
+    refs = {}
+    for assessment in (job.get("analysis"), job.get("russia")):
+        for section in SECTIONS:
+            for claim in (assessment or {}).get(section, []):
+                for ref in claim.get("evidence", []):
+                    key = (ref["source_record_id"], ref["locator"])
+                    match = re.fullmatch(r"content\[(\d+):(\d+)\]", key[1])
+                    row = by_id.get(key[0])
+                    if row and match:
+                        start, end = int(match[1]), int(match[2])
+                        if 0 <= start < end <= len(row.content):
+                            refs[key] = evidence_fragment(row, start=start, size=end-start)
+    return list(refs.values())[:3]
+
+
+async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, registry=None):
+    """One bounded network stage, then durable checkpoint and round-robin scheduling."""
+    jobs = state["jobs"]
+    if not jobs:
         return
+    cursor = state.get("cursor", 0) % len(jobs)
+    now = datetime.now(UTC).timestamp()
+    idx = next((i for i in [(cursor+n) % len(jobs) for n in range(len(jobs))]
+                if jobs[i]["step"] != "done" and jobs[i].get("retry_at", 0) <= now), None)
+    if idx is None:
+        waiting = [j.get("retry_at", now) for j in jobs if j["step"] != "done"]
+        if waiting:
+            raise StageDeferred(max(1, min(waiting) - now))
+        return
+    job = jobs[idx]
+    job.pop("retry_at", None)
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
     step = job["step"]
-    stage = "researching" if step in {"api", "research", "fetch"} else "analyzing"
-    await attempt.update_progress(
-        {"stage": stage, "agent_candidate": job["name"], "ai_wait_seconds": 0}
-    )
+    # Preserve active checkpoints from the previous release.
+    if step in {"analyze", "russia"}:
+        step = job["step"] = "rag"
+    stage = "researching" if step in {"api", "research", "fetch", "gap_fetch"} else "analyzing"
+    await attempt.update_progress({"stage": stage, "agent_candidate": job["name"], "ai_wait_seconds": 0})
     try:
         if step == "api":
-            tools = [
-                name
-                for name, key in EXTERNAL.items()
-                if key in pairs and pairs[key][2] and pairs[key][3] == "api"
-            ]
-            if (
-                registry is not None
-                and tools
-                and attempt.run.as_of == datetime.now(UTC).date()
-                and len(corpus_for(job, rows, molecules)) < 3
-            ):
-                tool_context = {**context, "allowed_tools": tools}
-                answer = await ai.request(
-                    "agent/step",
-                    {
-                        "context": tool_context,
-                        "evidence": corpus_for(job, rows, molecules)[:1],
-                        "task": f"Choose at most two targeted source searches for {job['name'][:120]} in the specified disease. Request primary evidence on trial outcomes or regulatory status.",
-                    },
-                )
-                executor = AIToolExecutor(
-                    attempt, registry, collected, allowed_tools=tools, max_calls=2
-                )
+            tools = [name for name, key in EXTERNAL.items()
+                     if key in pairs and pairs[key][2] and pairs[key][3] == "api"]
+            if registry is not None and tools and attempt.run.as_of == datetime.now(UTC).date() and len(corpus_for(job, rows, molecules)) < 2:
+                answer = await ai.request("agent/step", {
+                    "context": {**context, "allowed_tools": tools},
+                    "evidence": corpus_for(job, rows, molecules)[:1],
+                    "task": f"Choose at most two targeted source searches for {job['name'][:120]} in this disease.",
+                })
+                executor = AIToolExecutor(attempt, registry, collected, allowed_tools=tools, max_calls=2)
                 for call in answer.get("calls", [])[:2]:
                     await executor(call)
-                ids = {rid for entry in executor.journal for rid in entry["record_ids"]}
-                job["extra"] = sorted(set(job["extra"]) | ids)
-                state["outputs"].append(
-                    {
-                        "role": "researcher",
-                        "candidate": job["name"],
-                        "response": {k: v for k, v in answer.items() if k != "state"},
-                        "tool_journal": executor.journal,
-                    }
-                )
+                job["extra"] = sorted(set(job["extra"]) | {rid for entry in executor.journal for rid in entry["record_ids"]})
+                state["outputs"].append({"role": "researcher_tool_plan", "candidate": job["name"],
+                    "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
             job["step"] = "research"
         elif step == "research":
-            domains = domains_for(pairs)
-            russia_pairs = {
-                key: pair for key, pair in pairs.items() if key in RUSSIA_SOURCE_KEYS
-            }
-            russian_domains = domains_for(russia_pairs)
-            missing_regional = bool(russian_domains) and not regional_corpus(
-                job, rows, molecules, pairs
-            )
-            if (
-                not browser_available(attempt, state)
-                or not domains
-                or (
-                    not missing_regional
-                    and not job.get("gaps")
-                    and len(corpus_for(job, rows, molecules)) >= 3
-                )
-            ):
-                job["step"] = "analyze"
+            regions = job.setdefault("search_regions", [*context["countries"], "RU"])
+            round_no = job.get("search_round", 0)
+            if round_no >= len(regions) or not browser_available(attempt, state):
+                job["step"] = "rag"
             else:
-                if missing_regional:
-                    domains = russian_domains + [
-                        domain for domain in domains if domain not in russian_domains
-                    ]
-                gaps = (
-                    ", ".join(job.get("gaps", []))
-                    or "clinical outcomes, safety, regulatory status, patents, Russian alternatives"
-                )
-                answer = await ai.request(
-                    "research/search",
-                    {
-                        "context": context,
-                        "domains": domains[:BROWSER_DOMAIN_LIMIT],
-                        "task": f"Find primary evidence for {job['name'][:120]}: {gaps[:260]}.",
-                    },
-                )
+                region = regions[round_no]
+                dictionary = attempt.run.parameters["disease_dictionary"]
+                task = regional_task(dictionary, region, job["name"])
+                domains = list(REGIONAL_DOMAINS[region])
+                answer = await ai.request("research/search", {
+                    "context": {**context, "countries": [] if region == "RU" else [region]},
+                    "domains": domains, "task": task, "mode": "search",
+                })
                 state["browser_searches"] = state.get("browser_searches", 0) + 1
-                state["outputs"].append(
-                    {"role": "researcher", "candidate": job["name"], "response": answer}
-                )
+                state["outputs"].append({"role": "researcher", "region": region,
+                                         "candidate": job["name"], "response": answer})
                 job["urls"] = (answer.get("result") or {}).get("urls", [])
-                job["step"] = "fetch" if job["urls"] else "analyze"
+                job["search_round"] = round_no + 1
+                job["step"] = "fetch" if job["urls"] else "research"
         elif step == "fetch":
-            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []))
-            new_ids = sorted(set(ids) - set(job["extra"]))
+            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
-            job["step"] = "analyze" if new_ids or not job["analysis"] else "russia"
-        elif step == "russia":
-            corpus = regional_corpus(job, rows, molecules, pairs)
-            if corpus:
-                answer = await ai.analyze(
-                    "candidate-analysis",
-                    context,
-                    corpus,
-                    f"Assess only Russia for {job['name'][:100]} and this indication. Cover verified registration, "
-                    "standard of care, alternatives, supply and price, population and assumptions, "
-                    "patents and manufacturing only as supported by exact local quotes. Do not transfer foreign "
-                    "numbers or infer absence from missing records. Mark gaps. Do not suggest prices or a cohort from memory.",
+            job["step"] = "research" if job.get("search_round", 0) < len(job.get("search_regions", [*context["countries"], "RU"])) else "rag"
+        elif step == "rag":
+            index = job.get("section_cursor", 0)
+            if index >= len(ANALYSIS_TASKS):
+                job["step"] = "decision"
+            else:
+                label, sections, russian = ANALYSIS_TASKS[index]
+                corpus, mode, trace = await retrieve_corpus(
+                    attempt, ai, context, job, region_rows(rows, pairs, russian), molecules, sections
                 )
-                state["outputs"].append(
-                    {
-                        "role": "russia_analyst",
-                        "candidate": job["name"],
-                        "response": answer,
-                    }
-                )
-                job["russia"] = validate_analysis(answer, job, corpus)
-            if not job.get("russia"):
-                state["notes"].append(
-                    f"Russian evidence incomplete for {job['name']}: no grounded local assessment"
-                )
+                if trace:
+                    state["outputs"].append(trace)
+                if corpus:
+                    job["packet"] = corpus
+                    job.setdefault("section_retrieval", {})[label] = mode
+                    job["step"] = "section"
+                else:
+                    state["notes"].append(f"AI {label} incomplete for {job['name']}: no evidence")
+                    advance_section(job, "no_evidence")
+        elif step == "section":
+            label, sections, russian = ANALYSIS_TASKS[job.get("section_cursor", 0)]
+            corpus = job.get("packet", [])
+            if job.get("section_retry"):
+                corpus = corpus[:1]
+            answer = await ai.analyze(
+                "candidate-section", context, corpus,
+                f"Candidate: {job['name'][:130]}. Market: {'Russia only' if russian else 'international only'}. "
+                f"Requested sections: {', '.join(sections)}. Return only evidence-based Russian claims. "
+                "No assumptions about missing registrations, patients or patent freedom.",
+            )
+            state["outputs"].append({"role": "russia_analyst" if russian else "global_analyst",
+                "candidate": job["name"], "section": label, "response": answer})
+            assessment = section_assessment(answer, job, corpus, sections)
+            if assessment:
+                target = "russia" if russian else "analysis"
+                job[target] = merge_analysis(job.get(target), assessment)
+                covered = all(assessment[s] for s in sections)
+                advance_section(job, "grounded" if covered else "partial")
+                if not covered:
+                    state["notes"].append(f"AI {label} incomplete for {job['name']}: evidence gaps")
+            elif not job.get("section_retry"):
+                job["section_retry"] = True
+            else:
+                state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims")
+                advance_section(job, "invalid_or_insufficient")
+        elif step == "gap_fetch":
+            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
+            new_ids = set(ids) - set(job["extra"]) - set(job["records"])
+            job["extra"] = sorted(set(job["extra"]) | set(ids))
+            state["notes"].extend(notes)
+            if new_ids:
+                job["section_cursor"] = job["gap_index"]
+                job["gap_retry_active"] = True
+                job["step"] = "rag"
+            else:
+                job["step"] = "decision"
+        elif step == "decision":
+            if not job.get("market_attempted"):
+                # One bounded economic extraction, no additional model call without evidence.
+                # Preserve raw observations separately; do not silently make them MarketInputs.
+                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("demand",), limit=2)
+                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("demand", "regulatory"), limit=1)
+                corpus = local + foreign
+                job["market_attempted"] = True
+                if corpus:
+                    try:
+                        answer = await ai.analyze(
+                            "market-evidence", context, corpus,
+                            f"Candidate: {job['name'][:120]}. Extract economic inputs with exact value, unit, denominator, geography and population. No predictions or assumptions.",
+                        )
+                    except RateLimitError:
+                        job["market_attempted"] = False
+                        raise
+                    except BudgetExhausted:
+                        state["notes"].append("Economic extraction incomplete: run budget exhausted")
+                    except (TemporaryError, PermanentError):
+                        state["notes"].append("Economic extraction incomplete: provider or validation failure")
+                    else:
+                        state["outputs"].append({"role": "market_analyst", "candidate": job["name"], "response": answer})
+                        result = answer.get("result") or {}
+                        if canonical_text(result.get("candidate_name", "")) == canonical_text(job["name"]):
+                            job["market_observations"] = [
+                                {**item, "review_status": "unverified"}
+                                for item in result.get("observations", [])
+                                if isinstance(item, dict) and validate_refs(item.get("evidence"), corpus)
+                                and isinstance(item.get("value"), str)
+                                and re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", item["value"])
+                                and any(re.search(r"(?<![0-9])" + re.escape(item["value"]) + r"(?![0-9])", ref.get("quote", "")) for ref in item["evidence"])
+                            ]
+                    state["cursor"] = (idx + 1) % len(jobs)
+                    await checkpoint(attempt, state, collected, stage="analyzing")
+                    raise StageDeferred(0)
+            missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
+                            if job.get("section_status", {}).get(label) != "grounded"), None)
+            if missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
+                job["gap_attempted"] = True
+                job["gap_index"] = missing
+                label, sections, russian = ANALYSIS_TASKS[missing]
+                task = f"{job['name'][:120]}: find primary documents for missing sections {', '.join(sections)}."
+                if russian:
+                    task += " Россия: регистрация, клинические рекомендации, пациенты, закупки, патенты."
+                answer = await ai.request("research/search", {
+                    "context": {**context, "countries": []} if russian else context,
+                    "domains": [], "task": task[:500], "mode": "search",
+                })
+                state["browser_searches"] = state.get("browser_searches", 0) + 1
+                state["outputs"].append({"role": "gap_researcher", "candidate": job["name"],
+                                         "section": label, "response": answer})
+                job["urls"] = (answer.get("result") or {}).get("urls", [])
+                job["step"] = "gap_fetch" if job["urls"] else "decision"
+                state["cursor"] = (idx + 1) % len(jobs)
+                await checkpoint(attempt, state, collected, stage="researching")
+                raise StageDeferred(0)
+            corpus = decision_packet(job, rows)
+            if job.get("analysis") and corpus:
+                answer = await ai.analyze("recommendations/generate", context, corpus,
+                    f"Candidate {job['name'][:120]}. Conditional product action only; prioritize monitoring if evidence insufficient. "
+                    "Return at most two short grounded rationales and concrete reconsideration conditions in Russian.")
+                state["outputs"].append({"role": "decision_analyst", "candidate": job["name"], "response": answer})
+                value = answer.get("result") or {}
+                if canonical_text(value.get("candidate_name", "")) == canonical_text(job["name"]) and any(
+                    validate_refs(c.get("evidence"), corpus) and supports_numbers(c) for c in value.get("rationale", [])
+                ):
+                    job["analysis"]["proposed_action"] = value.get("proposed_action") or "monitor"
+                    job["analysis"]["conditions"] = value.get("conditions", [])[:4]
             job["step"] = "done"
         else:
-            regional_ids = {pairs[k][1] for k in RUSSIA_SOURCE_KEYS if k in pairs}
-            corpus = corpus_for(
-                job,
-                [row for row in rows if row.source_id not in regional_ids],
-                molecules,
-            )
-            if job.get("compact_retry"):
-                corpus = corpus[:1]
-            if not corpus:
-                state["notes"].append(
-                    f"AI analysis incomplete: no candidate evidence for {job['name']}"
-                )
-                job["step"] = "russia"
-            else:
-                answer = await ai.analyze(
-                    "candidate-analysis",
-                    context,
-                    corpus,
-                    f"Analyze international clinical and regulator evidence for {job['name'][:130]}. "
-                    "Give concise evidence-based claims and gaps in Russian. Do not infer Russia conditions.",
-                )
-                state["outputs"].append(
-                    {
-                        "role": "global_analyst",
-                        "candidate": job["name"],
-                        "response": answer,
-                    }
-                )
-                analysis = validate_analysis(answer, job, corpus)
-                if analysis:
-                    job["analysis"] = merge_analysis(job.get("analysis"), analysis)
-                    if answer.get("status") != "completed":
-                        state["notes"].append(
-                            f"AI analysis incomplete for {job['name']}: partial response"
-                        )
-                    gaps = [s for s in SECTIONS if not analysis[s]]
-                    if (
-                        gaps
-                        and job["round"] == 0
-                        and browser_available(attempt, state)
-                        and domains_for(pairs)
-                    ):
-                        job.update(step="research", round=1, gaps=gaps)
-                    else:
-                        job["step"] = "russia"
-                else:
-                    state["notes"].append(
-                        f"AI analysis incomplete: no grounded analyst result for {job['name']}"
-                    )
-                    if not job.get("compact_retry"):
-                        job["compact_retry"] = True
-                    else:
-                        job["step"] = "russia"
+            raise PermanentError("Unknown agent stage")
     except RateLimitError as exc:
         from radar.core.config import settings
-
         delay = max(1, exc.retry_after or 60)
-        remaining = (
-            settings.job_retry_window_seconds
-            - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
-        )
+        remaining = settings.job_retry_window_seconds - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
         if delay + 180 < remaining:
+            job["retry_at"] = datetime.now(UTC).timestamp() + delay
+            state["cursor"] = (idx + 1) % len(jobs)
             await checkpoint(attempt, state, collected, stage="retry_wait")
             await attempt.update_progress({"ai_wait_seconds": round(delay)})
-            raise StageDeferred(delay) from None
-        state["notes"].append(
-            "AI quota exceeds remaining run lifetime; remaining analysis incomplete"
-        )
-        for item in state["jobs"]:
-            item["step"] = "done"
+            raise StageDeferred(0) from None
+        state["notes"].append(f"AI {step} incomplete for {job['name']}: quota exceeds remaining run time")
+        if step == "section":
+            advance_section(job, "quota")
+        elif step == "research":
+            job["search_round"] = job.get("search_round", 0) + 1
+            job["step"] = "research"
+        elif step in {"api", "fetch"}:
+            job["step"] = "research"
+        elif step == "gap_fetch":
+            job["step"] = "decision"
+        else:
+            job["step"] = "done"
     except BudgetExhausted:
         state["notes"].append("AI run budget exhausted; remaining analysis incomplete")
-        for item in state["jobs"]:
+        for item in jobs:
             item["step"] = "done"
     except (TemporaryError, PermanentError) as exc:
         reason = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
         state["notes"].append(f"AI {step} incomplete for {job['name']}: {reason}")
-        if step == "api":
+        if step in {"api", "fetch"}:
             job["step"] = "research"
-        elif step in {"research", "fetch"}:
-            job["step"] = "analyze"
-        elif step == "russia":
-            job["step"] = "done"
-        elif not job.get("compact_retry"):
-            job["compact_retry"] = True
+        elif step == "research":
+            job["search_round"] = job.get("search_round", 0) + 1
+            job["step"] = "research"
+        elif step == "section":
+            if not job.get("section_retry"):
+                job["section_retry"] = True
+            else:
+                advance_section(job, "failed")
+        elif step == "rag":
+            advance_section(job, "failed")
+        elif step == "gap_fetch":
+            job["step"] = "decision"
         else:
-            job["step"] = "russia"
+            job["step"] = "done"
+    state["cursor"] = (idx + 1) % len(jobs)
     await checkpoint(attempt, state, collected, stage=stage)
-    # Even the final AI step yields: finalization starts from a committed checkpoint.
     raise StageDeferred(0)

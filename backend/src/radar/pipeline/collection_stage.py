@@ -27,6 +27,7 @@ class CollectedRun:
     coverage: list[dict] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
+    browser_cache: dict[str, list[str]] = field(default_factory=dict)
 
 
 async def _store(attempt, source_id, rows):

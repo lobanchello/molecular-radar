@@ -128,7 +128,7 @@ async function save() {
   finally { saving.value = false }
 }
 
-async function exportFile(format: 'json' | 'xlsx') {
+async function exportFile(format: 'xlsx') {
   downloadError.value = ''
   downloadBusy.value = true
   try { await download('dossier', id.value, format) }
@@ -158,7 +158,6 @@ async function exportFile(format: 'json' | 'xlsx') {
           <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('content')">Редактировать</button>
           <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('status')">{{ nextStatus === 'reviewed' ? 'Отметить проверенным' : 'Опубликовать' }}</button>
           <button v-if="canWrite && dossier.status === 'published'" type="button" @click="open('revision')">Создать новую редакцию</button>
-          <button :disabled="downloadBusy" type="button" @click="exportFile('json')">Скачать JSON</button>
           <button :disabled="downloadBusy" type="button" @click="exportFile('xlsx')">Скачать Excel</button>
         </div>
         <button v-if="canWrite && !demoMode && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">

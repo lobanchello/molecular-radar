@@ -15,7 +15,7 @@ class RunCreate(Schema):
     period_start: date
     period_end: date
     as_of: date
-    source_ids: list[UUID] = Field(min_length=1)
+    source_ids: list[UUID] = Field(default_factory=list)
     countries: list[Country] = Field(min_length=1)
     event_kinds: list[EventKind] = Field(min_length=1)
     snapshot_id: UUID | None = None
