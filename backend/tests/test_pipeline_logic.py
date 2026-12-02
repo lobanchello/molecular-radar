@@ -322,3 +322,49 @@ def test_price_launch_population():
     c = calculate(inputs(launch_month=7, monthly_new_patients=[120] * 12)).results
     assert c.annual_revenue < a.annual_revenue and c.unique_patients <= c.accessible
     assert all(x.patient_days == 0 for x in c.months[:6])
+
+
+def test_extract_unlimited_and_partial_results(monkeypatch):
+    import asyncio
+    from radar.pipeline import extraction
+
+    class Attempt:
+        run = SimpleNamespace(
+            id=uuid4(), period_start=date(2024, 1, 1),
+            period_end=date(2024, 12, 31), as_of=date(2024, 12, 31),
+            parameters={"disease_dictionary": DICT, "countries": ["US"]},
+        )
+        attempt_id = uuid4()
+        trace_id = uuid4()
+
+        async def update_progress(self, progress):
+            pass
+
+    class AI:
+        async def analyze(self, path, context, evidence, task):
+            return {
+                "status": "partial",
+                "result": {"candidates": [], "events": []},
+                "limitations": ["Incomplete evidence"],
+                "usage": {"requests": 1, "input_tokens": 10, "output_tokens": 5, "tool_calls": 0},
+            }
+
+    rows = [fixture_record() for _ in range(3)]
+    for row in rows:
+        row.content += " Congenital adrenal hyperplasia"
+    # Isolate scheduling; real citation validation has its own tests.
+    monkeypatch.setattr(extraction, "ai_events", lambda result, row, corpus: [row.id])
+    events, outputs, notes = asyncio.run(
+        extraction.extract_rows(Attempt(), AI(), rows, None, None, limit=-1)
+    )
+    assert len(outputs) == len(events) == 3
+    assert "Incomplete evidence" in notes
+    events, outputs, notes = asyncio.run(
+        extraction.extract_rows(Attempt(), AI(), rows, None, None, limit=1)
+    )
+    assert len(outputs) == len(events) == 1
+    assert "AI document limit: 1/3" in notes
+    events, outputs, _ = asyncio.run(
+        extraction.extract_rows(Attempt(), AI(), rows, None, None, limit=0)
+    )
+    assert not events and not outputs
