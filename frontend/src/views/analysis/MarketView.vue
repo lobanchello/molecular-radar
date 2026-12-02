@@ -52,6 +52,21 @@ const conflict = ref(false)
 const draftChanged = ref(false)
 const reason = ref('')
 const submitMode = ref<'calculate' | 'save'>('calculate')
+type EconomicObservation = { key: string; value: string; unit: string; denominator: string | null; scope: string; country: string; evidence: { source_record_id: string; quote: string; locator: string }[] }
+const observations = computed<EconomicObservation[]>(() => {
+  const block = dossier.value?.content.russian_alternatives
+  const values = block?.market_observations
+  return Array.isArray(values) ? values as unknown as EconomicObservation[] : []
+})
+const sensitivityResults = ref<{ parameter: string; value: string; annual_revenue: string }[]>([])
+const scenarioNotes = ref<string[]>([])
+const observationLabels: Record<string, string> = {
+  population: 'Численность', prevalence: 'Распространённость', incidence: 'Заболеваемость',
+  eligibility_share: 'Доля подходящих', access_share: 'Доступ', uptake_share: 'Назначения',
+  annual_dropout_share: 'Годовое выбытие', daily_dose: 'Суточная доза',
+  package_amount: 'Упаковка', net_price: 'Чистая цена', price_reference: 'Ценовой ориентир',
+  launch_year: 'Год запуска', launch_month: 'Месяц запуска',
+}
 const histories = usePage<Scenario>(() => '/market/scenarios', () => ({ dossier_id: dossierId.value, kind: kind.value }))
 const { items: versions, pending: versionsLoading, error: versionsError, offset, total, limit } = histories
 const activeVersionIsOld = computed(() => selected.value && latest[kind.value] && selected.value.id !== latest[kind.value]?.id)
@@ -86,8 +101,14 @@ function share(key: NumericKey) {
   return scaledDecimal(text, -2)
 }
 
-function parameterEvidence() {
+function parameterEvidence(autoPlan = false) {
   return Object.fromEntries(evidenceParameters.map(({ key, label }) => {
+    if (autoPlan && key === 'monthly_new_patients') {
+      const source = evidence.uptake_share
+      return [key, { assumption: 'Равномерное внедрение после запуска; расчёт программой.',
+        date: source.date, responsible: source.responsible, range: 'План по доступной популяции',
+        unit: 'чел./мес.', source_record_id: null, denominator: null }]
+    }
     const source = evidence[key]
     if (!source.source_record_id.trim() && !source.assumption.trim()) throw new Error(`Добавьте источник или допущение: ${label}.`)
     if (!source.date || !source.responsible.trim() || !source.unit.trim() || !source.range.trim()
@@ -103,7 +124,7 @@ function parameterEvidence() {
   }))
 }
 
-function marketInputs(): Inputs {
+function marketInputs(autoPlan = false): Inputs {
   if (!values.dose_unit.trim()) throw new Error('Укажите единицу дозировки и упаковки.')
   return {
     population: integer(values.population, 'Численность пациентов'),
@@ -114,8 +135,8 @@ function marketInputs(): Inputs {
     daily_dose: numberText(values.daily_dose, 'Суточная дозировка', 0, true),
     package_amount: numberText(values.package_amount, 'Количество вещества в упаковке', 0, true),
     dose_unit: values.dose_unit.trim(), net_price: numberText(values.net_price, 'Чистая цена упаковки'),
-    currency: 'RUB', monthly_new_patients: months.map((value, i) => integer(value, `Новые пациенты: ${monthLabels[i]}`)),
-    parameter_evidence: parameterEvidence(),
+    currency: 'RUB', monthly_new_patients: autoPlan ? Array<number>(12).fill(0) : months.map((value, i) => integer(value, `Новые пациенты: ${monthLabels[i]}`)),
+    parameter_evidence: parameterEvidence(autoPlan),
   }
 }
 
@@ -193,6 +214,8 @@ async function load() {
   loadError.value = ''
   comparisonError.value = ''
   dossier.value = undefined
+  sensitivityResults.value = []
+  scenarioNotes.value = []
   sourceRecords.value = []
   fill()
   for (const key of kinds) delete latest[key]
@@ -248,6 +271,53 @@ async function submit() {
   finally { pending.value = false; submitMode.value = 'calculate' }
 }
 
+async function prepareScenarios() {
+  if (!canWrite.value || !dossier.value?.cohort_id) return
+  pending.value = true
+  error.value = ''
+  issues.value = []
+  try {
+    const inputs = marketInputs(true)
+    const result = await api<{ scenarios: Scenario[]; sensitivity: typeof sensitivityResults.value; limitations: string[] }>(
+      '/market/scenarios/prepare', { method: 'POST', body: {
+        dossier_id: dossierId.value, inputs,
+        reason: reason.value.trim() || 'Формирование трёх сценариев по введённым диапазонам и равномерному плану внедрения',
+      } })
+    for (const row of result.scenarios) latest[row.kind] = row
+    sensitivityResults.value = result.sensitivity
+    scenarioNotes.value = result.limitations
+    selectKind('base')
+    await histories.load(true)
+  } catch (cause) {
+    issues.value = fieldIssues(cause)
+    error.value = message(cause)
+  } finally { pending.value = false }
+}
+
+function applyObservation(item: EconomicObservation) {
+  // The user explicitly selects a draft. Do not equate references with confirmed parameters.
+  const key = item.key as NumericKey
+  if (!parameters.some(p => p.key === key) || !item.evidence[0]) return
+  if (!['daily_dose', 'package_amount'].includes(key) && item.country !== 'RU') {
+    error.value = 'Зарубежное значение нельзя автоматически переносить на российский рынок.'
+    return
+  }
+  if (['population','eligibility_share','access_share','uptake_share','net_price','launch_year','launch_month'].includes(key)) {
+    error.value = 'Для данного параметра требуется вручную подтвердить соответствие когорте, знаменатель или сценарное допущение.'
+    return
+  }
+  const value = item.value.replace(/[ \u00a0\u202f]/g, '').replace(',', '.')
+  if (!/^\d+(\.\d+)?$/.test(value)) return
+  values[key] = value
+  Object.assign(evidence[key], emptyEvidence(), {
+    source_record_id: item.evidence[0].source_record_id,
+    assumption: 'Черновое извлечение из источника; требуется экспертная сверка: ' + item.scope,
+    unit: item.unit, denominator: item.denominator ?? '',
+    range: value,
+  })
+  draftChanged.value = true
+}
+
 async function exportFile(format: 'xlsx') {
   if (!selected.value) return
   pending.value = true
@@ -281,6 +351,21 @@ const charts = computed(() => {
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
       <p v-if="!dossier.cohort_id" class="notice">Для расчёта укажите российскую целевую когорту в досье.</p>
+      <section v-if="observations.length" class="panel market-section">
+        <h2>Экономические сведения из исследования</h2>
+        <p class="muted">Черновые наблюдения с цитатами. Зарубежные цены, частота среди новорождённых и доли других когорт не являются готовыми российскими параметрами.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Параметр</th><th>Значение</th><th>Контекст и источник</th><th>Действие</th></tr></thead>
+          <tbody><tr v-for="(item, index) in observations" :key="index">
+            <td>{{ observationLabels[item.key] || item.key }}</td>
+            <td>{{ item.value }} {{ item.unit }} · {{ item.country }}</td>
+            <td>{{ item.scope }}<span v-if="item.denominator"> · {{ item.denominator }}</span>
+              <details><summary>Цитата</summary><p>{{ item.evidence[0]?.quote }}</p><small>{{ item.evidence[0]?.source_record_id }}</small></details>
+            </td>
+            <td><button v-if="canWrite && ['daily_dose', 'package_amount'].includes(item.key)" type="button" @click="applyObservation(item)">В черновик</button><span v-else class="muted">Проверить</span></td>
+          </tr></tbody>
+        </table></div>
+      </section>
       <section class="panel market-section">
         <h2>Сценарии и версии</h2>
         <div class="toolbar">
@@ -304,6 +389,13 @@ const charts = computed(() => {
         {{ error }}
         <button v-if="conflict" type="button" @click="comparison().then(() => selectKind(kind))">Загрузить актуальную версию</button>
       </div>
+      <section v-if="sensitivityResults.length" class="panel market-section">
+        <h2>Чувствительность базового сценария</h2>
+        <p class="muted">Меняется только один параметр, остальные фиксированы. Оценки не являются прогнозом цен.</p>
+        <div class="table-wrap"><table><thead><tr><th>Параметр</th><th>Значение</th><th>Выручка, ₽</th></tr></thead>
+          <tbody><tr v-for="(item, i) in sensitivityResults" :key="i"><td>{{ observationLabels[item.parameter] || item.parameter }}</td><td>{{ item.value }}</td><td>{{ exact(item.annual_revenue) }}</td></tr></tbody></table></div>
+        <p v-for="note in scenarioNotes" :key="note" class="muted">{{ note }}</p>
+      </section>
       <section v-if="outcome" class="panel market-section" aria-live="polite">
         <h2>Результаты расчёта</h2>
         <p class="muted">Версия формулы {{ outcome.formula_version }}<span v-if="draftChanged"> · Параметры изменены, требуется пересчёт</span></p>
@@ -350,6 +442,10 @@ const charts = computed(() => {
               <input v-model="values[param.key]" :inputmode="param.inputMode" required>
               <FieldIssue :issues="issues" :path="param.key" />
             </label>
+          </div>
+          <div class="notice">
+            <p>Для автоматической подготовки трёх сценариев заполните основные параметры, источники и диапазоны вида {"min":0.1,"max":0.4} (доли от 0 до 1). План новых пациентов будет рассчитан равномерно после запуска. Если диапазон не задан численно, значение останется одинаковым во всех сценариях.</p>
+            <button type="button" :disabled="pending || !dossier.cohort_id" @click="prepareScenarios">Сформировать и сохранить 3 сценария</button>
           </div>
           <h3>Новые пациенты по месяцам</h3>
           <div class="month-inputs">
