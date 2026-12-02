@@ -143,7 +143,7 @@ async function compare() {
 
 const exportError = ref('')
 const exporting = ref(false)
-async function exportComparison(format: 'json' | 'xlsx') {
+async function exportComparison(format: 'xlsx') {
   if (!result.value) return
   exportError.value = ''
   exporting.value = true
@@ -184,7 +184,6 @@ function eventLabel(event: RadarEvent) {
   <template v-if="result">
     <div v-if="!demoMode" class="toolbar">
       <button :disabled="exporting" @click="exportComparison('xlsx')">Скачать сравнение (Excel)</button>
-      <button :disabled="exporting" @click="exportComparison('json')">Скачать сравнение (JSON)</button>
     </div>
     <p v-if="exportError" class="notice error" role="alert">{{ exportError }}</p>
     <section class="panel">
