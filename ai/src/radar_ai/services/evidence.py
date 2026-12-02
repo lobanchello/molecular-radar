@@ -77,6 +77,6 @@ def filter_grounded(output, req):
             kept.append(value)
     changes = {field: kept}
     # A rejected rationale cannot support an investment action.
-    if isinstance(output, Recommendation) and not kept:
+    if isinstance(output, Recommendation) and (not kept or len(kept) != len(values)):
         changes["proposed_action"] = None
     return output.model_copy(update=changes), len(values) - len(kept)
