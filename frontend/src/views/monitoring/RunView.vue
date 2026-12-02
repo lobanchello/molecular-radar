@@ -72,7 +72,7 @@ const regionalSearch = computed(() => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return []
   return Object.entries(value).flatMap(([candidate, item]) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return []
-    const regions = Array.isArray(item.regions) ? item.regions.filter(r => typeof r === 'string') : []
+    const regions = Array.isArray(item.regions) ? item.regions.filter((r: unknown): r is string => typeof r === 'string') : []
     const done = typeof item.finished_searches === 'number' ? item.finished_searches : 0
     return [{ candidate, regions, done }]
   })
