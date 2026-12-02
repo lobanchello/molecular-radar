@@ -15,7 +15,6 @@ router = APIRouter(prefix="/exports", tags=["Exports"])
         200: {
             "description": "Exported file",
             "content": {
-                "application/json": {"schema": {"type": "object"}},
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                     "schema": {"type": "string", "format": "binary"}
                 },
