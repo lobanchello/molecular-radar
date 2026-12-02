@@ -211,7 +211,7 @@ class HybridProvider:
             d.lower().strip(".") for d in payload.get("domains", [])
             if isinstance(d, str) and d and "/" not in d and ":" not in d
         ][:20]
-        excluded = ["patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com"]
+        excluded = ["patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com", "scribd.com", "withpower.com", "trial.medpath.com"]
         supplied_domains = bool(payload.get("domains"))
         domains = [d for d in domains if not any(d == x or d.endswith("." + x) for x in excluded)]
         if supplied_domains and not domains:
