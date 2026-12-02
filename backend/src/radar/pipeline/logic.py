@@ -129,6 +129,7 @@ def disease_match(conditions, dictionary):
             t = canonical_text(term)
             if t and (
                 c == t
+                or (len(t) >= 4 and re.search(r"[\u3400-\u9fff\u3040-\u30ff]", t) and t in c)
                 or (len(t) >= 8 and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", c))
             ):
                 return True
