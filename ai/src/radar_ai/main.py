@@ -27,10 +27,10 @@ from radar_ai.services.engine import Engine
 def create_app(settings=None, provider=None):
     s = settings or Settings()
     if provider is None:
-        if s.ai_provider != "qwen-perplexity":
+        if s.ai_provider != "groq-tavily":
             raise ValueError("Unsupported AI provider")
-        if not all(key and key.get_secret_value().strip() for key in (s.qwen_api_key, s.perplexity_api_key)):
-            raise ValueError("Qwen and Perplexity API keys are required")
+        if not all(key and key.get_secret_value().strip() for key in (s.groq_api_key, s.tavily_api_key)):
+            raise ValueError("Groq and Tavily API keys are required")
     active_provider = provider or HybridProvider(s)
     engine = Engine(s, active_provider)
 
