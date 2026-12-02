@@ -3,7 +3,8 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
 
-from radar.clients.ai_tools import evidence_fragment
+from radar.clients.ai import AIResponseError
+from radar.clients.ai_tools import AIToolExecutor, EXTERNAL, evidence_fragment
 from radar.core.config import settings
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError, StageDeferred
 from radar.pipeline.collection_stage import CollectedRun
@@ -37,7 +38,7 @@ def rank_candidates(context, studies, events, molecules, limit):
         key = canonical_text(canonical_candidate(s.candidate, s.aliases, molecules))
         if key in grouped:
             grouped[key]["records"].add(str(s.record_id))
-    return [{"name": x["name"], "records": sorted(x["records"]), "step": "research",
+    return [{"name": x["name"], "records": sorted(x["records"]), "step": "api",
              "round": 0, "extra": [], "analysis": None, "score": x["score"]}
             for x in sorted(grouped.values(), key=lambda x: (-x["score"], x["name"].casefold()))[:limit]]
 
@@ -80,7 +81,7 @@ def corpus_for(job, rows, molecules):
         candidates.append((score, str(row.id), row, max(0, min(len(row.content)-1, position-200))))
     # Small evidence packets keep the schema + prompt within the 8k local TPM.
     ranked = sorted(candidates, key=lambda x: (-x[0], x[1]))
-    return [evidence_fragment(row, start=start, size=1100) for _, _, row, start in ranked[:4]]
+    return [evidence_fragment(row, start=start, size=1000) for _, _, row, start in ranked[:3]]
 
 
 def validate_analysis(answer, job, corpus):
@@ -110,10 +111,11 @@ async def checkpoint(attempt, state, collected, *, stage):
         "ai_reported_output_tokens": sum(u.get("output_tokens", 0) for u in usage),
         "agent_candidates_done": sum(j["step"] == "done" for j in state["jobs"]),
         "agent_candidates_total": len(state["jobs"]),
+        "agent_candidates_analyzed": sum(bool(j.get("analysis")) for j in state["jobs"]),
     })
 
 
-async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
+async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, registry=None):
     """Execute at most one network step; defer the next one through the durable queue."""
     job = next((x for x in state["jobs"] if x["step"] != "done"), None)
     if not job:
@@ -121,10 +123,25 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
     step = job["step"]
-    stage = "researching" if step in {"research", "fetch"} else "analyzing"
+    stage = "researching" if step in {"api", "research", "fetch"} else "analyzing"
     await attempt.update_progress({"stage": stage, "agent_candidate": job["name"], "ai_wait_seconds": 0})
     try:
-        if step == "research":
+        if step == "api":
+            tools = [name for name, key in EXTERNAL.items() if key in pairs and pairs[key][2] and pairs[key][3] == "api"]
+            if registry is not None and tools and attempt.run.as_of == datetime.now(UTC).date():
+                tool_context = {**context, "allowed_tools": tools}
+                answer = await ai.request("agent/step", {
+                    "context": tool_context, "evidence": corpus_for(job, rows, molecules)[:1],
+                    "task": f"Choose at most two targeted source searches for {job['name'][:120]} in the specified disease. Request primary evidence on trial outcomes or regulatory status."})
+                executor = AIToolExecutor(attempt, registry, collected, allowed_tools=tools, max_calls=2)
+                for call in answer.get("calls", [])[:2]:
+                    await executor(call)
+                ids = {rid for entry in executor.journal for rid in entry["record_ids"]}
+                job["extra"] = sorted(set(job["extra"]) | ids)
+                state["outputs"].append({"role": "researcher", "candidate": job["name"],
+                    "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
+            job["step"] = "research"
+        elif step == "research":
             domains = domains_for(pairs)
             if not settings.pipeline_browser_search or not domains or attempt.run.as_of != datetime.now(UTC).date():
                 job["step"] = "analyze"
@@ -144,6 +161,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
             job["step"] = "analyze" if new_ids or not job["analysis"] else "done"
         else:
             corpus = corpus_for(job, rows, molecules)
+            if job.get("compact_retry"):
+                corpus = corpus[:1]
             if not corpus:
                 state["notes"].append(f"AI analysis incomplete: no candidate evidence for {job['name']}")
                 job["step"] = "done"
@@ -154,6 +173,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
                 analysis = validate_analysis(answer, job, corpus)
                 if analysis:
                     job["analysis"] = analysis
+                    if answer.get("status") != "completed":
+                        state["notes"].append(f"AI analysis incomplete for {job['name']}: partial response")
                     gaps = [s for s in SECTIONS if not analysis[s]]
                     if gaps and job["round"] == 0 and settings.pipeline_browser_search and domains_for(pairs) and attempt.run.as_of == datetime.now(UTC).date():
                         job.update(step="research", round=1, gaps=gaps)
@@ -161,7 +182,10 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
                         job["step"] = "done"
                 else:
                     state["notes"].append(f"AI analysis incomplete: no grounded analyst result for {job['name']}")
-                    job["step"] = "done"
+                    if not job.get("compact_retry"):
+                        job["compact_retry"] = True
+                    else:
+                        job["step"] = "done"
     except RateLimitError as exc:
         delay = max(1, exc.retry_after or 60)
         remaining = settings.job_retry_window_seconds - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
@@ -177,8 +201,16 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules):
         for item in state["jobs"]:
             item["step"] = "done"
     except (TemporaryError, PermanentError) as exc:
-        state["notes"].append(f"AI {step} incomplete for {job['name']}: {type(exc).__name__}")
-        job["step"] = "analyze" if step == "research" else "done"
+        reason = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
+        state["notes"].append(f"AI {step} incomplete for {job['name']}: {reason}")
+        if step == "api":
+            job["step"] = "research"
+        elif step in {"research", "fetch"}:
+            job["step"] = "analyze"
+        elif not job.get("compact_retry"):
+            job["compact_retry"] = True
+        else:
+            job["step"] = "done"
     await checkpoint(attempt, state, collected, stage=stage)
     # Even the final AI step yields: finalization starts from a committed checkpoint.
     raise StageDeferred(0)
