@@ -1,5 +1,7 @@
 """Conservative, fenced per-run ledger. PostgreSQL is the authoritative ledger."""
 
+import json
+
 from radar.clients.ai import AIClient, AIResponseError
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
 
@@ -44,6 +46,15 @@ def reserve_usage(used, reserve, *, max_tokens=40000, max_requests=40, max_tools
     return after
 
 
+def estimate_reservation(path, payload):
+    if path == "embeddings" or (path == "research/search" and payload.get("mode") == "search"):
+        return 1
+    # Deliberately conservative estimate, including schema/system and completion headroom.
+    # Actual usage replaces it on a reported response; failed unknown calls remain charged.
+    size = len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"))
+    return max(3000, (size + 2) // 3 + 3500)
+
+
 class DurableAIClient(AIClient):
     def __init__(self, attempt, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -60,7 +71,7 @@ class DurableAIClient(AIClient):
             reserve = {
                 **ZERO,
                 "requests": 2 if path == "research/search" and payload.get("mode") != "search" else 1,
-                "input_tokens": 1 if path == "embeddings" or (path == "research/search" and payload.get("mode") == "search") else 8000,
+                "input_tokens": estimate_reservation(path, payload),
                 "tool_calls": (
                     min(2, max(0, settings.pipeline_ai_max_tools - prior["tool_calls"]))
                     if path == "agent/step"
