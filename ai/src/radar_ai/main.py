@@ -121,6 +121,7 @@ def create_app(settings=None, provider=None):
         return handler
 
     for path, op in [
+        ("candidate-analysis", "candidate_analysis"),
         ("relevance", "relevance"),
         ("extract", "extract"),
         ("resolve", "resolve"),
