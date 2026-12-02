@@ -122,6 +122,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
         <div><dt>Ответов AI Service сохранено</dt><dd>{{ aiResponses ?? "Нет сведений" }}</dd></div>
         <div><dt>Завершённых ответов ИИ</dt><dd>{{ aiCompleted ?? "Нет сведений" }}</dd></div>
+        <div><dt>Документов с ошибкой ИИ</dt><dd>{{ run.statistics.ai_failed_documents ?? "Нет сведений" }}</dd></div>
         <div><dt>Запросов к модели (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_requests ?? "Нет сведений" }}</dd></div>
         <div><dt>Входные / выходные токены (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_input_tokens ?? "—" }} / {{ run.statistics.ai_reported_output_tokens ?? "—" }}</dd></div>
         <div v-if="run.stage === 'analyzing' && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Ожидание квоты ИИ</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
