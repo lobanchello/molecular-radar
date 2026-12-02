@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     perplexity_effort: str = "fast"
     ai_primary_model: str = "qwen3.5-plus"
     ai_fast_model: str = "qwen3.5-flash"
+    qwen_embedding_model: str = "text-embedding-v4"
     ai_timeout_seconds: float = Field(default=120, gt=0, le=300)
     ai_max_iterations: int = Field(default=10, ge=1, le=30)
     ai_max_tool_calls: int = Field(default=8, ge=0, le=30)
