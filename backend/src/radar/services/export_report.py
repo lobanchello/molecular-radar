@@ -355,7 +355,45 @@ def dossier_report(wb, data):
         [15, 15, 12, 25, 60, 16, 60],
         url_column=7,
     )
+    report_sheet(
+        wb, "Клинические результаты",
+        ["Исследование", "Тип", "Конечная точка", "Группа", "Срок",
+         "Численность", "Значение", "Единица", "Источник"],
+        [(study_labels.get(x.get("study_id")), x.get("endpoint_type"),
+          x.get("endpoint"), x.get("arm"), x.get("followup"),
+          x.get("sample_size"), x.get("value"), x.get("unit"),
+          x.get("source_record_id")) for x in _rows(clinical.get("results"))],
+        [25, 16, 48, 40, 20, 15, 18, 18, 40],
+    )
     market = content.get("russian_alternatives")
+    market_data = market if isinstance(market, dict) else {}
+    observations = []
+    for item in _rows(market_data.get("market_observations")):
+        evidence = _rows(item.get("evidence")) or [{}]
+        for ref in evidence:
+            observations.append((
+                item.get("observation_scope") or "candidate", item.get("key"),
+                item.get("value"), item.get("unit"), item.get("denominator"),
+                item.get("scope"), item.get("country"), ref.get("source_record_id"),
+                ref.get("quote"), "Требуется проверка",
+            ))
+    report_sheet(
+        wb, "Экономические наблюдения",
+        ["Уровень", "Параметр", "Значение", "Единица", "Знаменатель",
+         "Контекст", "Страна", "Источник", "Цитата", "Статус"],
+        observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24],
+    )
+    draft = market_data.get("target_cohort_draft")
+    if isinstance(draft, dict):
+        report_sheet(
+            wb, "Черновик когорты", ["Поле", "Значение"],
+            [("Статус", "Не утверждено"), ("Название", draft.get("name")),
+             ("Исследование", draft.get("study_label")),
+             ("Источник", draft.get("source_record_id")),
+             ("Критерии исследования", draft.get("eligibility_text")),
+             ("Возраст от", draft.get("age_min")), ("Возраст до", draft.get("age_max")),
+             ("Ограничения", draft.get("limitations"))], [30, 100],
+        )
     report_sheet(
         wb,
         "Российский рынок",
