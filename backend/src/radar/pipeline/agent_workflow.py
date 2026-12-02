@@ -1,5 +1,6 @@
 """Candidate-oriented staged workflow; every network step is separately resumable."""
 
+import logging
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from radar.pipeline.research_web import (
 from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 
+log = logging.getLogger(__name__)
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
     "clinical",
@@ -456,10 +458,13 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 advance_section(job, "grounded" if covered else "partial")
                 if not covered:
                     state["notes"].append(f"AI {label} incomplete for {job['name']}: evidence gaps")
-            elif not job.get("section_retry"):
+            elif not job.get("section_retry") and any(
+                code in {"CONTEXT_BUDGET_EXCEEDED", "CONTEXT_TOO_LARGE"}
+                for code in answer.get("limitations", [])
+            ) and len(corpus) > 1:
                 job["section_retry"] = True
             else:
-                state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims")
+                state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims; limitations={answer.get('limitations', [])}")
                 advance_section(job, "invalid_or_insufficient")
         elif step == "gap_fetch":
             ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
@@ -510,7 +515,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                     raise StageDeferred(0)
             missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
                             if job.get("section_status", {}).get(label) != "grounded"), None)
-            if missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
+            from radar.core.config import settings
+            if settings.pipeline_gap_search and missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
                 job["gap_attempted"] = True
                 job["gap_index"] = missing
                 label, sections, russian = ANALYSIS_TASKS[missing]
@@ -547,8 +553,10 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     except RateLimitError as exc:
         from radar.core.config import settings
         delay = max(1, exc.retry_after or 60)
-        remaining = settings.job_retry_window_seconds - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
-        if delay + 180 < remaining:
+        remaining = min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds) - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
+        log.info("quota_wait run=%s candidate=%s stage=%s retry_after=%.1f remaining=%.1f local=%s",
+                 attempt.run.id, job["name"], step, delay, remaining, getattr(exc, "local", False))
+        if delay <= settings.pipeline_max_quota_wait_seconds and delay + 15 < remaining:
             job["retry_at"] = datetime.now(UTC).timestamp() + delay
             state["cursor"] = (idx + 1) % len(jobs)
             await checkpoint(attempt, state, collected, stage="retry_wait")
@@ -579,10 +587,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             job["search_round"] = job.get("search_round", 0) + 1
             job["step"] = "research"
         elif step == "section":
-            if not job.get("section_retry"):
-                job["section_retry"] = True
-            else:
-                advance_section(job, "failed")
+            advance_section(job, "failed")
         elif step == "rag":
             advance_section(job, "failed")
         elif step == "gap_fetch":
