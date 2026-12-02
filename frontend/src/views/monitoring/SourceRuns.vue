@@ -1,7 +1,18 @@
 <script setup lang="ts">
 import { displayLabel, displayTimestamp, queryStatuses, sourceStatuses, type SourceRun } from '../../api/monitoring'
 
-defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
+const props = defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
+const sourceTitle = (s: SourceRun) => {
+  const name = props.names[s.source_id] || ''
+  return ({clinicaltrials:'ClinicalTrials.gov',pubmed:'PubMed',pubchem:'PubChem',fda:'FDA / Drugs@FDA',fda_labels:'Инструкции FDA',pmda:'PMDA (Япония)',jrct:'jRCT (Япония)',mhlw:'MHLW (Япония)',cde:'CDE (Китай)',chictr:'ChiCTR (Китай)',nmpa:'NMPA (Китай)',grls:'ГРЛС (Россия)',pmc:'PubMed Central',company_astrazeneca:'AstraZeneca',company_visen:'VISEN'} as Record<string,string>)[name] || name || 'Источник'
+}
+function reason(s: SourceRun) {
+  const text = [...(s.details?.warnings || []), s.error || ''].join('; ')
+  if (text.includes('No approved import') || text.includes('Manual batch')) return 'Требуется импорт подтверждённых документов'
+  if (text.includes('SourceProtocolError')) return 'Ошибка ответа внешнего источника'
+  if (text.includes('budget') || text.includes('budget exhausted')) return 'Достигнут лимит сбора'
+  return s.status === 'completed' ? '—' : s.status === 'partial' ? 'Неполное покрытие' : s.status === 'unavailable' ? 'Нет доступных данных' : '—'
+}
 </script>
 
 <template>
@@ -12,15 +23,16 @@ defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
         <thead><tr><th>Источник</th><th>Статус</th><th>Метод</th><th>Записи</th><th>Сообщение</th></tr></thead>
         <tbody>
           <tr v-for="source in sources" :key="source.id">
-            <td>{{ names[source.source_id] || source.source_id }}</td>
+            <td>{{ sourceTitle(source) }}</td>
             <td><span class="badge" :data-status="source.status">{{ sourceStatuses[source.status] }}</span></td>
             <td>{{ displayLabel({ api: 'API', import: 'Импорт', web: 'Веб', document: 'Документ' }, source.method) }}</td>
             <td>{{ source.status === 'unavailable' || source.status === 'failed' ? '—' : source.records_count }}</td>
-            <td>{{ source.details?.warnings?.join('; ') || source.error || '—' }}</td>
+            <td>{{ reason(source) }}</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <details class="source-diagnostics"><summary>Техническая диагностика источников</summary>
     <template v-for="source in sources" :key="source.id">
       <details v-if="source.details?.queries?.length">
         <summary>Запросы · {{ names[source.source_id] || source.source_id }}</summary>
@@ -41,5 +53,12 @@ defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
         </div>
       </details>
     </template>
+    </details>
   </template>
 </template>
+
+<style scoped>
+.source-diagnostics {margin-top:1rem;overflow-wrap:anywhere;}
+.source-diagnostics details {padding:.6rem 0;}
+.source-diagnostics td {max-width:28rem;white-space:normal;overflow-wrap:anywhere;}
+</style>
