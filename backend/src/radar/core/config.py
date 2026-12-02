@@ -104,8 +104,8 @@ class Settings(BaseSettings):
     pipeline_agent_mode: bool = True
     pipeline_agent_candidates: int = Field(default=3, ge=1, le=5)
     pipeline_browser_search: bool = True
-    pipeline_embedding_model: str = "text-embedding-v4"
-    pipeline_rag_enabled: bool = True
+    pipeline_embedding_model: str = "bge-m3"
+    pipeline_rag_enabled: bool = False
     pipeline_ai_document_limit: int = Field(default=12, ge=-1)
     pipeline_ai_max_requests: int = Field(default=40, ge=1)
     pipeline_ai_max_tokens: int = Field(default=40000, ge=1000)
