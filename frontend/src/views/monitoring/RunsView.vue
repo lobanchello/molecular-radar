@@ -7,11 +7,12 @@ const names = ref<Record<string,string>>({})
 const offset = ref(0)
 const total = ref(0)
 const busy = ref(false)
+const archived = ref(false)
 const error = ref('')
 async function load() {
   busy.value = true; error.value = ''
   try {
-    const data = await api<Page<RunSummary>>('/runs', { query: { offset: offset.value, limit: 20 } })
+    const data = await api<Page<RunSummary>>('/runs', { query: { offset: offset.value, limit: 20, archived: archived.value } })
     rows.value = data.items; total.value = data.total
   } catch (e) { error.value = e instanceof Error ? e.message : 'Не удалось загрузить выпуски.' }
   finally { busy.value = false }
@@ -25,6 +26,7 @@ function turn(n:number) { offset.value = Math.max(0,offset.value+n*20); void loa
 <template>
   <header class="page-head"><div><h1>Выпуски радара</h1><p class="muted">Выберите исследование и дату среза.</p></div></header>
   <section class="panel">
+    <div class="toolbar"><button :class="{primary:!archived}" @click="archived=false;offset=0;load()">Активные и завершённые</button><button :class="{primary:archived}" @click="archived=true;offset=0;load()">Архив</button></div>
     <p v-if="busy" role="status">Загружаем выпуски…</p>
     <p v-else-if="error" role="alert">{{ error }} <button @click="load">Повторить</button></p>
     <p v-else-if="!rows.length">Доступных запусков пока нет.</p>
