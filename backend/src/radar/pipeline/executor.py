@@ -394,7 +394,6 @@ class RadarPipelineExecutor:
         molecules = json.loads(
             (ROOT / "data/dictionaries/molecules.json").read_text(encoding="utf-8")
         )["molecules"]
-        manifest = load_manifest(settings.pipeline_manifest or None)
         pairs = await self.source_pairs()
         source_map = {key: v[1] for key, v in pairs.items() if v[2]}
         state = context.statistics.get(AGENT_KEY)
@@ -409,6 +408,7 @@ class RadarPipelineExecutor:
             self.notes = list(state["notes"])
             self.outputs = list(state["outputs"])
         else:
+            manifest = load_manifest(settings.pipeline_manifest or None)
             manual_ids, archive, annotations = await import_manifest(
                 self.attempt, manifest, source_map
             )
@@ -469,15 +469,14 @@ class RadarPipelineExecutor:
                 if state is None:
                     jobs = rank_candidates(context, studies, events, molecules, settings.pipeline_agent_candidates)
                     state = {"jobs": jobs, "outputs": [], "notes": list(self.notes),
-                             "saved": saved, "manifest": manifest,
+                             "saved": saved, "manifest": {"cohorts": [c for c in manifest.get("cohorts", []) if c.get("disease") == dictionary["name_en"]]},
                              "manual_ids": {k: sorted(map(str, v)) for k, v in manual_ids.items()},
                              "archive": {str(k): v for k,v in archive.items()},
-                             "annotations": {str(k): v for k,v in annotations.items()}}
+                             "annotations": {str(k): {a:b for a,b in v.items() if a != "record"} for k,v in annotations.items()}}
                     if not jobs:
                         state["notes"].append("AI analysis incomplete: no ranked candidate with eligible events")
                     await checkpoint(self.attempt, state, collected, stage="researching")
-                    if jobs:
-                        raise StageDeferred(0)
+                    raise StageDeferred(0)
                 if context.statistics.get("control") == "stop_requested":
                     state["notes"].append("AI analysis incomplete: stopped by owner")
                     for job in state["jobs"]:
@@ -639,7 +638,7 @@ class RadarPipelineExecutor:
 
 async def create_automatic_analysis(session, run, snapshot_id, result):
     """Create reviewable drafts from frozen evidence, not invented clinical conclusions."""
-    from radar.db.models import Dossier, Recommendation
+    from radar.db.models import Claim, Dossier, Recommendation
     from radar.schemas.recommendations import RecommendationCreate
     from radar.schemas.studies import CohortRead
     from radar.services.dossiers import DossierService
@@ -657,6 +656,16 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         if await service.dossiers.get_latest_version(run.id, cid):
             continue
         content = service._build_content(run.id, result, candidate, cohort)
+        names = {canonical_text(candidate["name"]), *(canonical_text(a["alias"]) for a in candidate.get("aliases", []))}
+        analysis = next((v for k,v in result.get("candidate_analyses", {}).items()
+                         if canonical_text(k) in names), None)
+        sections = ("clinical", "safety", "regulatory", "patents", "technology", "alternatives", "demand")
+        if analysis:
+            content["world_context"] = {"ai_analysis": {
+                key: {f"item_{i+1}": claim["statement"] for i,claim in enumerate(analysis.get(key, []))}
+                for key in sections
+            }}
+            content["limitations"] = list(dict.fromkeys(content["limitations"] + analysis.get("limitations", [])))
         dossier = await service.dossiers.add(Dossier(
             run_id=run.id, candidate_id=cid, disease_id=run.disease_id,
             snapshot_id=snapshot_id, cohort_id=cohort.id if cohort else None,
@@ -664,6 +673,17 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         ))
         refs = sorted({str(e["id"]) for e in candidate.get("evidence", [])
                        if e.get("id")}, key=str)
+        if analysis:
+            refs = sorted({str(ref["source_record_id"]) for key in sections
+                           for claim in analysis.get(key, []) for ref in claim["evidence"]})
+            for key in sections:
+                for i,claim in enumerate(analysis.get(key, [])):
+                    ref = claim["evidence"][0]
+                    session.add(Claim(dossier_id=dossier.id,
+                        field_path=f"world_context.ai_analysis.{key}.item_{i+1}",
+                        value=claim["statement"], source_record_id=UUID(ref["source_record_id"]),
+                        excerpt=ref["quote"], status="unverified",
+                        extraction_meta={"origin": "radar-analyst", "evidence": claim["evidence"]}))
         candidate_events = candidate.get("events") or []
         phases = ", ".join(candidate.get("phases") or []) or "не установлены"
         studies_count = len(candidate.get("study_ids") or [])
@@ -681,19 +701,31 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             if negative or stopped else
             "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
         )
+        def statements(*keys):
+            return "\\n".join(claim["statement"] for key in keys
+                              for claim in (analysis or {}).get(key, []))
+
+        action = (analysis or {}).get("proposed_action") or "monitor"
+        # An operational investment decision requires independently confirmed market/IP/technology.
+        if action in {"develop", "license", "manufacture"} and (
+            not cohort or not all((analysis or {}).get(key) for key in ("clinical", "patents", "technology", "demand"))
+        ):
+            action = "monitor"
+        if action == "deprioritize" and not statements("clinical", "safety"):
+            action = "monitor"
         payload = RecommendationCreate(
-            dossier_id=dossier.id, action="monitor", conditional=True,
+            dossier_id=dossier.id, action=action, conditional=True,
             rationale={
-                "clinical": clinical_summary,
-                "russian_demand": ("Целевая когорта определена; необходимо рассчитать спрос и выручку." if cohort else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."),
-                "legal": "Патентная чистота и права не подтверждены.",
-                "technology": "Производственная осуществимость требует оценки.",
+                "clinical": statements("clinical", "safety", "regulatory") or clinical_summary,
+                "russian_demand": statements("demand", "alternatives") or ("Целевая когорта определена; необходимо рассчитать спрос и выручку." if cohort else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."),
+                "legal": statements("patents") or "Патентная чистота и права не подтверждены.",
+                "technology": statements("technology") or "Производственная осуществимость требует оценки.",
                 "evidence_refs": refs,
             },
-            main_risk=risk,
-            reconsider_if="После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
+            main_risk=(analysis or {}).get("main_risk") or risk,
+            reconsider_if="; ".join((analysis or {}).get("conditions", [])) or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
-        session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-pipeline"))
+        session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-analyst" if analysis else "radar-pipeline"))
     await session.flush()
 
 
