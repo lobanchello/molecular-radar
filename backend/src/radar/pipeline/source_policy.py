@@ -33,7 +33,7 @@ def regional_terms(dictionary, region):
 def regional_task(dictionary, region, candidate=None):
     task = TASKS[region]
     if candidate and region == "RU":
-        task = "регистрация инструкция патент правообладатель производство"
+        task = "регистрация инструкция дозировка упаковка цена закупки патент производство"
     return " ".join(v for v in (str(candidate or "")[:100], regional_terms(dictionary, region), task) if v)[:350]
 
 

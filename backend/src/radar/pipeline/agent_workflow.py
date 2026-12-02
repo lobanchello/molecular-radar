@@ -28,6 +28,7 @@ from radar.pipeline.research_web import (
 )
 from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
+from radar.pipeline.search_budget import disable_search, search_time_available
 
 log = logging.getLogger(__name__)
 KEY = "agent_checkpoint_v1"
@@ -88,6 +89,7 @@ def rank_candidates(context, studies, events, molecules, limit):
             "name": x["name"],
             "records": sorted(x["records"]),
             "step": "api",
+            "baseline_first": True,
             "round": 0,
             "extra": [],
             "analysis": None,
@@ -241,6 +243,7 @@ def browser_available(attempt, state):
         settings.pipeline_browser_search
         and attempt.run.as_of == datetime.now(UTC).date()
         and state.get("browser_searches", 0) < BROWSER_ROUND_LIMIT
+        and search_time_available(attempt.run, state)
     )
 
 
@@ -272,6 +275,7 @@ async def checkpoint(attempt, state, collected, *, stage):
             "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in state["jobs"]),
             "russia_disease_observations": len(state.get("russia_common", {}).get("observations", [])),
             "russia_disease_stage": state.get("russia_common", {}).get("step", "pending"),
+            "browser_disabled_reason": state.get("browser_disabled_reason"),
         }
     )
 
@@ -353,6 +357,9 @@ def advance_section(job, status):
     if job.pop("gap_retry_active", False):
         job["section_cursor"] = len(ANALYSIS_TASKS)
         job["step"] = "decision"
+    elif job.get("baseline_first") and index == 1 and not job.get("research_complete"):
+        # Analyze clinical/regulatory evidence before spending quota on regional leads.
+        job["step"] = "research"
     else:
         job["step"] = "rag" if index + 1 < len(ANALYSIS_TASKS) else "decision"
 
@@ -422,11 +429,12 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["extra"] = sorted(set(job["extra"]) | {rid for entry in executor.journal for rid in entry["record_ids"]})
                 state["outputs"].append({"role": "researcher_tool_plan", "candidate": job["name"],
                     "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
-            job["step"] = "research"
+            job["step"] = "rag" if job.get("baseline_first") else "research"
         elif step == "research":
-            regions = job.setdefault("search_regions", [*context["countries"], "RU"])
+            regions = job.setdefault("search_regions", ["RU", *context["countries"]])
             round_no = job.get("search_round", 0)
             if round_no >= len(regions) or not browser_available(attempt, state):
+                job["research_complete"] = True
                 job["step"] = "rag"
             else:
                 region = regions[round_no]
@@ -447,7 +455,9 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
-            job["step"] = "research" if job.get("search_round", 0) < len(job.get("search_regions", [*context["countries"], "RU"])) else "rag"
+            job["step"] = "research" if job.get("search_round", 0) < len(job.get("search_regions", ["RU", *context["countries"]])) else "rag"
+            if job["step"] == "rag":
+                job["research_complete"] = True
         elif step == "rag":
             index = job.get("section_cursor", 0)
             if index >= len(ANALYSIS_TASKS):
@@ -511,9 +521,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             if not job.get("market_attempted"):
                 # One bounded economic extraction, no additional model call without evidence.
                 # Preserve raw observations separately; do not silently make them MarketInputs.
-                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("demand",), limit=2)
-                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("demand", "regulatory", "clinical"), limit=1)
+                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("market_economics",), limit=2)
+                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("dose_economics",), limit=1)
                 corpus = local + foreign
+                if job.get("market_retry"):
+                    corpus = corpus[:2]
                 job["market_attempted"] = True
                 if corpus:
                     try:
@@ -526,8 +538,12 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                         raise
                     except BudgetExhausted:
                         state["notes"].append("Economic extraction incomplete: run budget exhausted")
-                    except (TemporaryError, PermanentError):
-                        state["notes"].append("Economic extraction incomplete: provider or validation failure")
+                    except (TemporaryError, PermanentError) as exc:
+                        if getattr(exc, "code", None) in {"MODEL_OUTPUT_INVALID", "PROVIDER_REJECTED"} and not job.get("market_retry"):
+                            job["market_retry"] = True
+                            job["market_attempted"] = False
+                        else:
+                            state["notes"].append(f"Economic extraction incomplete for {job['name']}: {getattr(exc, 'code', type(exc).__name__)}")
                     else:
                         state["outputs"].append({"role": "market_analyst", "candidate": job["name"], "response": answer})
                         job["market_observations"] = market_observations(answer, job["name"], corpus)
@@ -602,13 +618,21 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     except (TemporaryError, PermanentError) as exc:
         reason = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
         state["notes"].append(f"AI {step} incomplete for {job['name']}: {reason}")
-        if step in {"api", "fetch"}:
-            job["step"] = "research"
+        if step == "research" and disable_search(state, exc):
+            job["research_complete"] = True
+            job["step"] = "rag"
+        elif step == "decision" and disable_search(state, exc):
+            job["step"] = "decision"
+        elif step in {"api", "fetch"}:
+            job["step"] = "rag" if step == "api" and job.get("baseline_first") else "research"
         elif step == "research":
             job["search_round"] = job.get("search_round", 0) + 1
             job["step"] = "research"
         elif step == "section":
-            advance_section(job, "failed")
+            if reason in {"MODEL_OUTPUT_INVALID", "PROVIDER_REJECTED"} and not job.get("section_retry"):
+                job["section_retry"] = True
+            else:
+                advance_section(job, "failed")
         elif step == "rag":
             advance_section(job, "failed")
         elif step == "gap_fetch":

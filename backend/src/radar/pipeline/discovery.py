@@ -15,6 +15,7 @@ from radar.pipeline.extraction import ai_context, ai_events
 from radar.pipeline.logic import canonical_text, disease_match, disease_terms
 from radar.pipeline.research_web import BROWSER_DOMAIN_LIMIT, domains_for, retrieve
 from radar.pipeline.source_policy import DISCOVERY_DOMAINS, regional_task
+from radar.pipeline.search_budget import disable_search, search_time_available
 
 DOCUMENT_LIMIT = 2
 REGION_HINTS = DISCOVERY_DOMAINS
@@ -147,7 +148,9 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
     context["countries"] = [region]
     stage = discovery["step"]
     try:
-        if stage == "search":
+        if stage == "search" and not search_time_available(run, state):
+            discovery["step"] = "done"
+        elif stage == "search":
             domains = list(REGION_HINTS[region])
             state["browser_searches"] = state.get("browser_searches", 0) + 1
             task = regional_task(dictionary, region)
@@ -230,8 +233,10 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
     except BudgetExhausted:
         discovery["step"] = "done"
         state["notes"].append("AI run budget exhausted before discovery completed")
-    except (TemporaryError, PermanentError):
-        if stage == "extract" and discovery.get("pending"):
+    except (TemporaryError, PermanentError) as exc:
+        if stage == "search" and disable_search(state, exc):
+            discovery["step"] = "done"
+        elif stage == "extract" and discovery.get("pending"):
             discovery["pending"].pop(0)
             if not discovery["pending"]:
                 next_region(discovery, regions)

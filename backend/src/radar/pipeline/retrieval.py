@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from radar.clients.ai_tools import evidence_fragment
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
-from radar.pipeline.logic import disease_match
+from radar.pipeline.logic import canonical_text, disease_match
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ KEYWORDS = {
     "technology": ("manufactur", "formulation", "synthesis", "production", "производств", "синтез", "製造", "生产"),
     "alternatives": ("standard of care", "comparator", "guideline", "treatment", "рекомендац", "терапи", "лекарствен"),
     "demand": ("prevalence", "incidence", "population", "price", "procurement", "пациент", "распростран", "закупк", "цена", "заболеваем"),
+    "market_economics": ("price", "procurement", "cost", "pack size", "reimbursement", "daily dose", "mg/day", "цена", "стоимост", "закупк", "упаков", "суточная доз", "руб.", "рублей", "рубл", "мг/сут"),
+    "disease_economics": ("prevalence", "incidence", "epidemiolog", "patient registry", "распростран", "заболеваем", "численност", "регистр пациент", "зарегистрировано пациент", "на 100", "на 10", "закупк", "стоимост", "цена"),
+    "dose_economics": ("daily dose", "once daily", "twice daily", "mg/day", "recommended dose", "dosage", "tablet", "capsule", "pack size", "package contains", "суточная доз", "упаков", "мг/сут"),
 }
 
 
@@ -87,11 +90,17 @@ def structured_outcomes(row, sections):
 
 
 def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
-    name = job["name"].casefold()
-    terms = {name}
+    name = canonical_text(job["name"])
+    terms = {job["name"].casefold()}
     for molecule in molecules:
-        if molecule["name"].casefold() == name:
-            terms.update(a.casefold() for a in molecule.get("aliases", []) if a)
+        if name in {canonical_text(molecule["name"]), *(canonical_text(a) for a in molecule.get("aliases", []) if a)}:
+            terms.update(a.casefold() for a in [molecule["name"], *molecule.get("aliases", [])] if a)
+    terms.update(a.casefold() for a in job.get("aliases", []) if a)
+    # Hyphen/space variations in investigational codes are equivalent for matching only.
+    normalized_terms = {re.sub(r"[^\w]", "", t) for t in terms if len(re.sub(r"[^\w]", "", t)) >= 4}
+    def mentions_candidate(text):
+        normalized = re.sub(r"[^\w]", "", text)
+        return any(t in text for t in terms) or any(t in normalized for t in normalized_terms)
     dictionary = job.get("disease_scope")
     keywords = tuple(k for section in sections for k in KEYWORDS.get(section, ()))
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
@@ -100,10 +109,13 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     structured_keys = set()
     for row in rows:
         folded = row.content.casefold()
-        identity = disease_match([row.content], dictionary) if dictionary else any(t in folded for t in terms)
+        identity = disease_match([row.content], dictionary) if dictionary else mentions_candidate(folded)
         if dictionary and not identity:
             continue
-        if not identity and str(row.id) not in preferred:
+        if not identity and str(row.id) not in attributable:
+            continue
+        # Search leads are not attribution. Never admit a drug-specific document solely because a search returned it.
+        if not dictionary and str(row.id) not in attributable and not mentions_candidate(folded):
             continue
         if set(sections) <= {"patents", "technology"}:
             # A clinical protocol's copyright or trial claim is not a patent or production disclosure.
@@ -122,11 +134,11 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             if not fragment.strip():
                 continue
             value = fragment.casefold()
-            mentions = sum(t in value for t in terms)
+            mentions = mentions_candidate(value)
             matches = sum(k in value for k in keywords)
             if not matches:
                 continue
-            if "demand" in sections and not re.search(r"\d", value):
+            if set(sections) & {"demand", "market_economics", "disease_economics", "dose_economics"} and not re.search(r"\d", value):
                 continue
             score = rank + 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
             chunks.append((score, start, min(CHUNK, len(row.content) - start)))
