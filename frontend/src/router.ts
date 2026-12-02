@@ -12,7 +12,7 @@ export const router = createRouter({
     { path: '/admin/users', component: () => import('./views/account/UsersView.vue'), meta: { admin: true } },
     { path: '/', component: () => import('./views/monitoring/HomeView.vue') },
     { path: '/search', meta: { researcher: true }, component: () => import('./views/monitoring/SearchView.vue') },
-    { path: '/runs', redirect: '/' },
+    { path: '/runs', component: () => import('./views/monitoring/RunsView.vue') },
     { path: '/runs/:runId', component: () => import('./views/monitoring/RunView.vue') },
     { path: '/runs/:runId/results', component: () => import('./views/monitoring/ResultsView.vue') },
     { path: '/runs/:runId/candidates/:candidateId', component: () => import('./views/monitoring/CandidateView.vue') },
