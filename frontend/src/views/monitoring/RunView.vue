@@ -35,6 +35,10 @@ const aiState = computed(() => {
   const labels: Record<string,string> = { no_token:'Токен AI Service не настроен', offline:'Исторический или автономный запуск', no_documents:'Нет документов для семантического извлечения', time_budget:'Недостаточно времени для анализа', no_responses:'Анализ начат, но ответы не сохранены', responses_saved:'Ответы сохранены' }
   return typeof value === 'string' ? labels[value] || value : aiResponses.value === 0 ? 'Ответы ИИ отсутствуют; причина требует диагностики' : 'Нет сведений'
 })
+const aiDiagnostics = computed(() => {
+  const value = run.value?.statistics.ai_diagnostics
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+})
 const records = computed(() => {
   const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
   return typeof figure === 'number' ? figure : '—'
@@ -121,6 +125,7 @@ watch([runId, retry], ([id], _prior, clean) => {
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
       <p v-if="!updating" class="notice">ИИ: {{ aiState }}</p>
+      <details v-if="aiDiagnostics.length"><summary>Диагностика ИИ</summary><ul class="limitations-list"><li v-for="(note,index) in aiDiagnostics" :key="index">{{ note }}</li></ul></details>
       <p v-if="run.status === 'partial'" class="notice">Выпуск доступен, но часть источников или этапов осталась недоступна.</p>
       <p v-if="run.status === 'failed' && !run.errors.length" class="notice" role="alert">Пригодного выпуска нет. Причина недоступна в ответе сервера.</p>
       <template v-if="run.errors.length">
