@@ -189,6 +189,26 @@ class HybridProvider:
         except (KeyError, TypeError, ValueError):
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
 
+    async def embeddings(self, model, texts):
+        data = await self.post(
+            self.s.qwen_base_url.rstrip("/") + "/embeddings",
+            self.s.qwen_api_key,
+            {"model": model, "input": texts, "dimensions": 1024, "encoding_format": "float"},
+            "qwen_embedding",
+        )
+        try:
+            rows = sorted(data["data"], key=lambda item: item["index"])
+            if [r["index"] for r in rows] != list(range(len(texts))):
+                raise ValueError()
+            vectors = [r["embedding"] for r in rows]
+            if any(len(v) != 1024 or not all(type(x) in (float, int) and math.isfinite(x) for x in v) for v in vectors):
+                raise ValueError()
+            usage = data["usage"]
+            tokens = usage.get("prompt_tokens", usage.get("total_tokens"))
+            return vectors, Usage(requests=1, input_tokens=tokens)
+        except (KeyError, TypeError, ValueError, IndexError):
+            raise AIError("MODEL_OUTPUT_INVALID", 502) from None
+
     async def step(self, model, prompt, context, history=None, results=None):
         # Existing signed worker tool protocol is preserved; no arbitrary execution.
         if history is not None:
