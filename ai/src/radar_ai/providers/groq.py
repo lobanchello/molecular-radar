@@ -81,6 +81,38 @@ class GroqProvider:
             log.warning("provider_error exception_type=%s", type(exc).__name__)
             raise AIError("PROVIDER_ERROR", 502) from None
 
+    async def research(self, model, prompt):
+        import re
+        import httpx
+
+        # Separate call: browser_search cannot be combined with structured output.
+        try:
+            async with httpx.AsyncClient(timeout=self.s.ai_timeout_seconds, trust_env=False) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": "Bearer " + self.s.groq_api_key.get_secret_value()},
+                    json={"model": model, "messages": [{"role": "user", "content": prompt}],
+                          "tools": [{"type": "browser_search"}], "tool_choice": "required",
+                          "reasoning_effort": "low", "max_completion_tokens": self.s.ai_max_output_tokens},
+                )
+        except httpx.HTTPError:
+            raise AIError("PROVIDER_UNAVAILABLE", 503) from None
+        if response.status_code == 429:
+            raise AIError("PROVIDER_RATE_LIMIT", 429, 60)
+        if response.status_code in {401, 403}:
+            raise AIError("PROVIDER_AUTH_FAILED", 403)
+        if response.status_code != 200:
+            raise AIError("PROVIDER_REJECTED", 502)
+        try:
+            data = response.json()
+            content = data["choices"][0]["message"]["content"] or ""
+            usage = data["usage"]
+            urls = list(dict.fromkeys(u.rstrip(".,;:") for u in re.findall(r"https://[^\\s<>\\]\\)\\x22]+", content)))[:6]
+            return urls, Usage(requests=1, input_tokens=usage["prompt_tokens"],
+                               output_tokens=usage["completion_tokens"])
+        except (KeyError, TypeError, ValueError, IndexError):
+            raise AIError("MODEL_OUTPUT_INVALID", 502) from None
+
     async def structured(self, model, prompt, output_type, context):
         from pydantic_ai import Agent, NativeOutput
 
