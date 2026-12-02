@@ -6,7 +6,6 @@ $directory = Join-Path $root 'secrets'
 New-Item -ItemType Directory -Force -Path $directory | Out-Null
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $acl = New-Object System.Security.AccessControl.DirectorySecurity
-$acl.SetOwner($identity.User)
 $acl.SetAccessRuleProtection($true, $false)
 foreach ($id in @($identity.User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
     $principal = New-Object System.Security.Principal.SecurityIdentifier($id)
@@ -14,7 +13,8 @@ foreach ($id in @($identity.User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
         $principal, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
     $acl.AddAccessRule($rule)
 }
-Set-Acl -Path $directory -AclObject $acl
+# Apply DACL only; do not request the SACL/SeSecurityPrivilege.
+[System.IO.Directory]::SetAccessControl($directory, $acl)
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-NewSecret([string]$name, [string]$value) {
     $path = Join-Path $directory $name
