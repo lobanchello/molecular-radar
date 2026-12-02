@@ -479,7 +479,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
             )
             status = (
                 "completed"
-                if coverage["primary_collection"]["status"] == "completed"
+                if coverage["primary_collection"]["status"] == "completed" and not coverage.get("retrieval_failures")
                 else "partial"
             )
             queries = [
