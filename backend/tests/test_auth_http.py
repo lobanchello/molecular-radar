@@ -47,7 +47,7 @@ def test_all_protected_routes_have_oauth2():
             assert bool(operation.get("security")) == (
                 (relative, method) not in open_routes
             ), (relative, method)
-    assert seen == 60
+    assert seen == 61
     flows = spec["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"]
     assert flows["password"]["tokenUrl"] == PREFIX + "/auth/login"
 

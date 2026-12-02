@@ -194,6 +194,21 @@ class SnapshotService:
             )
             for run in runs:
                 p = run.parameters or {}
+                if run.statistics.get("pipeline_version") in {
+                    "radar-release-1",
+                    "radar-release-1.1",
+                }:
+                    if (
+                        run.status in {"completed", "partial"}
+                        and run.period_start == payload.period_start
+                        and run.period_end == payload.period_end
+                        and all(
+                            set(map(str, getattr(payload, k))) == set(map(str, p.get(k, [])))
+                            for k in ("source_ids", "countries", "event_kinds")
+                        )
+                    ):
+                        return run
+                    continue
                 if (
                     run.status in {"completed", "partial"}
                     and run.period_start <= payload.period_start

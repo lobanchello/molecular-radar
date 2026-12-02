@@ -115,10 +115,21 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
         async with asyncio.timeout(min(settings.job_timeout, remaining)):
             executor = executor_factory(attempt)
             output = await executor.execute(attempt.run)
-            async with async_session_maker() as session:
-                await RunService(session, attempt_id=claim.attempt_id).complete(
-                    run_id, output
-                )
+            if getattr(executor, "completes_run", False):
+                # Production executor commits identities, snapshot and release in one fenced transaction.
+                async with async_session_maker() as session:
+                    committed = await session.scalar(
+                        select(Run.status).where(
+                            Run.id == run_id, Run.snapshot_id == output.snapshot_id
+                        )
+                    )
+                    if committed != output.status:
+                        raise PermanentError("Executor did not commit its release")
+            else:
+                async with async_session_maker() as session:
+                    await RunService(session, attempt_id=claim.attempt_id).complete(
+                        run_id, output
+                    )
         outcome = output.status
     except asyncio.CancelledError:
         # No ACK. Reconciler recovers expired running state. A committed result

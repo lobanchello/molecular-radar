@@ -1,0 +1,364 @@
+{
+  "metadata": {
+    "resource_type": "dossier",
+    "resource_id": "ce643308-1b36-47f0-9647-01d54acfa1de",
+    "export_schema": "1"
+  },
+  "data": {
+    "id": "ce643308-1b36-47f0-9647-01d54acfa1de",
+    "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+    "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+    "cohort_id": "a438bb1a-8a51-51f9-8cd5-89a84728d1ff",
+    "snapshot_id": "bc8e2041-d60d-41fe-8484-a4d5950f6942",
+    "version": 1,
+    "status": "draft",
+    "created_at": "2026-12-02T02:39:16.428261+03:00",
+    "reviewed_by": null,
+    "reviewed_at": null,
+    "run_id": "543e84a8-181e-4f80-8e3f-308891d2030c",
+    "content": {
+      "run_id": "543e84a8-181e-4f80-8e3f-308891d2030c",
+      "passport": {
+        "id": "66b84496-e254-5d60-b272-881104b4c62f",
+        "name": "Test candidate",
+        "events": [
+          {
+            "id": "b6057e22-3589-5983-b58a-350410a2f7bb",
+            "kind": "protocol_published",
+            "signal": "unknown",
+            "country": "US",
+            "summary": "NCT00000001: studyFirstPostDateStruct=2024-01-02; registry publication, not evidence of clinical success.",
+            "evidence": [
+              {
+                "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+                "url": "https://example.invalid/synthetic/NCT00000001",
+                "title": null,
+                "publisher": null,
+                "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+                "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+                "updated_at": "2024-06-02T03:00:00+03:00",
+                "external_id": "NCT00000001",
+                "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+                "published_at": "2024-01-02T03:00:00+03:00",
+                "date_precision": {}
+              }
+            ],
+            "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+            "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+            "event_date": "2024-01-02",
+            "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+            "date_precision": "day",
+            "publication_date": "2024-01-02",
+            "boundary_uncertain": false
+          },
+          {
+            "id": "f84b7a8b-e951-511e-844e-824179c062f1",
+            "kind": "final_results",
+            "signal": "unknown",
+            "country": "US",
+            "summary": "NCT00000001: resultsFirstPostDateStruct=2024-06-02; registry publication, not evidence of clinical success.",
+            "evidence": [
+              {
+                "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+                "url": "https://example.invalid/synthetic/NCT00000001",
+                "title": null,
+                "publisher": null,
+                "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+                "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+                "updated_at": "2024-06-02T03:00:00+03:00",
+                "external_id": "NCT00000001",
+                "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+                "published_at": "2024-01-02T03:00:00+03:00",
+                "date_precision": {}
+              }
+            ],
+            "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+            "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+            "event_date": "2024-06-02",
+            "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+            "date_precision": "day",
+            "publication_date": "2024-06-02",
+            "boundary_uncertain": false
+          },
+          {
+            "id": "9cb27c26-40cd-523c-92a3-f09e707fdf24",
+            "kind": "approved",
+            "signal": "neutral",
+            "country": "US",
+            "summary": "SYNTHETIC test event",
+            "evidence": [
+              {
+                "id": "fbdf8cbe-a04d-4838-b359-5b0ef2a6c7f8",
+                "url": "https://example.invalid/synthetic/2025",
+                "title": null,
+                "publisher": null,
+                "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+                "fetched_at": "2026-12-02T02:36:57.108723+03:00",
+                "updated_at": null,
+                "external_id": "SYNTHETIC-QA-2025",
+                "content_hash": "e6af01ec8cb99907db3cd0a862f78888a857ca9ed75a999c1ca9754640cf0ee4",
+                "published_at": "2025-01-15T03:00:00+03:00",
+                "date_precision": {}
+              }
+            ],
+            "study_id": null,
+            "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+            "event_date": "2025-01-15",
+            "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+            "date_precision": "day",
+            "publication_date": "2025-01-15",
+            "boundary_uncertain": false
+          }
+        ],
+        "phases": [
+          "PHASE1/PHASE2"
+        ],
+        "aliases": [
+          {
+            "kind": "synonym",
+            "alias": "Test candidate",
+            "language": null
+          }
+        ],
+        "targets": null,
+        "evidence": [
+          {
+            "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+            "url": "https://example.invalid/synthetic/NCT00000001",
+            "title": null,
+            "publisher": null,
+            "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+            "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+            "updated_at": "2024-06-02T03:00:00+03:00",
+            "external_id": "NCT00000001",
+            "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+            "published_at": "2024-01-02T03:00:00+03:00",
+            "date_precision": {}
+          },
+          {
+            "id": "fbdf8cbe-a04d-4838-b359-5b0ef2a6c7f8",
+            "url": "https://example.invalid/synthetic/2025",
+            "title": null,
+            "publisher": null,
+            "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+            "fetched_at": "2026-12-02T02:36:57.108723+03:00",
+            "updated_at": null,
+            "external_id": "SYNTHETIC-QA-2025",
+            "content_hash": "e6af01ec8cb99907db3cd0a862f78888a857ca9ed75a999c1ca9754640cf0ee4",
+            "published_at": "2025-01-15T03:00:00+03:00",
+            "date_precision": {}
+          }
+        ],
+        "products": [],
+        "study_ids": [
+          "cd8018d6-000d-50e9-86e3-ce2a9eaf1974"
+        ],
+        "developers": null,
+        "technology": null,
+        "disease_ids": [
+          "06db5b65-d493-4512-81dc-7b305a194ca5"
+        ],
+        "event_count": 3,
+        "product_type": "unknown",
+        "latest_event_date": "2025-01-15",
+        "mechanism_of_action": null,
+        "classification_codes": []
+      },
+      "target_cohort": {
+        "id": "a438bb1a-8a51-51f9-8cd5-89a84728d1ff",
+        "kind": "russian_target",
+        "name": "SYNTHETIC TEST cohort",
+        "age_max": null,
+        "age_min": "18",
+        "criteria": {
+          "basis": "Only to exercise MarketService, not a medical population",
+          "status": "assumption",
+          "test_only": true,
+          "responsible": "SYNTHETIC TEST FIXTURE"
+        },
+        "study_id": null,
+        "biomarkers": null,
+        "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+        "disease_form": null,
+        "prior_therapy": null
+      },
+      "clinical_evidence": {
+        "results": [],
+        "studies": [
+          {
+            "id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+            "phase": "PHASE1/PHASE2",
+            "design": {
+              "arms": [],
+              "masking": null,
+              "endpoints": [],
+              "study_type": "INTERVENTIONAL",
+              "interventions": [],
+              "randomization": null,
+              "registry_arms": [
+                {
+                  "type": "EXPERIMENTAL",
+                  "label": "E"
+                },
+                {
+                  "type": "PLACEBO_COMPARATOR",
+                  "label": "C"
+                }
+              ],
+              "date_precision": null,
+              "registry_dates": {
+                "studyFirstPostDateStruct": {
+                  "date": "2024-01-02"
+                },
+                "resultsFirstPostDateStruct": {
+                  "date": "2024-06-02"
+                }
+              },
+              "enrollment_type": null,
+              "registry_design": {
+                "phases": [
+                  "PHASE1",
+                  "PHASE2"
+                ],
+                "studyType": "INTERVENTIONAL",
+                "enrollmentInfo": {
+                  "count": 10
+                }
+              },
+              "status_conflict": null,
+              "registry_outcomes": {},
+              "status_observations": [],
+              "completion_date_type": null,
+              "registry_eligibility": {},
+              "role_requires_review": true
+            },
+            "status": "COMPLETED",
+            "sponsor": null,
+            "countries": [
+              "US"
+            ],
+            "candidates": [
+              {
+                "role": "investigational",
+                "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f"
+              }
+            ],
+            "enrollment": 10,
+            "phase_tags": [
+              "I",
+              "II"
+            ],
+            "start_date": null,
+            "disease_ids": [
+              "06db5b65-d493-4512-81dc-7b305a194ca5"
+            ],
+            "identifiers": [
+              {
+                "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+                "external_id": "NCT00000001",
+                "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+              }
+            ],
+            "completion_date": null,
+            "protocol_number": null
+          }
+        ]
+      },
+      "comparability": {
+        "pairs": [],
+        "status": "unverified",
+        "studies": [
+          {
+            "control": [
+              "EXPERIMENTAL",
+              "PLACEBO_COMPARATOR"
+            ],
+            "endpoint": null,
+            "followup": null,
+            "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+            "population": null,
+            "identifiers": [
+              "NCT00000001"
+            ],
+            "background_therapy": null
+          }
+        ],
+        "limitations": [
+          "Exact reported fields are not proof of clinical comparability. Expert review is mandatory; no numerical ranking."
+        ],
+        "expert_conclusion": null
+      },
+      "russian_alternatives": null,
+      "patent_assessment": null,
+      "technology": null,
+      "world_context": {
+        "analysis_import": {
+          "sha256": "ab35bcb096d328e4d0bf4da28b1800378e1b397a3c1d3e53bda6da3ad4450d49",
+          "request_id": "df5772dd-54b0-4688-87c2-396c3e9dab28",
+          "rules_version": "conditional-rules-1"
+        }
+      },
+      "limitations": [
+        "Research observations remain drafts; clinical/market/legal conclusions require expert verification",
+        "clinicaltrials: saved evidence only; source coverage incomplete",
+        "fda: saved evidence only; source coverage incomplete",
+        "Missing blocks require expert evidence; absence is not zero.",
+        "Imported claims need human review unless explicitly verified by the authenticated expert."
+      ]
+    },
+    "claims": [
+      {
+        "id": "db0c03ec-8a68-46c9-9cee-98cbf4798622",
+        "dossier_id": "ce643308-1b36-47f0-9647-01d54acfa1de",
+        "field_path": "clinical_evidence.qa_note",
+        "value": "Synthetic integration test only",
+        "source_record_id": null,
+        "excerpt": null,
+        "status": "unverified",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "extraction_meta": null
+      }
+    ],
+    "recommendations": [
+      {
+        "dossier_id": "ce643308-1b36-47f0-9647-01d54acfa1de",
+        "market_scenario_id": "cf3e5332-45a4-49aa-ad64-18fdc1131e57",
+        "action": "monitor",
+        "rationale": {
+          "clinical": {
+            "rule": "Confirm clinical relevance and controlled evidence before a product decision.",
+            "basis": "Synthetic test only",
+            "status": "unknown",
+            "version": "conditional-rules-1"
+          },
+          "russian_demand": null,
+          "legal": null,
+          "technology": null,
+          "evidence_refs": []
+        },
+        "main_risk": "No real evidence",
+        "reconsider_if": "Provide verified source data",
+        "conditional": true,
+        "checked_at": null,
+        "id": "f51e4340-9f83-4eff-86a0-9d454eea7210",
+        "created_at": "2026-12-02T02:39:16.428261+03:00",
+        "author": "admin"
+      }
+    ],
+    "run_metadata": {
+      "id": "543e84a8-181e-4f80-8e3f-308891d2030c",
+      "as_of": "2026-12-01",
+      "versions": {
+        "result_schema": "1",
+        "service_rules": "1",
+        "disease_dictionary": 1
+      },
+      "limitations": [
+        "Research observations remain drafts; clinical/market/legal conclusions require expert verification",
+        "clinicaltrials: saved evidence only; source coverage incomplete",
+        "fda: saved evidence only; source coverage incomplete"
+      ]
+    }
+  }
+}

@@ -1,0 +1,287 @@
+{
+  "metadata": {
+    "resource_type": "market_scenario",
+    "resource_id": "50b8e06a-aa9c-4d41-ad9f-71278830dab4",
+    "export_schema": "1"
+  },
+  "data": {
+    "id": "50b8e06a-aa9c-4d41-ad9f-71278830dab4",
+    "dossier_id": "ce643308-1b36-47f0-9647-01d54acfa1de",
+    "kind": "base",
+    "version": 2,
+    "inputs": {
+      "population": 1000,
+      "eligibility_share": "0.60",
+      "access_share": "1",
+      "uptake_share": "0.20",
+      "monthly_dropout_share": "0",
+      "launch_year": 2025,
+      "launch_month": 1,
+      "daily_dose": "6",
+      "package_amount": "365",
+      "dose_unit": "synthetic unit",
+      "net_price": "50000",
+      "currency": "RUB",
+      "monthly_new_patients": [
+        120,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "parameter_evidence": {
+        "dose_unit": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "synthetic unit",
+          "denominator": null
+        },
+        "net_price": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "RUB per pack",
+          "denominator": null
+        },
+        "daily_dose": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "synthetic unit per day",
+          "denominator": null
+        },
+        "population": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "patients",
+          "denominator": null
+        },
+        "launch_year": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "year",
+          "denominator": null
+        },
+        "access_share": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "fraction",
+          "denominator": "population at preceding stage or patients in treatment"
+        },
+        "launch_month": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "month",
+          "denominator": null
+        },
+        "uptake_share": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "fraction",
+          "denominator": "population at preceding stage or patients in treatment"
+        },
+        "package_amount": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "synthetic unit per pack",
+          "denominator": null
+        },
+        "eligibility_share": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "fraction",
+          "denominator": "population at preceding stage or patients in treatment"
+        },
+        "monthly_new_patients": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "patients per month",
+          "denominator": null
+        },
+        "monthly_dropout_share": {
+          "source_record_id": null,
+          "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+          "date": "2024-01-01",
+          "range": null,
+          "responsible": "test fixture",
+          "unit": "fraction per month",
+          "denominator": "population at preceding stage or patients in treatment"
+        }
+      }
+    },
+    "formula_version": "daily-v1.0-monthly-half-up",
+    "results": {
+      "eligible": 600,
+      "accessible": 600,
+      "unique_patients": 120,
+      "months": [
+        {
+          "month": 1,
+          "opening": 0,
+          "new": 120,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 2,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3360,
+          "packs": "55.232876712328767123287671232876712328767123287671",
+          "revenue": "2761643.84"
+        },
+        {
+          "month": 3,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 4,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3600,
+          "packs": "59.178082191780821917808219178082191780821917808219",
+          "revenue": "2958904.11"
+        },
+        {
+          "month": 5,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 6,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3600,
+          "packs": "59.178082191780821917808219178082191780821917808219",
+          "revenue": "2958904.11"
+        },
+        {
+          "month": 7,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 8,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 9,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3600,
+          "packs": "59.178082191780821917808219178082191780821917808219",
+          "revenue": "2958904.11"
+        },
+        {
+          "month": 10,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        },
+        {
+          "month": 11,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3600,
+          "packs": "59.178082191780821917808219178082191780821917808219",
+          "revenue": "2958904.11"
+        },
+        {
+          "month": 12,
+          "opening": 120,
+          "new": 0,
+          "discontinued": 0,
+          "closing": 120,
+          "patient_days": 3720,
+          "packs": "61.150684931506849315068493150684931506849315068493",
+          "revenue": "3057534.25"
+        }
+      ],
+      "annual_packs": "719.99999999999999999999999999999999999999999999998",
+      "annual_revenue": "36000000.03",
+      "assumptions": [
+        "Calendar year of launch; zero treated patients at January start.",
+        "Daily treatment only; new patients start on first day; dropout at month end; no re-entry.",
+        "Fractional package equivalents; monthly revenue rounded HALF_UP to kopecks, annual revenue sums months."
+      ]
+    },
+    "created_at": "2026-12-02T02:40:49.522678+03:00"
+  }
+}

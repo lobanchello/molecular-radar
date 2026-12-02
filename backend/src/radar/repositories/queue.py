@@ -82,7 +82,7 @@ class QueueRepository:
                     attempt_id=token,
                     attempt_count=Run.attempt_count + 1,
                     next_retry_at=None,
-                    statistics={"stage": "running"},
+                    statistics=Run.statistics.op("||")({"stage": "running"}),
                     errors=[],
                 )
                 .returning(Run)
