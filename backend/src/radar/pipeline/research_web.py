@@ -22,7 +22,7 @@ from radar.pipeline.collection_stage import _store
 
 RUSSIA_SOURCE_KEYS = frozenset({"grls"})
 BROWSER_DOMAIN_LIMIT = 6
-BROWSER_ROUND_LIMIT = 8
+BROWSER_ROUND_LIMIT = 18
 log = logging.getLogger(__name__)
 
 HOSTS = {
