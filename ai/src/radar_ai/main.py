@@ -135,6 +135,7 @@ def create_app(settings=None, provider=None):
     for path, op in [
         ("candidate-analysis", "candidate_analysis"),
         ("candidate-section", "candidate_section"),
+        ("market-evidence", "market_evidence"),
         ("relevance", "relevance"),
         ("extract", "extract"),
         ("resolve", "resolve"),
