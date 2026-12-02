@@ -107,7 +107,12 @@ class GroqProvider:
             data = response.json()
             content = data["choices"][0]["message"]["content"] or ""
             usage = data["usage"]
-            urls = list(dict.fromkeys(u.rstrip(".,;:") for u in re.findall(r"https://[^\\s<>\\]\\)\\x22]+", content)))[:6]
+            urls = list(
+                dict.fromkeys(
+                    u.rstrip(".,;:")
+                    for u in re.findall(r'https://[^\s<>\]")]+', content)
+                )
+            )[:6]
             return urls, Usage(requests=1, input_tokens=usage["prompt_tokens"],
                                output_tokens=usage["completion_tokens"])
         except (KeyError, TypeError, ValueError, IndexError):
