@@ -52,12 +52,37 @@ const conflict = ref(false)
 const draftChanged = ref(false)
 const reason = ref('')
 const submitMode = ref<'calculate' | 'save'>('calculate')
-type EconomicObservation = { key: string; value: string; unit: string; denominator: string | null; scope: string; country: string; evidence: { source_record_id: string; quote: string; locator: string }[] }
+type EconomicObservation = { key: string; value: string; unit: string; denominator: string | null; scope: string; country: string; observation_scope?: string; evidence: { source_record_id: string; quote: string; locator: string }[] }
 const observations = computed<EconomicObservation[]>(() => {
   const block = dossier.value?.content.russian_alternatives
   const values = block?.market_observations
   return Array.isArray(values) ? values as unknown as EconomicObservation[] : []
 })
+type ParameterDraft = { value: string; dose_unit: string; unit: string; source_record_id: string; quote: string; scope: string; status: string }
+const parameterDrafts = computed<Partial<Record<'daily_dose' | 'package_amount', ParameterDraft>>>(() => {
+  const value = dossier.value?.content.russian_alternatives?.parameter_drafts
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return value as unknown as Partial<Record<'daily_dose' | 'package_amount', ParameterDraft>>
+})
+const missingParameters = computed(() => parameters.filter(p => !values[p.key].trim()).map(p => p.label))
+function prefillParameters() {
+  for (const key of ['daily_dose', 'package_amount'] as const) {
+    const item = parameterDrafts.value[key]
+    if (!item || values[key]) continue
+    if (values.dose_unit && values.dose_unit !== item.dose_unit) continue
+    values[key] = item.value
+    values.dose_unit = item.dose_unit
+    Object.assign(evidence[key], emptyEvidence(), {
+      source_record_id: item.source_record_id, unit: item.unit,
+      range: item.value,
+      assumption: 'Черновое наблюдение, требуется проверка применимости: ' + item.scope,
+    })
+    Object.assign(evidence.dose_unit, emptyEvidence(), {
+      source_record_id: item.source_record_id, unit: item.dose_unit, range: item.dose_unit,
+      assumption: 'Единица из чернового наблюдения; проверить обе размерности.',
+    })
+  }
+}
 const sensitivityResults = ref<{ parameter: string; value: string; annual_revenue: string }[]>([])
 const scenarioNotes = ref<string[]>([])
 const observationLabels: Record<string, string> = {
@@ -170,6 +195,7 @@ function fill(scenario?: Scenario) {
       })
     }
   }
+  if (!input) prefillParameters()
   error.value = ''
   issues.value = []
   draftChanged.value = false
@@ -351,6 +377,12 @@ const charts = computed(() => {
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
       <p v-if="!dossier.cohort_id" class="notice">Для расчёта укажите российскую целевую когорту в досье.</p>
+      <section class="panel market-section">
+        <h2>Готовность расчёта</h2>
+        <p v-if="!observations.length" class="muted">В этом выпуске нет подтверждаемых числовых экономических наблюдений. Это пробел данных, не нулевая потребность.</p>
+        <p v-if="missingParameters.length" class="muted">Не заполнены: {{ missingParameters.join(', ') }}.</p>
+        <p v-if="Object.keys(parameterDrafts).length" class="muted">Однозначные дозы и упаковки перенесены в редактируемый черновик. Проверьте источник, дату, применимость и ответственного перед расчётом.</p>
+      </section>
       <section v-if="observations.length" class="panel market-section">
         <h2>Экономические сведения из исследования</h2>
         <p class="muted">Черновые наблюдения с цитатами. Зарубежные цены, частота среди новорождённых и доли других когорт не являются готовыми российскими параметрами.</p>
@@ -359,7 +391,7 @@ const charts = computed(() => {
           <tbody><tr v-for="(item, index) in observations" :key="index">
             <td>{{ observationLabels[item.key] || item.key }}</td>
             <td>{{ item.value }} {{ item.unit }} · {{ item.country }}</td>
-            <td>{{ item.scope }}<span v-if="item.denominator"> · {{ item.denominator }}</span>
+            <td><span v-if="item.observation_scope === 'disease'" class="muted">Общее по заболеванию · </span>{{ item.scope }}<span v-if="item.denominator"> · {{ item.denominator }}</span>
               <details><summary>Цитата</summary><p>{{ item.evidence[0]?.quote }}</p><small>{{ item.evidence[0]?.source_record_id }}</small></details>
             </td>
             <td><button v-if="canWrite && ['daily_dose', 'package_amount'].includes(item.key)" type="button" @click="applyObservation(item)">В черновик</button><span v-else class="muted">Проверить</span></td>
