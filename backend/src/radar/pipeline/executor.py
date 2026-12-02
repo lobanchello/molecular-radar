@@ -574,7 +574,51 @@ class RadarPipelineExecutor:
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output
             )
+            await create_automatic_analysis(session, context, snap.id, result)
             return output
+
+
+async def create_automatic_analysis(session, run, snapshot_id, result):
+    """Create reviewable drafts from frozen evidence, not invented clinical conclusions."""
+    from radar.db.models import Dossier, Recommendation
+    from radar.schemas.recommendations import RecommendationCreate
+    from radar.schemas.studies import CohortRead
+    from radar.services.dossiers import DossierService
+    from radar.services._common import mixed_dump
+
+    service = DossierService(session)
+    targets = [
+        c for c in result["cohorts"]
+        if c.get("kind") == "russian_target"
+        and str(c.get("disease_id")) == str(run.disease_id)
+    ]
+    cohort = CohortRead.model_validate(targets[0]) if len(targets) == 1 else None
+    for candidate in result["candidates"]:
+        cid = UUID(str(candidate["id"]))
+        if await service.dossiers.get_latest_version(run.id, cid):
+            continue
+        content = service._build_content(run.id, result, candidate, cohort)
+        dossier = await service.dossiers.add(Dossier(
+            run_id=run.id, candidate_id=cid, disease_id=run.disease_id,
+            snapshot_id=snapshot_id, cohort_id=cohort.id if cohort else None,
+            version=1, status="draft", content=content,
+        ))
+        refs = sorted({str(e["id"]) for e in candidate.get("evidence", [])
+                       if e.get("id")}, key=str)
+        payload = RecommendationCreate(
+            dossier_id=dossier.id, action="monitor", conditional=True,
+            rationale={
+                "clinical": "Найдены сведения о кандидате; эффективность и безопасность требуют экспертной проверки.",
+                "russian_demand": "Подтверждённая оценка спроса отсутствует.",
+                "legal": "Патентная чистота и права не подтверждены.",
+                "technology": "Производственная осуществимость требует оценки.",
+                "evidence_refs": refs,
+            },
+            main_risk="Недостаточная проверенность клинических, правовых и экономических данных.",
+            reconsider_if="После экспертной проверки первичных источников, патентов и экономических сценариев.",
+        )
+        session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-pipeline"))
+    await session.flush()
 
 
 def factory(attempt):
