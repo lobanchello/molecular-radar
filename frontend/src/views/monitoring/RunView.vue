@@ -26,6 +26,9 @@ const diseaseName = computed(() => {
   if (dictionary && typeof dictionary === 'object' && 'name' in dictionary && typeof dictionary.name === 'string') return dictionary.name
   return run.value?.disease_id
 })
+const stageNames: Record<string, string> = { collecting: 'Сбор источников', normalizing: 'Нормализация данных', enriching: 'Обогащение сведений', analyzing: 'Анализ ИИ', finalizing: 'Формирование выпуска', finished: 'Обработка завершена' }
+const aiResponses = computed(() => run.value?.statistics.ai_responses_count)
+const aiCompleted = computed(() => run.value?.statistics.ai_completed_count)
 const records = computed(() => {
   const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
   return typeof figure === 'number' ? figure : '—'
@@ -103,10 +106,12 @@ watch([runId, retry], ([id], _prior, clean) => {
       <dl class="monitor-details">
         <div><dt>Период</dt><dd>{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }}</dd></div>
         <div><dt>Дата среза</dt><dd>{{ displayDate(run.as_of) }}<span v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</span></dd></div>
-        <div><dt>Текущий этап</dt><dd>{{ run.stage || '—' }}<template v-if="run.stage === 'analyzing' && typeof run.statistics.ai_document_index === 'number'"> · {{ run.statistics.ai_document_index }}/{{ run.statistics.ai_document_total }}</template></dd></div>
+        <div><dt>Текущий этап</dt><dd>{{ stageNames[run.stage || ''] || run.stage || '—' }}<template v-if="run.stage === 'analyzing' && typeof run.statistics.ai_document_index === 'number'"> · {{ run.statistics.ai_document_index }}/{{ run.statistics.ai_document_total }}</template></dd></div>
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
         <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
+        <div><dt>Ответов ИИ сохранено</dt><dd>{{ aiResponses ?? "Нет сведений" }}</dd></div>
+        <div><dt>Завершённых ответов ИИ</dt><dd>{{ aiCompleted ?? "Нет сведений" }}</dd></div>
       </dl>
       <p v-if="run.status === 'partial'" class="notice">Выпуск доступен, но часть источников или этапов осталась недоступна.</p>
       <p v-if="run.status === 'failed' && !run.errors.length" class="notice" role="alert">Пригодного выпуска нет. Причина недоступна в ответе сервера.</p>
