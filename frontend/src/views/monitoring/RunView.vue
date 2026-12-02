@@ -63,8 +63,8 @@ const stageNames: Record<string, string> = { running:'Подготовка эт�
 const coverage = computed(() => ({ full: sources.value.filter(s=>s.status==='completed').length, partial: sources.value.filter(s=>s.status==='partial').length, unavailable: sources.value.filter(s=>s.status==='unavailable'||s.status==='failed').length }))
 const elapsed = computed(() => {
   const current = run.value
-  if (!current?.started_at || !current.finished_at) return '—'
-  const seconds = Math.max(0, Math.floor((Date.parse(current.finished_at) - Date.parse(current.started_at)) / 1000))
+  if (!current?.started_at) return '—'
+  const seconds = Math.max(0, Math.floor(((current.finished_at ? Date.parse(current.finished_at) : Date.now()) - Date.parse(current.started_at)) / 1000))
   return Number.isFinite(seconds) ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : '—'
 })
 const regionalSearch = computed(() => {
@@ -75,6 +75,19 @@ const regionalSearch = computed(() => {
     const regions = Array.isArray(item.regions) ? item.regions.filter((r: unknown): r is string => typeof r === 'string') : []
     const done = typeof item.finished_searches === 'number' ? item.finished_searches : 0
     return [{ candidate, regions, done }]
+  })
+})
+const sectionNames: Record<string, string> = {global_clinical:'Клиника и безопасность',global_regulatory:'Регуляторика',russia_access:'Доступ в РФ',russia_market:'Рынок РФ',global_legal:'Права и технология',russia_legal:'Права в РФ'}
+const sectionLabels: Record<string,string> = {grounded:'Есть доказательства',partial:'Частично',invalid_or_insufficient:'Не подтверждено',no_evidence:'Нет источников',failed:'Ошибка',quota:'Ограничение квоты',not_evaluated:'Не обработано'}
+const candidateProgress = computed(() => {
+  const value = run.value?.statistics.agent_section_progress
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.entries(value).flatMap(([name, item]) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const statuses = item as Record<string, unknown>
+    const sections = Object.entries(sectionNames).map(([key,label]) => ({label,status:typeof statuses[key] === 'string' ? statuses[key] as string : ''}))
+    return [{name, sections, evaluated:sections.filter(s => s.status && s.status !== 'not_evaluated').length,
+      grounded:sections.filter(s => s.status === 'grounded').length}]
   })
 })
 const records = computed(() => {
@@ -172,6 +185,12 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div v-for="item in regionalSearch" :key="item.candidate" class="muted">
           {{ item.candidate }}: {{ item.done }} / {{ item.regions.length }} региональных поисковых этапов
           <span v-if="item.regions.length">({{ item.regions.join(', ') }})</span>
+        </div>
+        <p v-if="typeof run.statistics.russia_disease_observations === 'number'" class="muted">Общие числовые наблюдения по заболеванию в РФ: {{ run.statistics.russia_disease_observations }}</p>
+        <div v-for="candidate in candidateProgress" :key="candidate.name" style="margin-block: 0.6rem">
+          <strong>{{ candidate.name }} — рассмотрено {{ candidate.evaluated }}/{{ candidate.sections.length }}, с доказательствами {{ candidate.grounded }}</strong>
+          <progress :value="candidate.evaluated" :max="candidate.sections.length" />
+          <details><summary>Аналитические разделы</summary><p v-for="section in candidate.sections" :key="section.label" class="muted">{{ section.label }}: {{ sectionLabels[section.status] || (updating ? 'Ожидает' : 'Не обработано') }}</p></details>
         </div>
         <p v-if="run.statistics.agent_candidate && updating" class="muted">Текущий кандидат: {{ run.statistics.agent_candidate }}</p>
       </div>
