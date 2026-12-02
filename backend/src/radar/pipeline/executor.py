@@ -37,6 +37,7 @@ from radar.pipeline.logic import (
 )
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
+from radar.pipeline.russia_common import shared_russia_step
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.search_planner import plan_queries
 from radar.repositories.source_records import SourceRecordRepository
@@ -116,6 +117,7 @@ class RadarPipelineExecutor:
                 "radar-release-1",
                 "radar-release-1.1",
                 "radar-release-2",
+                "radar-release-3",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -598,6 +600,9 @@ class RadarPipelineExecutor:
                         self.attempt, state, collected, stage="researching"
                     )
                     raise StageDeferred(0)
+                if not stopped and browser_ready and state["jobs"] and state.get("russia_common", {}).get("step") != "done":
+                    async with DurableAIClient(self.attempt, settings.ai_service_url, ai_token, timeout=settings.pipeline_ai_timeout) as ai:
+                        await shared_russia_step(self.attempt, ai, state, collected, pairs, public_rows, registry=registry)
                 if any(j["step"] != "done" for j in state["jobs"]):
                     async with DurableAIClient(
                         self.attempt,
@@ -741,6 +746,7 @@ class RadarPipelineExecutor:
                     if j.get("russia")
                 },
                 market_observations={j["name"]: j["market_observations"] for j in (state or {}).get("jobs", []) if j.get("market_observations")},
+                russia_disease_evidence=(state or {}).get("russia_common", {}),
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -922,10 +928,13 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         observations = next(
             (v for k, v in result.get("market_observations", {}).items() if canonical_text(k) in names), []
         )
-        if observations:
+        shared = result.get("russia_disease_evidence") or {}
+        common_observations = shared.get("observations", [])
+        if observations or common_observations or shared.get("assessment"):
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),
-                "market_observations": observations,
+                "market_observations": [*observations, *common_observations],
+                "disease_level_assessment": shared.get("assessment"),
             }
         if not russian:
             content["limitations"].append(
