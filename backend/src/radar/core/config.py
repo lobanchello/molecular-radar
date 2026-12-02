@@ -1,9 +1,24 @@
 from pathlib import Path
+from urllib.parse import quote
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[3]
+SECRETS_DIR = Path("/run/secrets")
+
+
+def database_secret_settings() -> dict[str, str]:
+    """Compose database credentials; local DATABASE_URL still takes precedence."""
+    path = SECRETS_DIR / "postgres_password"
+    if not path.is_file():
+        return {}
+    password = path.read_text(encoding="utf-8").strip()
+    if not password:
+        raise ValueError("Database credential is empty.")
+    encoded = quote(password, safe="")
+    return {"database_url": f"postgresql+psycopg://radar:{encoded}@db:5432/molecule_radar"}
+
 
 
 class Settings(BaseSettings):
@@ -12,9 +27,20 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         env_file_encoding="utf-8",
+        secrets_dir=SECRETS_DIR if SECRETS_DIR.is_dir() else None,
         case_sensitive=False,
         hide_input_in_errors=True,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings,
+        file_secret_settings,
+    ):
+        return (
+            init_settings, env_settings, dotenv_settings,
+            database_secret_settings, file_secret_settings,
+        )
 
     # Application
     app_name: str = "Molecular Radar API"
