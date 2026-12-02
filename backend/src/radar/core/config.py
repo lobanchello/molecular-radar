@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     pipeline_ncbi_email: str = ""
     pipeline_record_limit: int = Field(default=250, ge=1, le=1000)
     pipeline_source_requests: int = Field(default=100, ge=1, le=500)
+    pipeline_agent_mode: bool = True
+    pipeline_agent_candidates: int = Field(default=3, ge=1, le=5)
+    pipeline_browser_search: bool = True
     pipeline_ai_document_limit: int = Field(default=12, ge=-1)
     pipeline_ai_max_requests: int = Field(default=40, ge=1)
     pipeline_ai_max_tokens: int = Field(default=40000, ge=1000)
