@@ -442,6 +442,13 @@ class RadarPipelineExecutor:
                 studies, events, unstructured = self.normalize(
                     rows, pairs, annotations, dictionary, molecules
                 )
+            ai_state = (
+                "offline" if saved else
+                "no_token" if not settings.ai_service_token or not settings.ai_service_token.get_secret_value() else
+                "no_documents" if not unstructured else
+                "time_budget"
+            )
+            ai_input_count = len(unstructured)
             if (
                 settings.ai_service_token is not None
                 and settings.ai_service_token.get_secret_value()
@@ -467,6 +474,7 @@ class RadarPipelineExecutor:
                         request_timeout=settings.pipeline_ai_timeout,
                     )
                 self.outputs = outputs
+                ai_state = "responses_saved" if outputs else "no_responses"
                 self.notes.extend(notes)
                 # Re-read additional records admitted by agent tools. No tool output by itself becomes a medical fact.
                 rows = await self.rows(collected.eligible_record_ids)
@@ -545,6 +553,8 @@ class RadarPipelineExecutor:
                 "event_count": len(result["events"]),
                 "elapsed_seconds": round(time.monotonic() - self.started, 3),
                 KEY: row.statistics.get(KEY, {}),
+                "ai_state": ai_state,
+                "ai_input_count": ai_input_count,
                 "ai_responses_count": len(self.outputs),
                 "ai_completed_count": sum(
                     item.get("response", {}).get("status") == "completed"
