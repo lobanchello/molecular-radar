@@ -1,3 +1,4 @@
+import { computed, shallowRef } from 'vue'
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number }
 export type QueryValue = string | number | boolean | null | undefined
 export type Query = Record<string, QueryValue | readonly QueryValue[]>
@@ -15,11 +16,111 @@ export class ApiError extends Error {
 export const demoMode = import.meta.env.VITE_API_MODE === 'demo'
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
 const messages: Record<number, string> = {
+  401: 'Сессия истекла. Войдите снова.',
+  403: 'Недостаточно прав для этого действия.',
   404: 'Запрошенные данные не найдены.',
   409: 'Данные или состояние изменились. Обновите страницу и проверьте изменения.',
   422: 'Проверьте указанные параметры.',
   500: 'Не удалось выполнить запрос. Попробуйте ещё раз.',
   503: 'Сервис временно недоступен.',
+}
+
+
+export type Role = 'viewer' | 'researcher' | 'admin'
+export interface UserProfile { id: string; username: string; role: Role; is_active: boolean; created_at: string }
+type TokenPair = { access_token: string; refresh_token: string; token_type: 'bearer' }
+const profile = shallowRef<UserProfile | null>(null)
+export const currentUser = computed(() => profile.value)
+export const isAdmin = computed(() => profile.value?.role === 'admin')
+export const canResearch = computed(() => demoMode || profile.value?.role === 'researcher' || isAdmin.value)
+export const roleNames: Record<Role, string> = { viewer: 'Наблюдатель', researcher: 'Исследователь', admin: 'Администратор' }
+export function ownsRun(ownerId?: string | null) {
+  return demoMode || Boolean(canResearch.value && ownerId && ownerId === profile.value?.id)
+}
+let tokens: TokenPair | null = null
+let sessionEpoch = 0
+let refreshFlight: Promise<void> | null = null
+function clearSession() {
+  sessionEpoch++
+  tokens = null
+  profile.value = null
+  refreshFlight = null
+}
+async function raw(path: string, init: RequestInit = {}) {
+  try {
+    return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'omit' })
+  } catch (error) {
+    if (init.signal?.aborted) throw error
+    throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к backend. Проверьте соединение.')
+  }
+}
+async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await raw(path, init)
+  if (!response.ok) {
+    const payload: ErrorPayload = await response.json().catch(() => ({}))
+    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', messages[response.status] ?? payload.message ?? 'Ошибка авторизации.', payload.details)
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+const bearer = (access: string) => ({ Authorization: 'Bearer ' + access })
+export async function register(username: string, password: string, role: 'viewer' | 'researcher') {
+  return authResponse<UserProfile>('/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, role }) })
+}
+export async function signIn(username: string, password: string, adminEntrance = false) {
+  clearSession()
+  const epoch = sessionEpoch
+  const pair = await authResponse<TokenPair>('/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ username, password }),
+  })
+  try {
+    const user = await authResponse<UserProfile>('/auth/me', { headers: bearer(pair.access_token) })
+    if (!user.is_active || (user.role === 'admin') !== adminEntrance) {
+      throw new ApiError(403, 'WRONG_ENTRANCE', adminEntrance ? 'Этот вход предназначен только для администратора.' : 'Используйте отдельный вход администратора.')
+    }
+    if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', 'Сессия изменена.')
+    tokens = pair
+    profile.value = user
+    return user
+  } catch (error) {
+    await authResponse<void>('/auth/logout', { method: 'POST', headers: bearer(pair.access_token) }).catch(() => undefined)
+    throw error
+  }
+}
+async function refreshAccess() {
+  if (refreshFlight) return refreshFlight
+  if (!tokens) throw new ApiError(401, 'UNAUTHORIZED', messages[401])
+  const epoch = sessionEpoch
+  const refresh = tokens.refresh_token
+  const flight = (async () => {
+    try {
+      const pair = await authResponse<TokenPair>('/auth/refresh', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: refresh }),
+      })
+      if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
+      tokens = pair
+      const user = await authResponse<UserProfile>('/auth/me', { headers: bearer(pair.access_token) })
+      if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
+      if (!user.is_active) throw new ApiError(401, 'UNAUTHORIZED', messages[401])
+      profile.value = user
+    } catch (error) {
+      if (epoch === sessionEpoch) clearSession()
+      throw error
+    }
+  })()
+  refreshFlight = flight
+  try { await flight } finally { if (refreshFlight === flight) refreshFlight = null }
+}
+export async function signOut() {
+  try {
+    if (tokens) await api<void>('/auth/logout', { method: 'POST' })
+  } finally { clearSession() }
+}
+export async function refreshProfile() {
+  const epoch = sessionEpoch
+  const user = await api<UserProfile>('/auth/me')
+  if (epoch === sessionEpoch) profile.value = user
+  return user
 }
 
 function queryString(query?: Query) {
@@ -42,14 +143,27 @@ async function request(path: string, options: ApiOptions) {
       response = await demoRequest(path, method, params, body, signal)
     } else {
       const suffix = params.size ? '?' + params.toString() : ''
-      response = await fetch(baseUrl + path + suffix, {
+      const epoch = sessionEpoch
+      const access = tokens?.access_token
+      const isPublic = path === '/health' || path === '/health/'
+      if (!isPublic && !access) throw new ApiError(401, 'UNAUTHORIZED', messages[401])
+      const send = (token?: string) => raw(path + suffix, {
         method, signal,
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? bearer(token) : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
+      response = await send(access)
+      if (response.status === 401 && !isPublic && epoch === sessionEpoch && tokens) {
+        if (access === tokens.access_token) await refreshAccess()
+        else if (refreshFlight) await refreshFlight
+        if (epoch !== sessionEpoch || signal?.aborted) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
+        response = await send(tokens?.access_token)
+      }
+      if (!isPublic && epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
+      if (!isPublic && response.status === 401) clearSession()
     }
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (signal?.aborted || error instanceof ApiError) throw error
     throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к backend. Проверьте соединение.', null)
   }
   if (!response.ok) {
@@ -60,7 +174,7 @@ async function request(path: string, options: ApiOptions) {
         ? 'Подготовка конвейера ещё не завершена. Повторите попытку позже.'
         : response.status >= 500
           ? messages[response.status] ?? messages[500]
-          : payload.message ?? messages[response.status] ?? 'Ошибка запроса.'
+          : (response.status === 401 || response.status === 403 ? messages[response.status] : payload.message) ?? messages[response.status] ?? 'Ошибка запроса.'
     throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, payload.details)
   }
   return response

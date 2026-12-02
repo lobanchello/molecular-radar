@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { canResearch } from '../../api/client'
+import { useRunWrite } from '../../api/ownership'
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
@@ -16,6 +18,7 @@ const section = computed(() => {
 const heading = computed(() => section.value === 'market' ? 'Экономическая модель' : section.value === 'review' ? 'Экспертная проверка' : 'Досье')
 const dossierPath = (id: string) => `/dossiers/${id}${section.value ? `/${section.value}` : ''}`
 const run = ref(routeValue('run_id'))
+const canWrite = useRunWrite(() => run.value.trim())
 const candidate = ref(routeValue('candidate_id'))
 const disease = ref(routeValue('disease_id'))
 const snapshot = ref(routeValue('snapshot_id'))
@@ -33,7 +36,7 @@ const { items, pending, error, total, offset, limit } = page
 const ready = computed(() => Boolean(run.value.trim() && candidate.value.trim() && disease.value.trim()))
 
 async function create() {
-  if (!ready.value) return
+  if (!ready.value || !canWrite.value) return
   saving.value = true
   saveError.value = ''
   issues.value = []
@@ -61,10 +64,10 @@ onMounted(() => void page.load())
         <h1>{{ heading }}</h1>
         <p class="muted">{{ section ? 'Выберите досье, чтобы открыть раздел.' : 'Версии экспертного досье по кандидатам и информационным срезам.' }}</p>
       </div>
-      <button type="button" class="primary" @click="showCreate = !showCreate">{{ showCreate ? 'Скрыть форму' : 'Создать досье' }}</button>
+      <button v-if="canResearch" type="button" class="primary" @click="showCreate = !showCreate">{{ showCreate ? 'Скрыть форму' : 'Создать досье' }}</button>
     </header>
 
-    <section v-if="showCreate" class="panel dossier-filter">
+    <section v-if="showCreate && canResearch" class="panel dossier-filter">
       <h2>Новое досье из выпуска</h2>
       <form @submit.prevent="create">
         <div class="fields">
@@ -74,7 +77,7 @@ onMounted(() => void page.load())
           <label>Целевая когорта (ID, если есть)<input v-model="cohort"><FieldIssue :issues="issues" path="cohort_id" /></label>
         </div>
         <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
-        <button class="primary" :disabled="saving || !ready">{{ saving ? 'Создаём…' : 'Создать черновик' }}</button>
+        <button class="primary" :disabled="saving || !ready || !canWrite">{{ saving ? 'Создаём…' : 'Создать черновик' }}</button>
       </form>
     </section>
 

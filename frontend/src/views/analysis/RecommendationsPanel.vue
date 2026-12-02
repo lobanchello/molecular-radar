@@ -7,7 +7,7 @@ import PageNav from './PageNav.vue'
 import ValuePreview from './ValuePreview.vue'
 import { actions, dateLabel, fieldIssues, message, scenarioKinds, usePage, type Recommendation, type Scenario } from './data'
 
-const props = defineProps<{ dossierId: string }>()
+const props = defineProps<{ dossierId: string; canWrite: boolean }>()
 const rationaleKeys = { clinical: 'Клинические аргументы', russian_demand: 'Потенциальный спрос в России',
   legal: 'Правовые и патентные факторы', technology: 'Технологические ограничения' } as const
 const page = usePage<Recommendation>(() => '/recommendations', () => ({ dossier_id: props.dossierId }))
@@ -19,7 +19,7 @@ const submitError = ref('')
 const issues = ref<ReturnType<typeof fieldIssues>>([])
 const showForm = ref(false)
 function emptyForm() {
-  return { action: 'monitor' as Recommendation['action'], author: '', clinical: '', russian_demand: '',
+  return { action: 'monitor' as Recommendation['action'], clinical: '', russian_demand: '',
     legal: '', technology: '', main_risk: '', reconsider_if: '', conditional: true,
     market_scenario_id: '', checked_at: '', evidence_refs: '' }
 }
@@ -41,13 +41,14 @@ async function openForm() {
 }
 
 async function create() {
+  if (!props.canWrite) return
   submitting.value = true
   submitError.value = ''
   issues.value = []
   try {
     await api<Recommendation>('/recommendations', { method: 'POST', body: {
       dossier_id: props.dossierId, market_scenario_id: form.market_scenario_id || null,
-      action: form.action, author: form.author.trim(), main_risk: form.main_risk.trim(),
+      action: form.action, main_risk: form.main_risk.trim(),
       reconsider_if: form.reconsider_if.trim(), conditional: form.conditional,
       checked_at: form.checked_at ? new Date(form.checked_at).toISOString() : null,
       rationale: {
@@ -69,14 +70,13 @@ async function create() {
   <section class="panel recommendation-panel">
     <div class="toolbar recommendation-head">
       <h2>Рекомендации</h2>
-      <button type="button" :aria-expanded="showForm" @click="openForm">{{ showForm ? 'Скрыть форму' : 'Новая рекомендация' }}</button>
+      <button v-if="canWrite" type="button" :aria-expanded="showForm" @click="openForm">{{ showForm ? 'Скрыть форму' : 'Новая рекомендация' }}</button>
     </div>
-    <form v-if="showForm" class="recommendation-form" @submit.prevent="create">
+    <form v-if="showForm && canWrite" class="recommendation-form" @submit.prevent="create">
       <div class="fields">
         <label>Решение<select v-model="form.action">
           <option v-for="(label, code) in actions" :key="code" :value="code">{{ label }}</option>
         </select></label>
-        <label>Автор<input v-model="form.author" required><FieldIssue :issues="issues" path="author" /></label>
         <label>Экономический сценарий<select v-model="form.market_scenario_id">
           <option value="">Без сценария</option>
           <option v-for="scenario in scenarios" :key="scenario.id" :value="scenario.id">

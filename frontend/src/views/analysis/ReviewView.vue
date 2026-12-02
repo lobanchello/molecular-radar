@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, type Page } from '../../api/client'
@@ -12,6 +13,7 @@ import { claimStatuses, dateLabel, fieldIssues, message, operations, parseJson, 
 const route = useRoute()
 const id = computed(() => String(route.params.dossierId))
 const dossier = ref<Dossier>()
+const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const loadError = ref('')
 const loading = ref(false)
 const tab = ref<'claims' | 'journal' | 'duplicates'>('claims')
@@ -39,9 +41,9 @@ const editClaim = ref<Claim | null | undefined>(undefined)
 const rejectProposal = ref<Schema<'DuplicateProposal'>>()
 const form = reactive({
   field: '', value: 'null', source: '', excerpt: '', status: 'unverified' as ClaimStatus,
-  actor: '', reason: '',
+  reason: '',
 })
-const rejection = reactive({ actor: '', reason: '' })
+const rejection = reactive({ reason: '' })
 
 async function load() {
   const current = id.value
@@ -91,6 +93,7 @@ async function edit(claim: Claim | null) {
 }
 
 async function save() {
+  if (!canWrite.value) return
   if (editClaim.value === undefined) return
   saveError.value = ''
   issues.value = []
@@ -109,7 +112,7 @@ async function save() {
       || (typeof value === 'object' && !Object.keys(value).length) || !source || !excerpt)) {
       throw new Error('Для подтверждения нужны непустое значение, источник и цитата. Число 0 допустимо.')
     }
-    const body: Record<string, unknown> = { actor: form.actor.trim(), reason: form.reason.trim() }
+    const body: Record<string, unknown> = { reason: form.reason.trim() }
     if (!editing) {
       Object.assign(body, { field_path: form.field.trim(), value, source_record_id: source, excerpt, status: form.status })
     } else {
@@ -129,6 +132,7 @@ async function save() {
 }
 
 async function reject() {
+  if (!canWrite.value) return
   const item = rejectProposal.value
   if (!item) return
   duplicateError.value = ''
@@ -136,7 +140,7 @@ async function reject() {
   try {
     await api<Schema<'ReviewEntry'>>('/reviews/duplicates/resolve', { method: 'POST',
       body: { run_id: item.run_id, proposal_id: item.proposal_id, decision: 'reject',
-        actor: rejection.actor.trim(), reason: rejection.reason.trim() } })
+        reason: rejection.reason.trim() } })
     rejectProposal.value = undefined
     rejection.reason = ''
     await duplicates.load()
@@ -163,9 +167,9 @@ async function reject() {
             <option value="">Все статусы</option>
             <option v-for="(label, code) in claimStatuses" :key="code" :value="code">{{ label }}</option>
           </select></label>
-          <button v-if="dossier.status !== 'published'" class="primary" type="button" @click="edit(null)">Добавить утверждение</button>
+          <button v-if="canWrite && dossier.status !== 'published'" class="primary" type="button" @click="edit(null)">Добавить утверждение</button>
         </div>
-        <form v-if="editClaim !== undefined" class="review-form" @submit.prevent="save">
+        <form v-if="canWrite && editClaim !== undefined" class="review-form" @submit.prevent="save">
           <h2>{{ editClaim ? 'Изменение утверждения' : 'Новое утверждение' }}</h2>
           <div class="fields">
             <label>Поле досье<input v-model="form.field" :readonly="editClaim !== null" placeholder="passport.name" required><FieldIssue :issues="issues" path="field_path" /></label>
@@ -177,7 +181,6 @@ async function reject() {
               <datalist id="dossier-evidence"><option v-for="record in evidence" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
             </label>
             <label>Цитата<textarea v-model="form.excerpt" rows="3" :required="form.status === 'verified'"></textarea><FieldIssue :issues="issues" path="excerpt" /></label>
-            <label>Имя автора<input v-model="form.actor" required><FieldIssue :issues="issues" path="actor" /></label>
             <label>Причина изменения<input v-model="form.reason" required><FieldIssue :issues="issues" path="reason" /></label>
           </div>
           <p class="muted">Строку заключайте в двойные кавычки. Для неизвестного значения используйте null.</p>
@@ -199,7 +202,7 @@ async function reject() {
               <td><span class="badge" :data-status="claim.status">{{ claimStatuses[claim.status] }}</span></td>
               <td>{{ claim.reviewed_by || '—' }}<br>{{ dateLabel(claim.reviewed_at) }}</td>
               <td><div class="toolbar">
-                <button v-if="dossier.status !== 'published'" type="button" @click="edit(claim)">Изменить</button>
+                <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="edit(claim)">Изменить</button>
                 <button type="button" @click="showTab('journal', claim.id)">История</button>
               </div></td>
             </tr></tbody>
@@ -225,10 +228,9 @@ async function reject() {
             <strong>{{ item.entity_type === 'candidate' ? 'Кандидаты' : 'Исследования' }} {{ shortId(item.left_id) }} / {{ shortId(item.right_id) }}</strong>
             <span class="badge duplicate-status">{{ { pending: 'Ожидает проверки', merged: 'Объединено', rejected: 'Отклонено', unmerged: 'Объединение отменено' }[item.status] }}</span>
             <ul><li v-for="reason in item.reasons" :key="reason">{{ reason }}</li></ul>
-            <button v-if="item.status === 'pending'" type="button" @click="rejectProposal = item; duplicateError = ''">Отклонить предложение</button>
-            <form v-if="rejectProposal?.proposal_id === item.proposal_id" class="review-form" @submit.prevent="reject">
+            <button v-if="canWrite && item.status === 'pending'" type="button" @click="rejectProposal = item; duplicateError = ''">Отклонить предложение</button>
+            <form v-if="canWrite && rejectProposal?.proposal_id === item.proposal_id" class="review-form" @submit.prevent="reject">
               <div class="fields">
-                <label>Имя автора<input v-model="rejection.actor" required></label>
                 <label>Причина отклонения<input v-model="rejection.reason" required></label>
               </div>
               <p v-if="duplicateError" class="error" role="alert">{{ duplicateError }}</p>

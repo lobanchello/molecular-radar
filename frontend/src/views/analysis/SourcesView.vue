@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { demoMode, isAdmin } from '../../api/client'
 import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
 import FieldIssue from './FieldIssue.vue'
@@ -62,7 +63,7 @@ onMounted(() => void page.load())
   <div>
     <header class="page-head">
       <div><h1>Источники данных</h1><p class="muted">Реестры, регуляторы и другие подключённые источники</p></div>
-      <button type="button" class="primary" :aria-expanded="importer" @click="importer = !importer">{{ importer ? 'Скрыть импорт' : 'Импортировать записи' }}</button>
+      <button v-if="demoMode || isAdmin" type="button" class="primary" :aria-expanded="importer" @click="importer = !importer">{{ importer ? 'Скрыть импорт' : 'Импортировать записи' }}</button>
     </header>
     <section class="panel source-list">
       <form class="fields" @submit.prevent="page.load(true)">
@@ -97,11 +98,11 @@ onMounted(() => void page.load())
         <div class="toolbar"><h2>{{ details.name }}</h2><button type="button" @click="details = undefined">Закрыть</button></div>
         <p>Ключ адаптера: <code>{{ details.adapter_key }}</code></p>
         <p>Идентификатор: <code>{{ details.id }}</code></p>
-        <button type="button" v-if="details.enabled" @click="sourceId = details.id; importer = true">Выбрать для импорта</button>
+        <button type="button" v-if="details.enabled && (demoMode || isAdmin)" @click="sourceId = details.id; importer = true">Выбрать для импорта</button>
       </div>
     </section>
 
-    <section v-if="importer" class="panel">
+    <section v-if="importer && (demoMode || isAdmin)" class="panel">
       <h2>Ручной импорт JSON</h2>
       <p class="muted">В каждой записи укажите external_id, url и content. Импорт загружает исходные записи для последующей обработки.</p>
       <form class="import-form" @submit.prevent="submit">

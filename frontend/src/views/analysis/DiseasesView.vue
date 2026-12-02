@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { demoMode, isAdmin } from '../../api/client'
 import { computed, ref, onMounted } from 'vue'
 import { ApiError, api, type Page } from '../../api/client'
 import FieldIssue from './FieldIssue.vue'
@@ -127,7 +128,7 @@ onMounted(() => {
   <div>
     <header class="page-head">
       <div><h1>Справочник заболеваний</h1><p class="muted">Названия, поисковые термины и версии словаря</p></div>
-      <button type="button" class="primary" @click="edit()">Добавить заболевание</button>
+      <button v-if="demoMode || isAdmin" type="button" class="primary" @click="edit()">Добавить заболевание</button>
     </header>
     <section class="panel dictionary-list">
       <form class="toolbar" role="search" @submit.prevent="submitFilter">
@@ -143,7 +144,7 @@ onMounted(() => {
           <td><strong>{{ item.name }}</strong><div class="muted">{{ item.name_en }}</div></td><td>{{ item.subtype ?? '—' }}</td>
           <td>{{ item.aliases?.map(alias => alias.name).join(', ') || '—' }}</td><td>v{{ item.version }}</td>
           <td>{{ dateLabel(item.checked_at) }}</td>
-          <td><button type="button" :disabled="loadingDetails" @click="open(item.id)">Редактировать</button></td>
+          <td><button v-if="demoMode || isAdmin" type="button" :disabled="loadingDetails" @click="open(item.id)">Редактировать</button></td>
         </tr></tbody>
       </table></div>
       <PageNav :offset="offset" :limit="limit" :total="total" :pending="pending" @turn="page.turn" />
