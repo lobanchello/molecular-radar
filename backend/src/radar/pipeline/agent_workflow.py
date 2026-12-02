@@ -103,6 +103,7 @@ def pack_collection(collected):
         "coverage": collected.coverage,
         "errors": collected.errors,
         "limitations": collected.limitations,
+        "browser_cache": collected.browser_cache,
     }
 
 
@@ -113,6 +114,7 @@ def unpack_collection(data):
         coverage=data["coverage"],
         errors=data["errors"],
         limitations=data["limitations"],
+        browser_cache=data.get("browser_cache", {}),
     )
 
 
@@ -348,11 +350,16 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     if not jobs:
         return
     cursor = state.get("cursor", 0) % len(jobs)
+    now = datetime.now(UTC).timestamp()
     idx = next((i for i in [(cursor+n) % len(jobs) for n in range(len(jobs))]
-                if jobs[i]["step"] != "done"), None)
+                if jobs[i]["step"] != "done" and jobs[i].get("retry_at", 0) <= now), None)
     if idx is None:
+        waiting = [j.get("retry_at", now) for j in jobs if j["step"] != "done"]
+        if waiting:
+            raise StageDeferred(max(1, min(waiting) - now))
         return
     job = jobs[idx]
+    job.pop("retry_at", None)
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
     step = job["step"]
@@ -404,7 +411,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["search_round"] = round_no + 1
                 job["step"] = "fetch" if job["urls"] else "research"
         elif step == "fetch":
-            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []))
+            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
             job["step"] = "research" if job.get("search_round", 0) < 2 else "rag"
@@ -453,7 +460,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims")
                 advance_section(job, "invalid_or_insufficient")
         elif step == "gap_fetch":
-            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []))
+            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
             new_ids = set(ids) - set(job["extra"]) - set(job["records"])
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
@@ -505,9 +512,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
         delay = max(1, exc.retry_after or 60)
         remaining = settings.job_retry_window_seconds - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
         if delay + 180 < remaining:
+            job["retry_at"] = datetime.now(UTC).timestamp() + delay
+            state["cursor"] = (idx + 1) % len(jobs)
             await checkpoint(attempt, state, collected, stage="retry_wait")
             await attempt.update_progress({"ai_wait_seconds": round(delay)})
-            raise StageDeferred(delay) from None
+            raise StageDeferred(0) from None
         state["notes"].append(f"AI {step} incomplete for {job['name']}: quota exceeds remaining run time")
         if step == "section":
             advance_section(job, "quota")
