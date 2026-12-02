@@ -97,6 +97,7 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
     attributable = set(job.get("records", []))
     scored = []
+    structured_keys = set()
     for row in rows:
         folded = row.content.casefold()
         identity = disease_match([row.content], dictionary) if dictionary else any(t in folded for t in terms)
@@ -111,9 +112,10 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             if not legal and not explicit:
                 continue
         rank = authority(row, sections)
-        if str(row.id) in attributable or identity:
+        if str(row.id) in attributable:
             for score, at, size in structured_outcomes(row, sections):
                 scored.append((score + rank, str(row.id), at, size, row))
+                structured_keys.add((str(row.id), at, size))
         chunks = []
         for start in range(0, len(row.content), STRIDE):
             fragment = row.content[start:start + CHUNK]
@@ -145,7 +147,7 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     # Never let a weak protocol displace an actual posted result solely for diversity.
     chosen = first + rest
     if set(sections) & {"clinical", "safety"}:
-        structured = [e for e in ranked if e[0] >= 23 and structured_outcomes(e[-1], sections)]
+        structured = [e for e in ranked if e[1:4] in structured_keys]
         selected = []
         for entry in [*structured[:2], *chosen]:
             if entry[1:4] not in [x[1:4] for x in selected]:
