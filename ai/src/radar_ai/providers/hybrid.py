@@ -139,15 +139,15 @@ class HybridProvider:
 
     async def research(self, model, prompt):
         # The Search API avoids LLM token cost. Agent API is available for deeper search.
-        if self.s.perplexity_mode == "search":
+        if model == "perplexity:search":
             try:
                 payload = json.loads(prompt.split("\nINPUT DATA:\n", 1)[-1])
-                query = f"{payload['disease']} {payload['task']} {payload['period_start']} to {payload['period_end']}"
+                query = f"{payload['disease']} {payload['task']} {payload['period_start']} to {payload['period_end']} {' '.join(payload.get('countries', []))}"
             except (ValueError, KeyError, TypeError):
                 query = prompt
             data = await self.post(
                 "https://api.perplexity.ai/search", self.s.perplexity_api_key,
-                {"query": query[:1000], "max_results": 12}, "perplexity",
+                {"query": query[:1000], "max_results": 12, "max_tokens_per_page": 200}, "perplexity",
             )
             if not isinstance(data.get("results"), list):
                 raise AIError("MODEL_OUTPUT_INVALID", 502)
