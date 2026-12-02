@@ -28,6 +28,7 @@ from .links import (
     StudyCandidate,
     StudyDisease,
 )
+from .retrieval import EvidenceChunk
 from .monitoring import (
     Run,
     Snapshot,
@@ -50,6 +51,7 @@ __all__ = [
     "Dossier",
     "Event",
     "EventRecord",
+    "EvidenceChunk",
     "MarketScenario",
     "Patent",
     "Recommendation",
