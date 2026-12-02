@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "disease": "Congenital adrenal hyperplasia",
+      "source": "clinicaltrials",
+      "record": {
+        "external_id": "NCT00000001",
+        "url": "https://example.invalid/synthetic/NCT00000001",
+        "content": "Test candidate NCT00000001 actual source excerpt",
+        "published_at": "2024-01-02T00:00:00+00:00",
+        "updated_at": "2024-06-02T00:00:00+00:00",
+        "raw_payload": {
+          "protocolSection": {
+            "identificationModule": {
+              "nctId": "NCT00000001"
+            },
+            "conditionsModule": {
+              "conditions": [
+                "Congenital adrenal hyperplasia"
+              ]
+            },
+            "designModule": {
+              "studyType": "INTERVENTIONAL",
+              "phases": [
+                "PHASE1",
+                "PHASE2"
+              ],
+              "enrollmentInfo": {
+                "count": 10
+              }
+            },
+            "armsInterventionsModule": {
+              "armGroups": [
+                {
+                  "label": "E",
+                  "type": "EXPERIMENTAL"
+                },
+                {
+                  "label": "C",
+                  "type": "PLACEBO_COMPARATOR"
+                }
+              ],
+              "interventions": [
+                {
+                  "name": "Test candidate",
+                  "type": "DRUG",
+                  "armGroupLabels": [
+                    "E"
+                  ]
+                },
+                {
+                  "name": "Placebo",
+                  "type": "DRUG",
+                  "armGroupLabels": [
+                    "C"
+                  ]
+                }
+              ]
+            },
+            "statusModule": {
+              "overallStatus": "COMPLETED",
+              "studyFirstPostDateStruct": {
+                "date": "2024-01-02"
+              },
+              "resultsFirstPostDateStruct": {
+                "date": "2024-06-02"
+              }
+            },
+            "contactsLocationsModule": {
+              "locations": [
+                {
+                  "country": "United States"
+                }
+              ]
+            }
+          },
+          "resultsSection": {
+            "outcomeMeasuresModule": {
+              "outcomeMeasures": []
+            }
+          }
+        }
+      },
+      "events": [],
+      "public_for_ai": false,
+      "archive": {
+        "available_on": "2024-06-02",
+        "checked_on": "2026-12-01",
+        "reviewer": "SYNTHETIC TEST FIXTURE",
+        "archive_url": "https://example.invalid/synthetic-archive",
+        "method": "SYNTHETIC TEST ONLY; not actual historical evidence",
+        "sha256": "b49028c21d1989ce97ee64ca6b3012340d1a4c386f7bad0762fef8c59c9ce2c3"
+      }
+    },
+    {
+      "disease": "Congenital adrenal hyperplasia",
+      "source": "fda",
+      "record": {
+        "external_id": "SYNTHETIC-QA-2025",
+        "url": "https://example.invalid/synthetic/2025",
+        "content": "SYNTHETIC TEST ONLY: Test candidate approved on 2025-01-15 in US.",
+        "published_at": "2025-01-15T00:00:00Z"
+      },
+      "events": [
+        {
+          "candidate": "Test candidate",
+          "kind": "approved",
+          "country": "US",
+          "event_date": "2025-01-15",
+          "date_precision": "day",
+          "publication_date": "2025-01-15",
+          "summary": "SYNTHETIC test event",
+          "signal": "neutral",
+          "quote": "SYNTHETIC TEST ONLY: Test candidate approved on 2025-01-15 in US.",
+          "reviewer": "SYNTHETIC TEST FIXTURE"
+        }
+      ],
+      "public_for_ai": false,
+      "archive": {
+        "available_on": "2025-01-15",
+        "checked_on": "2026-12-01",
+        "reviewer": "SYNTHETIC TEST FIXTURE",
+        "archive_url": "https://example.invalid/synthetic-archive",
+        "method": "SYNTHETIC TEST ONLY; not actual historical evidence",
+        "sha256": "4fd910c2235a5a54ee663a9136ce9491c2ec00ca7b2d572c84f14eecfeac96c3"
+      }
+    }
+  ],
+  "cohorts": [
+    {
+      "key": "qa-synthetic-target",
+      "disease": "Congenital adrenal hyperplasia",
+      "available_on": "2024-01-01",
+      "responsible": "SYNTHETIC TEST FIXTURE",
+      "basis": "Only to exercise MarketService, not a medical population",
+      "cohort": {
+        "name": "SYNTHETIC TEST cohort",
+        "age_min": "18",
+        "criteria": {
+          "test_only": true
+        }
+      }
+    }
+  ]
+}

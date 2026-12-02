@@ -51,7 +51,7 @@ def test_openapi_contract(api):
         for method in data
         if method in methods
     }
-    assert len(operations) == 60
+    assert len(operations) == 61
     assert (PREFIX + "/snapshots/compare", "get") in operations
     assert (PREFIX + "/market/scenarios/{scenario_id}", "patch") in operations
     assert spec["paths"][PREFIX + "/runs"]["post"]["responses"]["202"]

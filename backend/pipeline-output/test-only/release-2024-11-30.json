@@ -1,0 +1,719 @@
+{
+  "metadata": {
+    "resource_type": "run",
+    "resource_id": "c263f57b-0091-4960-b813-11b11ac7dce0",
+    "export_schema": "1"
+  },
+  "data": {
+    "run": {
+      "id": "c263f57b-0091-4960-b813-11b11ac7dce0",
+      "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+      "snapshot_id": "ac6ffc90-ac37-4ce9-9a0a-e732d76e7797",
+      "period_start": "2024-01-01",
+      "period_end": "2024-11-30",
+      "as_of": "2024-11-30",
+      "status": "partial",
+      "created_at": "2026-12-02T02:36:56.834186+03:00",
+      "started_at": "2026-12-02T02:36:56.932046+03:00",
+      "finished_at": "2026-12-02T02:36:57.268570+03:00",
+      "owner_id": "866861be-58af-49a1-9d7a-c9fa35f938c5",
+      "parameters": {
+        "as_of": "2024-11-30",
+        "countries": [
+          "US",
+          "JP",
+          "CN"
+        ],
+        "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+        "period_end": "2024-11-30",
+        "source_ids": [
+          "9419a4af-5984-433f-8585-58cf2fceb4c1",
+          "071c58c8-92b8-48b5-9772-4e071fb10833"
+        ],
+        "event_kinds": [
+          "protocol_published",
+          "recruitment_started",
+          "first_human_data",
+          "target_study_started",
+          "interim_results",
+          "final_results",
+          "suspended",
+          "terminated",
+          "application_submitted",
+          "application_accepted",
+          "approved",
+          "indication_added",
+          "rejected",
+          "withdrawn",
+          "administrative_update"
+        ],
+        "snapshot_id": null,
+        "period_start": "2024-01-01",
+        "disease_dictionary": {
+          "id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+          "name": "Врождённая дисфункция коры надпочечников",
+          "aliases": [
+            {
+              "kind": "synonym",
+              "name": "адреногенитальный синдром",
+              "language": "ru",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "врождённая гиперплазия надпочечников",
+              "language": "ru",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "abbreviation",
+              "name": "ВДКН",
+              "language": "ru",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "abbreviation",
+              "name": "АГС",
+              "language": "ru",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "abbreviation",
+              "name": "CAH",
+              "language": "en",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "adrenogenital syndrome",
+              "language": "en",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "21-hydroxylase deficiency",
+              "language": "en",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "11-beta-hydroxylase deficiency",
+              "language": "en",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "abbreviation",
+              "name": "21-OHD",
+              "language": "en",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "先天性副腎過形成症",
+              "language": "ja",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "先天性副腎皮質過形成",
+              "language": "ja",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "先天性副腎皮質酵素欠損症",
+              "language": "ja",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "先天性肾上腺皮质增生症",
+              "language": "zh",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "synonym",
+              "name": "先天性肾上腺增生症",
+              "language": "zh",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            }
+          ],
+          "name_en": "Congenital adrenal hyperplasia",
+          "subtype": null,
+          "version": 1,
+          "checked_at": null,
+          "related_terms": [
+            {
+              "kind": "gene",
+              "name": "CYP21A2",
+              "language": "en",
+              "relation": "associated enzyme deficiency",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            },
+            {
+              "kind": "gene",
+              "name": "CYP11B1",
+              "language": "en",
+              "relation": "associated enzyme deficiency",
+              "verified": false,
+              "source_url": null,
+              "requires_review": true,
+              "source_record_id": null
+            }
+          ],
+          "search_queries": {
+            "cde": [
+              "先天性肾上腺皮质增生症",
+              "先天性肾上腺增生症"
+            ],
+            "jrct": [
+              "先天性副腎過形成症",
+              "先天性副腎皮質過形成",
+              "先天性副腎皮質酵素欠損症"
+            ],
+            "chictr": [
+              "先天性肾上腺皮质增生症",
+              "先天性肾上腺增生症"
+            ],
+            "pubmed": [
+              "\"Adrenal Hyperplasia, Congenital\"[MeSH Terms] OR \"congenital adrenal hyperplasia\"[Title/Abstract] OR \"21-hydroxylase deficiency\"[Title/Abstract] OR \"11-beta-hydroxylase deficiency\"[Title/Abstract] OR CYP21A2[Title/Abstract]"
+            ],
+            "clinicaltrials": [
+              "\"congenital adrenal hyperplasia\" OR \"21-hydroxylase deficiency\" OR \"21-OHD\" OR \"adrenogenital syndrome\" OR \"CYP21A2\" OR \"11-beta-hydroxylase deficiency\""
+            ]
+          }
+        }
+      },
+      "versions": {
+        "result_schema": "1",
+        "service_rules": "1",
+        "disease_dictionary": 1
+      },
+      "errors": [
+        {
+          "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+          "code": "SOURCE_COVERAGE_INCOMPLETE",
+          "message": "Only saved approved records were examined."
+        },
+        {
+          "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+          "code": "SOURCE_COVERAGE_INCOMPLETE",
+          "message": "Only saved approved records were examined."
+        }
+      ],
+      "statistics": {
+        "stage": "finished",
+        "event_count": 2,
+        "candidate_count": 1,
+        "elapsed_seconds": 0.187,
+        "pipeline_version": "radar-release-1",
+        "raw_record_count": 1,
+        "pipeline_ai_ledger": {},
+        "eligible_record_count": 1
+      },
+      "stage": null
+    },
+    "sources": [
+      {
+        "id": "3ea00515-7590-4537-8df1-d4f5caefa4ce",
+        "run_id": "c263f57b-0091-4960-b813-11b11ac7dce0",
+        "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+        "status": "unavailable",
+        "method": "api",
+        "started_at": "2026-12-02T02:36:57.156898+03:00",
+        "finished_at": "2026-12-02T02:36:57.156898+03:00",
+        "records_count": 0,
+        "error": "SOURCE_COVERAGE_INCOMPLETE",
+        "details": {
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "country": null,
+              "status": "not_checked",
+              "checked_at": null,
+              "records_count": null,
+              "error": null
+            }
+          ],
+          "method": "api",
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "adapter_key": "fda",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 0,
+          "archive_record_count": 0,
+          "eligible_record_count": 0
+        }
+      },
+      {
+        "id": "e082a069-26c2-4a83-98be-4be555910564",
+        "run_id": "c263f57b-0091-4960-b813-11b11ac7dce0",
+        "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+        "status": "partial",
+        "method": "api",
+        "started_at": "2026-12-02T02:36:57.144616+03:00",
+        "finished_at": "2026-12-02T02:36:57.144616+03:00",
+        "records_count": 1,
+        "error": "SOURCE_COVERAGE_INCOMPLETE",
+        "details": {
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "country": null,
+              "status": "found",
+              "checked_at": null,
+              "records_count": 1,
+              "error": null
+            }
+          ],
+          "method": "api",
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "adapter_key": "clinicaltrials",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 1,
+          "archive_record_count": 1,
+          "eligible_record_count": 1
+        }
+      }
+    ],
+    "result": {
+      "events": [
+        {
+          "id": "b6057e22-3589-5983-b58a-350410a2f7bb",
+          "kind": "protocol_published",
+          "signal": "unknown",
+          "country": "US",
+          "summary": "NCT00000001: studyFirstPostDateStruct=2024-01-02; registry publication, not evidence of clinical success.",
+          "evidence": [
+            {
+              "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+              "url": "https://example.invalid/synthetic/NCT00000001",
+              "title": null,
+              "publisher": null,
+              "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+              "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+              "updated_at": "2024-06-02T03:00:00+03:00",
+              "external_id": "NCT00000001",
+              "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+              "published_at": "2024-01-02T03:00:00+03:00",
+              "date_precision": {}
+            }
+          ],
+          "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+          "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+          "event_date": "2024-01-02",
+          "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+          "date_precision": "day",
+          "publication_date": "2024-01-02",
+          "boundary_uncertain": false
+        },
+        {
+          "id": "f84b7a8b-e951-511e-844e-824179c062f1",
+          "kind": "final_results",
+          "signal": "unknown",
+          "country": "US",
+          "summary": "NCT00000001: resultsFirstPostDateStruct=2024-06-02; registry publication, not evidence of clinical success.",
+          "evidence": [
+            {
+              "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+              "url": "https://example.invalid/synthetic/NCT00000001",
+              "title": null,
+              "publisher": null,
+              "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+              "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+              "updated_at": "2024-06-02T03:00:00+03:00",
+              "external_id": "NCT00000001",
+              "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+              "published_at": "2024-01-02T03:00:00+03:00",
+              "date_precision": {}
+            }
+          ],
+          "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+          "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+          "event_date": "2024-06-02",
+          "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+          "date_precision": "day",
+          "publication_date": "2024-06-02",
+          "boundary_uncertain": false
+        }
+      ],
+      "cohorts": [
+        {
+          "id": "29a27c57-abd4-5445-82dc-eb5898cb875c",
+          "kind": "study",
+          "name": "NCT00000001 study population",
+          "age_max": null,
+          "age_min": null,
+          "criteria": {
+            "eligibility": {},
+            "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+          },
+          "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+          "biomarkers": null,
+          "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+          "disease_form": null,
+          "prior_therapy": null
+        },
+        {
+          "id": "a438bb1a-8a51-51f9-8cd5-89a84728d1ff",
+          "kind": "russian_target",
+          "name": "SYNTHETIC TEST cohort",
+          "age_max": null,
+          "age_min": "18",
+          "criteria": {
+            "basis": "Only to exercise MarketService, not a medical population",
+            "status": "assumption",
+            "test_only": true,
+            "responsible": "SYNTHETIC TEST FIXTURE"
+          },
+          "study_id": null,
+          "biomarkers": null,
+          "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+          "disease_form": null,
+          "prior_therapy": null
+        }
+      ],
+      "patents": [],
+      "studies": [
+        {
+          "id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+          "phase": "PHASE1/PHASE2",
+          "design": {
+            "arms": [],
+            "masking": null,
+            "endpoints": [],
+            "study_type": "INTERVENTIONAL",
+            "interventions": [],
+            "randomization": null,
+            "registry_arms": [
+              {
+                "type": "EXPERIMENTAL",
+                "label": "E"
+              },
+              {
+                "type": "PLACEBO_COMPARATOR",
+                "label": "C"
+              }
+            ],
+            "date_precision": null,
+            "registry_dates": {
+              "studyFirstPostDateStruct": {
+                "date": "2024-01-02"
+              },
+              "resultsFirstPostDateStruct": {
+                "date": "2024-06-02"
+              }
+            },
+            "enrollment_type": null,
+            "registry_design": {
+              "phases": [
+                "PHASE1",
+                "PHASE2"
+              ],
+              "studyType": "INTERVENTIONAL",
+              "enrollmentInfo": {
+                "count": 10
+              }
+            },
+            "status_conflict": null,
+            "registry_outcomes": {},
+            "status_observations": [],
+            "completion_date_type": null,
+            "registry_eligibility": {},
+            "role_requires_review": true
+          },
+          "status": "COMPLETED",
+          "sponsor": null,
+          "countries": [
+            "US"
+          ],
+          "candidates": [
+            {
+              "role": "investigational",
+              "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f"
+            }
+          ],
+          "enrollment": 10,
+          "phase_tags": [
+            "I",
+            "II"
+          ],
+          "start_date": null,
+          "disease_ids": [
+            "06db5b65-d493-4512-81dc-7b305a194ca5"
+          ],
+          "identifiers": [
+            {
+              "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+              "external_id": "NCT00000001",
+              "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+            }
+          ],
+          "completion_date": null,
+          "protocol_number": null
+        }
+      ],
+      "coverage": [
+        {
+          "method": "api",
+          "status": "partial",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "found",
+              "records_count": 1
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+          "adapter_key": "clinicaltrials",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 1,
+          "archive_record_count": 1,
+          "eligible_record_count": 1
+        },
+        {
+          "method": "api",
+          "status": "unavailable",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "not_checked",
+              "records_count": null
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+          "adapter_key": "fda",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 0,
+          "archive_record_count": 0,
+          "eligible_record_count": 0
+        }
+      ],
+      "ai_outputs": [],
+      "candidates": [
+        {
+          "id": "66b84496-e254-5d60-b272-881104b4c62f",
+          "name": "Test candidate",
+          "events": [
+            {
+              "id": "b6057e22-3589-5983-b58a-350410a2f7bb",
+              "kind": "protocol_published",
+              "signal": "unknown",
+              "country": "US",
+              "summary": "NCT00000001: studyFirstPostDateStruct=2024-01-02; registry publication, not evidence of clinical success.",
+              "evidence": [
+                {
+                  "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+                  "url": "https://example.invalid/synthetic/NCT00000001",
+                  "title": null,
+                  "publisher": null,
+                  "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+                  "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+                  "updated_at": "2024-06-02T03:00:00+03:00",
+                  "external_id": "NCT00000001",
+                  "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+                  "published_at": "2024-01-02T03:00:00+03:00",
+                  "date_precision": {}
+                }
+              ],
+              "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+              "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+              "event_date": "2024-01-02",
+              "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+              "date_precision": "day",
+              "publication_date": "2024-01-02",
+              "boundary_uncertain": false
+            },
+            {
+              "id": "f84b7a8b-e951-511e-844e-824179c062f1",
+              "kind": "final_results",
+              "signal": "unknown",
+              "country": "US",
+              "summary": "NCT00000001: resultsFirstPostDateStruct=2024-06-02; registry publication, not evidence of clinical success.",
+              "evidence": [
+                {
+                  "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+                  "url": "https://example.invalid/synthetic/NCT00000001",
+                  "title": null,
+                  "publisher": null,
+                  "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+                  "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+                  "updated_at": "2024-06-02T03:00:00+03:00",
+                  "external_id": "NCT00000001",
+                  "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+                  "published_at": "2024-01-02T03:00:00+03:00",
+                  "date_precision": {}
+                }
+              ],
+              "study_id": "cd8018d6-000d-50e9-86e3-ce2a9eaf1974",
+              "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+              "event_date": "2024-06-02",
+              "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+              "date_precision": "day",
+              "publication_date": "2024-06-02",
+              "boundary_uncertain": false
+            }
+          ],
+          "phases": [
+            "PHASE1/PHASE2"
+          ],
+          "aliases": [
+            {
+              "kind": "synonym",
+              "alias": "Test candidate",
+              "language": null
+            }
+          ],
+          "targets": null,
+          "evidence": [
+            {
+              "id": "c28c9912-537b-4d46-aab9-cba991c7a8a8",
+              "url": "https://example.invalid/synthetic/NCT00000001",
+              "title": null,
+              "publisher": null,
+              "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+              "fetched_at": "2026-12-02T02:36:57.091352+03:00",
+              "updated_at": "2024-06-02T03:00:00+03:00",
+              "external_id": "NCT00000001",
+              "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+              "published_at": "2024-01-02T03:00:00+03:00",
+              "date_precision": {}
+            }
+          ],
+          "products": [],
+          "study_ids": [
+            "cd8018d6-000d-50e9-86e3-ce2a9eaf1974"
+          ],
+          "developers": null,
+          "technology": null,
+          "disease_ids": [
+            "06db5b65-d493-4512-81dc-7b305a194ca5"
+          ],
+          "event_count": 2,
+          "product_type": "unknown",
+          "latest_event_date": "2024-06-02",
+          "mechanism_of_action": null,
+          "classification_codes": []
+        }
+      ],
+      "record_ids": [
+        "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+      ],
+      "limitations": [
+        "Reconstruction from operator-attested versioned records; archive attestations are not independent automated verification",
+        "Research observations remain drafts; clinical/market/legal conclusions require expert verification",
+        "clinicaltrials: saved evidence only; source coverage incomplete",
+        "fda: saved evidence only; source coverage incomplete"
+      ],
+      "alternatives": [],
+      "study_results": [],
+      "archive_proofs": [
+        {
+          "method": "SYNTHETIC TEST ONLY; not actual historical evidence",
+          "sha256": "b49028c21d1989ce97ee64ca6b3012340d1a4c386f7bad0762fef8c59c9ce2c3",
+          "reviewer": "SYNTHETIC TEST FIXTURE",
+          "checked_on": "2026-12-01",
+          "archive_url": "https://example.invalid/synthetic-archive",
+          "available_on": "2024-06-02",
+          "content_hash": "abfa92a2091e0c4d018e36ef8314c7ee3dcbe66d64d51e7eac87b7064ad32ded",
+          "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+        }
+      ],
+      "pipeline_version": "radar-release-1",
+      "event_observations": [
+        {
+          "items": [
+            {
+              "phase": "PHASE1/PHASE2",
+              "quote": null,
+              "scope": "registry",
+              "signal": "unknown",
+              "summary": "NCT00000001: studyFirstPostDateStruct=2024-01-02; registry publication, not evidence of clinical success.",
+              "phase_scope": "early",
+              "requires_review": true,
+              "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+            }
+          ],
+          "event_id": "b6057e22-3589-5983-b58a-350410a2f7bb"
+        },
+        {
+          "items": [
+            {
+              "phase": "PHASE1/PHASE2",
+              "quote": null,
+              "scope": "registry",
+              "signal": "unknown",
+              "summary": "NCT00000001: resultsFirstPostDateStruct=2024-06-02; registry publication, not evidence of clinical success.",
+              "phase_scope": "early",
+              "requires_review": true,
+              "source_record_id": "c28c9912-537b-4d46-aab9-cba991c7a8a8"
+            }
+          ],
+          "event_id": "f84b7a8b-e951-511e-844e-824179c062f1"
+        }
+      ],
+      "duplicate_proposals": [],
+      "candidate_assessments": [
+        {
+          "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+          "patent_status": "needs_review",
+          "verification_status": "unverified"
+        }
+      ]
+    }
+  }
+}

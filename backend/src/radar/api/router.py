@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from radar.api import health
 from radar.api.routers import (
     alternatives,
+    analysis_import,
     auth,
     candidates,
     claims,
@@ -65,3 +66,4 @@ for resource in (
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(permissions.router)
+api_router.include_router(analysis_import.router)

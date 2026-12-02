@@ -1,0 +1,380 @@
+{
+  "low": {
+    "population": 1000,
+    "eligibility_share": "0.60",
+    "access_share": "1",
+    "uptake_share": "0.10",
+    "monthly_dropout_share": "0",
+    "launch_year": 2025,
+    "launch_month": 1,
+    "daily_dose": "6",
+    "package_amount": "365",
+    "dose_unit": "synthetic unit",
+    "net_price": "40000",
+    "currency": "RUB",
+    "monthly_new_patients": [
+      60,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "parameter_evidence": {
+      "population": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients",
+        "denominator": null
+      },
+      "eligibility_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "access_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "uptake_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "monthly_dropout_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction per month",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "launch_year": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "year",
+        "denominator": null
+      },
+      "launch_month": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "month",
+        "denominator": null
+      },
+      "daily_dose": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per day",
+        "denominator": null
+      },
+      "package_amount": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per pack",
+        "denominator": null
+      },
+      "dose_unit": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit",
+        "denominator": null
+      },
+      "net_price": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "RUB per pack",
+        "denominator": null
+      },
+      "monthly_new_patients": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients per month",
+        "denominator": null
+      }
+    }
+  },
+  "base": {
+    "population": 1000,
+    "eligibility_share": "0.60",
+    "access_share": "1",
+    "uptake_share": "0.20",
+    "monthly_dropout_share": "0",
+    "launch_year": 2025,
+    "launch_month": 1,
+    "daily_dose": "6",
+    "package_amount": "365",
+    "dose_unit": "synthetic unit",
+    "net_price": "40000",
+    "currency": "RUB",
+    "monthly_new_patients": [
+      120,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "parameter_evidence": {
+      "population": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients",
+        "denominator": null
+      },
+      "eligibility_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "access_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "uptake_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "monthly_dropout_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction per month",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "launch_year": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "year",
+        "denominator": null
+      },
+      "launch_month": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "month",
+        "denominator": null
+      },
+      "daily_dose": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per day",
+        "denominator": null
+      },
+      "package_amount": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per pack",
+        "denominator": null
+      },
+      "dose_unit": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit",
+        "denominator": null
+      },
+      "net_price": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "RUB per pack",
+        "denominator": null
+      },
+      "monthly_new_patients": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients per month",
+        "denominator": null
+      }
+    }
+  },
+  "high": {
+    "population": 1000,
+    "eligibility_share": "0.60",
+    "access_share": "1",
+    "uptake_share": "0.30",
+    "monthly_dropout_share": "0",
+    "launch_year": 2025,
+    "launch_month": 1,
+    "daily_dose": "6",
+    "package_amount": "365",
+    "dose_unit": "synthetic unit",
+    "net_price": "40000",
+    "currency": "RUB",
+    "monthly_new_patients": [
+      180,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "parameter_evidence": {
+      "population": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients",
+        "denominator": null
+      },
+      "eligibility_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "access_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "uptake_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "monthly_dropout_share": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "fraction per month",
+        "denominator": "population at preceding stage or patients in treatment"
+      },
+      "launch_year": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "year",
+        "denominator": null
+      },
+      "launch_month": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "month",
+        "denominator": null
+      },
+      "daily_dose": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per day",
+        "denominator": null
+      },
+      "package_amount": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit per pack",
+        "denominator": null
+      },
+      "dose_unit": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "synthetic unit",
+        "denominator": null
+      },
+      "net_price": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "RUB per pack",
+        "denominator": null
+      },
+      "monthly_new_patients": {
+        "assumption": "SYNTHETIC TEST ONLY: illustrative slide, not Russian market estimates",
+        "date": "2024-01-01",
+        "range": null,
+        "responsible": "test fixture",
+        "unit": "patients per month",
+        "denominator": null
+      }
+    }
+  }
+}

@@ -8034,6 +8034,124 @@
           }
         }
       }
+    },
+    "/api/v1/runs/{run_id}/analysis": {
+      "post": {
+        "tags": [
+          "Analysis"
+        ],
+        "summary": "Import Analysis",
+        "operationId": "import_analysis_api_v1_runs__run_id__analysis_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisImport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisImportResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or version conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8124,6 +8242,121 @@
           "name"
         ],
         "title": "AlternativeRead"
+      },
+      "AnalysisImport": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "candidate_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Candidate Id"
+          },
+          "cohort_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cohort Id"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimCreate"
+            },
+            "type": "array",
+            "maxItems": 150,
+            "title": "Claims"
+          },
+          "scenarios": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MarketInputs-Input"
+            },
+            "propertyNames": {
+              "enum": [
+                "low",
+                "base",
+                "high"
+              ]
+            },
+            "type": "object",
+            "title": "Scenarios"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecisionInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "candidate_id",
+          "reason"
+        ],
+        "title": "AnalysisImport"
+      },
+      "AnalysisImportResult": {
+        "properties": {
+          "dossier": {
+            "$ref": "#/components/schemas/DossierDetail"
+          },
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/ScenarioRead"
+            },
+            "type": "array",
+            "title": "Scenarios"
+          },
+          "recommendation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecommendationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dossier",
+          "scenarios",
+          "missing"
+        ],
+        "title": "AnalysisImportResult"
       },
       "Body_login_api_v1_auth_login_post": {
         "properties": {
@@ -8809,6 +9042,95 @@
           "name"
         ],
         "title": "CohortRead"
+      },
+      "DecisionInput": {
+        "properties": {
+          "clinical": {
+            "type": "string",
+            "enum": [
+              "positive_confirmed",
+              "negative",
+              "uncertain",
+              "unknown"
+            ],
+            "title": "Clinical"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "manufacturing_possible",
+              "licensing_possible",
+              "development_possible",
+              "restricted",
+              "unknown"
+            ],
+            "title": "Rights"
+          },
+          "technology": {
+            "type": "string",
+            "enum": [
+              "feasible",
+              "requires_transfer",
+              "infeasible",
+              "unknown"
+            ],
+            "title": "Technology"
+          },
+          "demand": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "uncertain",
+              "unknown"
+            ],
+            "title": "Demand"
+          },
+          "clinical_basis": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Clinical Basis"
+          },
+          "russian_demand": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "legal_basis": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "technology_basis": {
+            "$ref": "#/components/schemas/JsonValue"
+          },
+          "evidence_refs": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Evidence Refs"
+          },
+          "main_risk": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Main Risk"
+          },
+          "reconsider_if": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reconsider If"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "clinical",
+          "rights",
+          "technology",
+          "demand",
+          "clinical_basis",
+          "main_risk",
+          "reconsider_if"
+        ],
+        "title": "DecisionInput"
       },
       "DiseaseAlias": {
         "properties": {

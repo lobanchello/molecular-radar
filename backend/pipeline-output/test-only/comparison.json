@@ -1,0 +1,133 @@
+{
+  "from_run_id": "c263f57b-0091-4960-b813-11b11ac7dce0",
+  "to_run_id": "543e84a8-181e-4f80-8e3f-308891d2030c",
+  "added_events": [
+    {
+      "id": "9cb27c26-40cd-523c-92a3-f09e707fdf24",
+      "candidate_id": "66b84496-e254-5d60-b272-881104b4c62f",
+      "study_id": null,
+      "disease_id": "06db5b65-d493-4512-81dc-7b305a194ca5",
+      "kind": "approved",
+      "country": "US",
+      "event_date": "2025-01-15",
+      "date_precision": "day",
+      "publication_date": "2025-01-15",
+      "summary": "SYNTHETIC test event",
+      "signal": "neutral",
+      "evidence": [
+        {
+          "id": "fbdf8cbe-a04d-4838-b359-5b0ef2a6c7f8",
+          "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+          "external_id": "SYNTHETIC-QA-2025",
+          "url": "https://example.invalid/synthetic/2025",
+          "title": null,
+          "publisher": null,
+          "published_at": "2025-01-15T03:00:00+03:00",
+          "updated_at": null,
+          "fetched_at": "2026-12-02T02:36:57.108723+03:00",
+          "date_precision": {},
+          "content_hash": "e6af01ec8cb99907db3cd0a862f78888a857ca9ed75a999c1ca9754640cf0ee4"
+        }
+      ],
+      "boundary_uncertain": false
+    }
+  ],
+  "removed_events": [],
+  "changed_events": [],
+  "added_candidates": [],
+  "removed_candidates": [],
+  "coverage_changes": [
+    {
+      "before": [
+        {
+          "method": "api",
+          "status": "partial",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "found",
+              "records_count": 1
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+          "adapter_key": "clinicaltrials",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 1,
+          "archive_record_count": 1,
+          "eligible_record_count": 1
+        },
+        {
+          "method": "api",
+          "status": "unavailable",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "not_checked",
+              "records_count": null
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+          "adapter_key": "fda",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 0,
+          "archive_record_count": 0,
+          "eligible_record_count": 0
+        }
+      ],
+      "after": [
+        {
+          "method": "api",
+          "status": "partial",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "found",
+              "records_count": 1
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "9419a4af-5984-433f-8585-58cf2fceb4c1",
+          "adapter_key": "clinicaltrials",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 1,
+          "archive_record_count": 0,
+          "eligible_record_count": 1
+        },
+        {
+          "method": "api",
+          "status": "partial",
+          "queries": [
+            {
+              "query": "operator-approved saved records",
+              "status": "found",
+              "records_count": 1
+            }
+          ],
+          "warnings": [
+            "Saved records only; not exhaustive search"
+          ],
+          "source_id": "071c58c8-92b8-48b5-9772-4e071fb10833",
+          "adapter_key": "fda",
+          "collection_mode": "saved_manifest",
+          "raw_record_count": 1,
+          "archive_record_count": 0,
+          "eligible_record_count": 1
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Reconstruction from operator-attested versioned records; archive attestations are not independent automated verification",
+    "Research observations remain drafts; clinical/market/legal conclusions require expert verification",
+    "clinicaltrials: saved evidence only; source coverage incomplete",
+    "fda: saved evidence only; source coverage incomplete"
+  ]
+}

@@ -66,6 +66,17 @@ class Settings(BaseSettings):
     reconcile_batch_size: int = Field(default=100, ge=1, le=1000)
     pipeline_factory: str = ""
     queue_smoke_enabled: bool = False
+
+    # Production release pipeline. AI remains optional; the key stays in AI Service.
+    ai_service_url: str = "http://127.0.0.1:8001"
+    ai_service_token: SecretStr | None = Field(default=None, repr=False)
+    pipeline_manifest: str = ""
+    pipeline_offline: bool = False
+    pipeline_ncbi_email: str = ""
+    pipeline_record_limit: int = Field(default=250, ge=1, le=1000)
+    pipeline_source_requests: int = Field(default=100, ge=1, le=500)
+    pipeline_ai_document_limit: int = Field(default=12, ge=0, le=40)
+    pipeline_ai_timeout: float = Field(default=135, gt=0, le=180)
     metrics_host: str = "127.0.0.1"
     api_metrics_port: int = Field(default=9101, ge=0, le=65535)
     worker_metrics_port: int = Field(default=9102, ge=0, le=65535)
