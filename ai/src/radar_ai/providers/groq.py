@@ -1,11 +1,12 @@
 import asyncio
 import logging
 
-log = logging.getLogger("radar_ai")
 
 from radar_ai.core.errors import AIError
 from radar_ai.schemas.contracts import ToolCall, Usage
 from radar_ai.tools.definitions import external_toolset
+
+log = logging.getLogger("radar_ai")
 
 
 def usage_of(result):
@@ -61,6 +62,8 @@ class GroqProvider:
             log.warning("provider_http_error status=%s", status)
             if status == 429:
                 raise AIError("PROVIDER_RATE_LIMIT", 429, 60) from None
+            if status in {401, 403}:
+                raise AIError("PROVIDER_AUTH_FAILED", 403) from None
             if status >= 500:
                 raise AIError("PROVIDER_UNAVAILABLE", 503) from None
             raise AIError("PROVIDER_REJECTED", 502) from None
