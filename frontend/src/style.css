@@ -16,13 +16,17 @@
   --danger: #a12d39;
   --warning: #735305;
 }
-* { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #app { width:100%; min-width:0; margin:0; }
+body, #app { min-height:100vh; min-height:100dvh; }
+body { overflow-wrap:anywhere; }
+img, video, canvas { max-width:100%; height:auto; }
+svg { max-width:100%; }
 a { color: var(--accent-dark); text-underline-offset: 3px; }
 :focus-visible { outline: 3px solid #0b8b82; outline-offset: 3px; }
 .skip-link { position: absolute; top: 0; left: 1rem; z-index: 5; transform: translateY(-120%); padding: .65rem; background: var(--surface); }
 .skip-link:focus { transform: translateY(0); }
-.app-shell { display: grid; min-height: 100vh; grid-template-columns: 234px minmax(0, 1fr); }
+.app-shell { display: grid; min-height: 100vh; min-height:100dvh; grid-template-columns: 234px minmax(0, 1fr); }
 .sidebar { background: var(--nav); color: #e9f0f3; padding: 24px 14px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 22px; color: inherit; font-weight: 650; text-decoration: none; }
 .brand small { display: block; margin-top: 3px; font-size: .75rem; font-weight: 400; color: #b1c7d3; }
@@ -58,7 +62,7 @@ button.primary, a.primary { background: var(--accent); border-color: var(--accen
 button.primary:hover:not(:disabled), a.primary:hover { background: var(--accent-dark); }
 textarea { min-height: 76px; max-width: 100%; resize: vertical; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
-.table-wrap { overflow: auto; }
+.table-wrap { min-width:0; max-width:100%; overflow-x:auto; }
 table { width: 100%; border-collapse: collapse; font-size: .87rem; }
 th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { background: #edf2f5; color: #334d5b; font-weight: 600; }
@@ -94,11 +98,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eef4f6; paddi
 }
 
 /* Account and authentication use the existing radar design tokens. */
-.auth-layout { min-height:100vh; display:grid; place-content:center; gap:20px; padding:24px; }
+.auth-layout { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:20px; padding:clamp(12px,4vw,24px); }
+.auth-layout > * { width:100%; max-width:440px; min-width:0; flex-shrink:0; }
 .auth-brand { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--nav); }
 .auth-brand .brand-symbol { color:var(--accent); }
 .auth-brand small { flex-basis:100%; color:var(--muted); font-size:.8rem; }
-.auth-panel { width:min(440px,calc(100vw - 48px)); padding:clamp(20px,4vw,36px); margin:0; }
+.auth-panel { width:100%; max-width:440px; padding:clamp(16px,4vw,36px); margin:0; }
 .auth-kicker { color:var(--accent-dark); font-size:.78rem; font-weight:650; letter-spacing:.06em; text-transform:uppercase; margin:0 0 10px; }
 .auth-form { display:grid; gap:13px; margin:20px 0; }
 .auth-form label { display:grid; gap:5px; }
@@ -108,3 +113,36 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eef4f6; paddi
 .auth-notice { margin:12px auto; max-width:440px; }
 .account-profile { display:flex; flex-wrap:wrap; gap:20px; align-items:center; }
 .account-avatar { display:grid; place-items:center; width:64px; height:64px; border-radius:12px; background:var(--soft-accent); color:var(--accent-dark); font-size:1.35rem; font-weight:650; }
+
+/* Shared responsive constraints. */
+.app-shell, .sidebar, .workspace, main, .panel, .fields, .toolbar, .page-head,
+.auth-form, .auth-form label, .session-bar, .account-profile { min-width:0; }
+.fields > *, .toolbar > *, .page-head > *, .workspace-bar > *, .session-bar > *,
+.auth-form > *, .auth-form label > *, .account-profile > * { min-width:0; max-width:100%; }
+input:not([type=checkbox]):not([type=radio]), select, textarea, button, a.button { max-width:100%; }
+button, a.button { white-space:normal; overflow-wrap:anywhere; }
+fieldset { min-inline-size:0; max-width:100%; }
+legend { max-width:100%; overflow-wrap:anywhere; }
+.auth-form input, .auth-form select, .fields input:not([type=checkbox]):not([type=radio]),
+.fields select, .fields textarea { width:100%; }
+.auth-brand small, .sidebar nav span { min-width:0; overflow-wrap:anywhere; }
+.account-avatar { flex:none; }
+dialog { max-width:calc(100% - 24px); max-height:calc(100% - 24px); overflow:auto; }
+.mobile-nav-toggle { display:none; }
+@media (max-width:850px) {
+  .sidebar-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .sidebar-header .brand { min-width:0; padding-bottom:0; }
+  .mobile-nav-toggle { display:inline-flex; align-items:center; min-height:40px; flex:none; color:inherit; background:transparent; border-color:#78919f; }
+  .sidebar nav { display:none; margin-top:12px; }
+  .sidebar nav.is-open { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr)); gap:4px; }
+  .sidebar nav a { min-height:40px; padding:8px; }
+}
+@media (max-width:480px) {
+  main { padding:16px 12px 32px; }
+  .workspace-bar { padding:10px 12px; }
+  .panel { padding:12px; }
+  .auth-panel { padding:16px; }
+  .fields { grid-template-columns:minmax(0,1fr); }
+  .table-wrap table { min-width:480px; }
+  .auth-form input, .auth-form select, .fields input, .fields select, .fields textarea { font-size:1rem; }
+}
