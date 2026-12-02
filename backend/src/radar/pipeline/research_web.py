@@ -1,5 +1,7 @@
 """Browser search provides leads only. Fetch and store actual public documents."""
+import asyncio
 import hashlib
+import sys
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
@@ -26,10 +28,12 @@ HOSTS = {
 
 
 def domains_for(pairs):
-    return sorted({h for key, hosts in HOSTS.items() if key in pairs and pairs[key][2] for h in hosts})
+    return [hosts[0] for key, hosts in HOSTS.items() if key in pairs and pairs[key][2]]
 
 
 def approved_url(url, pairs):
+    if not isinstance(url, str) or len(url) > 2048:
+        return None
     try:
         p = urlsplit(url)
         if p.scheme != "https" or p.username or p.password or p.port not in (None, 443):
@@ -65,6 +69,32 @@ class PageText(HTMLParser):
         return "\n".join(self.parts)
 
 
+async def pdf_text(data):
+    # Isolate parsing of untrusted PDFs; bounded pages, address space, output and runtime.
+    script = """
+import io, sys, resource
+resource.setrlimit(resource.RLIMIT_AS, (512*1024*1024, 512*1024*1024))
+resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
+from pypdf import PdfReader
+reader = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+parts = []
+for i in range(min(len(reader.pages), 12)):
+    parts.append(reader.pages[i].extract_text() or '')
+sys.stdout.buffer.write(('\\n'.join(parts))[:120000].encode('utf-8'))
+"""
+    proc = await asyncio.create_subprocess_exec(sys.executable, "-c", script,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(bytes(data)), timeout=12)
+    except (TimeoutError, asyncio.CancelledError):
+        proc.kill()
+        await proc.wait()
+        raise
+    if proc.returncode:
+        raise ValueError("PDF extraction failed")
+    return out.decode("utf-8")
+
+
 async def retrieve(attempt, pairs, collected, urls):
     """No redirects, private addresses, arbitrary hosts, or model-authored evidence."""
     records = []
@@ -73,7 +103,7 @@ async def retrieve(attempt, pairs, collected, urls):
         return records, ["Live browser evidence denied for historical/replayed snapshot"]
     async with httpx.AsyncClient(timeout=httpx.Timeout(15, connect=5),
                                  trust_env=False, follow_redirects=False) as http:
-        for url in list(dict.fromkeys(urls))[:6]:
+        for url in list(dict.fromkeys(u for u in urls if isinstance(u, str)))[:6]:
             approved = approved_url(url, pairs)
             if not approved:
                 continue
@@ -85,8 +115,8 @@ async def retrieve(attempt, pairs, collected, urls):
                         notes.append(f"{key}: browser document HTTP {response.status_code}")
                         continue
                     content_type = response.headers.get("content-type", "").lower()
-                    if not any(t in content_type for t in ("text/html", "text/plain", "application/xhtml+xml")):
-                        notes.append(f"{key}: browser document format unsupported (PDF/other)")
+                    if not any(t in content_type for t in ("text/html", "text/plain", "application/xhtml+xml", "application/pdf")):
+                        notes.append(f"{key}: browser document format unsupported")
                         continue
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -96,7 +126,7 @@ async def retrieve(attempt, pairs, collected, urls):
                     if len(data) > 2_000_000:
                         notes.append(f"{key}: browser document size limit reached")
                         continue
-                    text = data.decode(response.encoding or "utf-8", errors="replace")
+                    text = await pdf_text(data) if "application/pdf" in content_type else data.decode(response.encoding or "utf-8", errors="replace")
                 if "html" in content_type:
                     parser = PageText()
                     parser.feed(text)
@@ -111,7 +141,7 @@ async def retrieve(attempt, pairs, collected, urls):
                                  "publication_date": "unknown"},
                     date_precision={"published_at": "unknown"})
                 page = await _store(attempt, sid, (raw,))
-            except (httpx.HTTPError, ValueError, UnicodeError, LookupError):
+            except (httpx.HTTPError, ValueError, UnicodeError, LookupError, TimeoutError, OSError):
                 notes.append(f"{key}: browser document retrieval failed")
                 continue
             collected.all_record_ids.update(page.record_ids)
@@ -129,6 +159,8 @@ async def retrieve(attempt, pairs, collected, urls):
                             collection_mode="browser_verified_fetch")
             warnings = ["Targeted browser search; coverage not exhaustive; document publication date not established"]
             coverage["warnings"] = warnings
+            collected.limitations = [x for x in collected.limitations if not x.startswith(key + ":")]
+            collected.limitations.append(key + ": targeted browser evidence only; coverage incomplete")
             collected.errors = [x for x in collected.errors if x.get("source_id") != str(sid)]
             collected.errors.append({"source_id": str(sid), "code": "SOURCE_COVERAGE_INCOMPLETE",
                                      "message": warnings[0]})
