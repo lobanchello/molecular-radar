@@ -24,4 +24,5 @@ defineProps<{ value: unknown }>()
 .value-list dt {color:var(--muted,#536976);font-size:.86rem;}
 .value-list dd {margin:0;overflow-wrap:anywhere;}
 .value-items {margin:0;padding-left:1.2rem;display:grid;gap:.4rem;}
+@media (max-width:480px) { .value-list { grid-template-columns:minmax(0,1fr); } .value-list dd { margin-bottom:.4rem; } }
 </style>
