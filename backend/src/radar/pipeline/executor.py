@@ -38,6 +38,7 @@ from radar.pipeline.logic import (
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
 from radar.pipeline.russia_common import shared_russia_step
+from radar.market.parameter_resolver import cohort_proposal, proposed_dose_inputs
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.search_planner import plan_queries
 from radar.repositories.source_records import SourceRecordRepository
@@ -271,6 +272,9 @@ class RadarPipelineExecutor:
 
     async def enrich(self, context, registry, pairs, out, names):
         # Enrich only actually discovered names, never the expected golden dataset.
+        # Trademark markers are display metadata, not distinct search terms.
+        names = list(dict.fromkeys(n.replace("®", "").replace("™", "").strip() for n in names if n.strip()))
+        names = [name for name in names if name]
         for key in ("fda", "pubchem"):
             if key not in pairs or not pairs[key][2] or not names:
                 continue
@@ -930,11 +934,14 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         shared = result.get("russia_disease_evidence") or {}
         common_observations = shared.get("observations", [])
-        if observations or common_observations or shared.get("assessment"):
+        cohort_draft = cohort_proposal(candidate, result) if not cohort else None
+        if observations or common_observations or shared.get("assessment") or cohort_draft:
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),
                 "market_observations": [*observations, *common_observations],
                 "disease_level_assessment": shared.get("assessment"),
+                "target_cohort_draft": cohort_draft,
+                "parameter_drafts": proposed_dose_inputs(observations),
             }
         if not russian:
             content["limitations"].append(
