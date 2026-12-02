@@ -9,7 +9,7 @@ import socket
 import sys
 from datetime import UTC, datetime
 from html.parser import HTMLParser
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import httpx
 from sqlalchemy import select
@@ -74,7 +74,7 @@ def approved_url(url, pairs):
 
 def regional_key(key):
     return key in RUSSIA_SOURCE_KEYS or (
-        key.startswith("web:") and key.endswith((".ru", ".su", ".xn--p1ai"))
+        key.startswith("web:") and key.endswith((".ru", ".su", ".xn--p1ai", ":eapo.org", ".eapo.org"))
     )
 
 
@@ -212,42 +212,52 @@ async def pinned_url(url):
 
 async def read_document(http, url):
     async with asyncio.timeout(20):
-        target, host = await pinned_url(url)
-        async with http.stream(
-            "GET",
-            target,
-            headers={
-                "Host": host,
-                "User-Agent": "MolecularRadar/1.0",
-                "Accept-Encoding": "identity",
-            },
-            extensions={"sni_hostname": host},
-        ) as response:
-            if response.status_code != 200:
-                raise ValueError(f"Document HTTP {response.status_code}")
-            encoding = response.headers.get("content-encoding", "identity").lower()
-            if encoding != "identity":
-                raise ValueError("Compressed document unsupported")
-            content_type = (
-                response.headers.get("content-type", "").split(";")[0].strip().lower()
-            )
-            if content_type not in {
-                "text/html",
-                "text/plain",
-                "application/xhtml+xml",
-                "application/pdf",
-            }:
-                raise ValueError("Document format unsupported")
-            data = bytearray()
-            async for chunk in response.aiter_raw():
-                if len(data) + len(chunk) > 2_000_000:
-                    raise ValueError("Document size limit reached")
-                data.extend(chunk)
-            text = (
-                await pdf_text(data)
-                if content_type == "application/pdf"
-                else data.decode(response.encoding or "utf-8", errors="replace")
-            )
+        for _ in range(3):
+            target, host = await pinned_url(url)
+            async with http.stream(
+                "GET",
+                target,
+                headers={
+                    "Host": host,
+                    "User-Agent": "MolecularRadar/1.0",
+                    "Accept-Encoding": "identity",
+                },
+                extensions={"sni_hostname": host},
+            ) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    next_url = dynamic_url(urljoin(url, response.headers.get("location", "")))
+                    if not next_url or next_url[0].removeprefix("www.") != host.removeprefix("www.") or next_url[1] == url:
+                        raise ValueError("Unsafe document redirect")
+                    url = next_url[1]
+                    continue
+                if response.status_code != 200:
+                    raise ValueError(f"Document HTTP {response.status_code}")
+                encoding = response.headers.get("content-encoding", "identity").lower()
+                if encoding != "identity":
+                    raise ValueError("Compressed document unsupported")
+                content_type = (
+                    response.headers.get("content-type", "").split(";")[0].strip().lower()
+                )
+                if content_type not in {
+                    "text/html",
+                    "text/plain",
+                    "application/xhtml+xml",
+                    "application/pdf",
+                }:
+                    raise ValueError("Document format unsupported")
+                data = bytearray()
+                async for chunk in response.aiter_raw():
+                    if len(data) + len(chunk) > 2_000_000:
+                        raise ValueError("Document size limit reached")
+                    data.extend(chunk)
+                text = (
+                    await pdf_text(data)
+                    if content_type == "application/pdf"
+                    else data.decode(response.encoding or "utf-8", errors="replace")
+                )
+            break
+        else:
+            raise ValueError("Document redirect limit")
     if "html" in content_type:
         parser = PageText()
         parser.feed(text)
@@ -267,7 +277,7 @@ def api_identity(host, url):
 
 
 async def retrieve(attempt, pairs, collected, urls, *, registry=None):
-    """Fetch public search leads with pinned TLS, no redirects and no model-authored evidence."""
+    """Fetch public search leads with pinned TLS, bounded same-host redirects and no model-authored evidence."""
     records = []
     notes = []
     if attempt.run.as_of != datetime.now(UTC).date() or attempt.run.snapshot_id:
@@ -280,7 +290,32 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
         follow_redirects=False,
         limits=httpx.Limits(max_keepalive_connections=0),
     ) as http:
-        for url in list(dict.fromkeys(u for u in urls if isinstance(u, str)))[:10]:
+        leads = list(dict.fromkeys(u for u in urls if isinstance(u, str)))[:10]
+        semaphore = asyncio.Semaphore(4)
+        host_locks = {}
+
+        async def prefetch(host, url):
+            async with host_locks.setdefault(host, asyncio.Lock()), semaphore:
+                try:
+                    return await read_document(http, url)
+                except (httpx.HTTPError, ValueError, UnicodeError, LookupError, TimeoutError, OSError) as exc:
+                    return exc
+
+        pending = {}
+        for lead in leads:
+            parsed = dynamic_url(lead)
+            if not parsed:
+                continue
+            host, url = parsed
+            if api_identity(host, url) and registry is not None:
+                continue
+            if url in collected.browser_cache or any(url in c.get("browser_urls", {}) for c in collected.coverage):
+                continue
+            if any(not pair[2] and (host in HOSTS.get(k, ()) or k == "web:" + host) for k, pair in pairs.items()):
+                continue
+            pending[url] = host
+        fetched = dict(zip(pending, await asyncio.gather(*(prefetch(host, url) for url, host in pending.items()))))
+        for url in leads:
             parsed = dynamic_url(url)
             if not parsed:
                 continue
@@ -321,7 +356,10 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                     raw = await registry.get(key).fetch(external_id)
                     text, original_hash = raw.content, None
                 else:
-                    text, original_hash = await read_document(http, url)
+                    item = fetched.get(url)
+                    if isinstance(item, Exception):
+                        raise item
+                    text, original_hash = item if item is not None else await read_document(http, url)
                 if len(text.strip()) < 100:
                     notes.append(f"{host}: no readable primary text")
                     collected.browser_cache[cache_key] = []
