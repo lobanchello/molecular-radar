@@ -115,6 +115,26 @@ class Engine:
             limitations=limitations,
         )
 
+    async def embeddings(self, req):
+        check_input(req)
+        model = self.s.qwen_embedding_model
+        texts = [req.task, *[item.text for item in req.evidence]]
+        estimate = max(1, sum((len(t.encode()) + 2) // 3 for t in texts))
+        self.budget.check_run(req.used, estimate)
+        if len("".join(texts).encode()) > self.s.ai_max_context_bytes:
+            raise AIError("CONTEXT_TOO_LARGE", 422)
+        async with self.sem:
+            reservation = await self.budget.reserve(model, estimate)
+            try:
+                vectors, usage = await self.provider.embeddings(model, texts)
+                await self.budget.reconcile(reservation, usage.tokens)
+                CALLS.labels(model, "ok").inc()
+                TOKENS.labels(model, "input").inc(usage.input_tokens)
+            except Exception:
+                CALLS.labels(model, "error").inc()
+                raise
+        return self.reply(model, usage, status="completed", result={"vectors": vectors})
+
     async def structured(self, op, req):
         model = (
             self.s.ai_fast_model
