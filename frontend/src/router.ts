@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { canResearch, currentUser, demoMode, isAdmin } from './api/client'
+import { canResearch, currentUser, demoMode, isAdmin, restoreSession } from './api/client'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -28,7 +28,8 @@ export const router = createRouter({
   ],
 })
 
-router.beforeEach(to => {
+router.beforeEach(async to => {
+  await restoreSession()
   if (demoMode) {
     if (to.meta.public || to.meta.admin || to.path === '/account') return '/'
     return true
