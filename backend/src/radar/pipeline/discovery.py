@@ -217,7 +217,7 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
         delay = max(1, exc.retry_after or 60)
         remaining = (
             min(settings.job_retry_window_seconds, settings.pipeline_live_budget_seconds)
-            - (datetime.now(UTC) - run.created_at).total_seconds()
+            - (datetime.now(UTC) - (getattr(run, "started_at", None) or run.created_at)).total_seconds()
         )
         if delay <= settings.pipeline_max_quota_wait_seconds and remaining > delay + 15:
             if stage == "search":
