@@ -11,7 +11,7 @@ from pydantic import create_model
 
 from radar_ai.core.config import Settings
 from radar_ai.core.errors import AIError
-from radar_ai.providers.groq import GroqProvider
+from radar_ai.providers.hybrid import HybridProvider
 from radar_ai.schemas.contracts import (
     OUTPUTS,
     Reply,
@@ -25,9 +25,12 @@ from radar_ai.services.engine import Engine
 
 def create_app(settings=None, provider=None):
     s = settings or Settings()
-    if s.ai_provider != "groq" and provider is None:
-        raise ValueError("Unsupported AI provider")
-    active_provider = provider or GroqProvider(s)
+    if provider is None:
+        if s.ai_provider != "qwen-perplexity":
+            raise ValueError("Unsupported AI provider")
+        if not all(key and key.get_secret_value().strip() for key in (s.qwen_api_key, s.perplexity_api_key)):
+            raise ValueError("Qwen and Perplexity API keys are required")
+    active_provider = provider or HybridProvider(s)
     engine = Engine(s, active_provider)
 
     @asynccontextmanager
@@ -114,6 +117,7 @@ def create_app(settings=None, provider=None):
             "provider": s.ai_provider,
             "contract_version": "1",
             "models": [s.ai_primary_model, s.ai_fast_model],
+            "researcher": getattr(active_provider, "research_model", "injected"),
         }
 
     @app.get("/internal/v1/metrics", dependencies=auth, include_in_schema=False)
