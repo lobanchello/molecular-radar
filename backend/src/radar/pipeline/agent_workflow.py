@@ -25,6 +25,7 @@ from radar.pipeline.research_web import (
     retrieve,
 )
 from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, regional_task
 
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
@@ -386,26 +387,21 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                     "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
             job["step"] = "research"
         elif step == "research":
+            regions = job.setdefault("search_regions", [*context["countries"], "RU"])
             round_no = job.get("search_round", 0)
-            if round_no >= 2 or not browser_available(attempt, state):
+            if round_no >= len(regions) or not browser_available(attempt, state):
                 job["step"] = "rag"
             else:
-                russian = round_no == 1
+                region = regions[round_no]
                 dictionary = attempt.run.parameters["disease_dictionary"]
-                if russian:
-                    task = (f"{job['name'][:100]} {dictionary['name'][:120]} Россия: ГРЛС регистрация, клинические рекомендации, "
-                            "альтернативы, пациенты распространенность, закупки цена, патенты производство. Первоисточники.")
-                    domains = ["grls.rosminzdrav.ru", "cr.minzdrav.gov.ru", "rosstat.gov.ru", "zakupki.gov.ru", "fips.ru"]
-                else:
-                    task = (f"{job['name'][:120]}: primary trial results, safety, regulatory decisions, "
-                            "patents and production; US Japan China, official registry and developer documents.")
-                    domains = domains_for(pairs)[:BROWSER_DOMAIN_LIMIT]
+                task = regional_task(dictionary, region, job["name"])
+                domains = list(REGIONAL_DOMAINS[region])
                 answer = await ai.request("research/search", {
-                    "context": {**context, "countries": []} if russian else context,
-                    "domains": domains, "task": task[:500],
+                    "context": {**context, "countries": [] if region == "RU" else [region]},
+                    "domains": domains, "task": task, "mode": "search",
                 })
                 state["browser_searches"] = state.get("browser_searches", 0) + 1
-                state["outputs"].append({"role": "researcher", "region": "RU" if russian else "world",
+                state["outputs"].append({"role": "researcher", "region": region,
                                          "candidate": job["name"], "response": answer})
                 job["urls"] = (answer.get("result") or {}).get("urls", [])
                 job["search_round"] = round_no + 1
@@ -414,7 +410,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
-            job["step"] = "research" if job.get("search_round", 0) < 2 else "rag"
+            job["step"] = "research" if job.get("search_round", 0) < len(job.get("search_regions", [*context["countries"], "RU"])) else "rag"
         elif step == "rag":
             index = job.get("section_cursor", 0)
             if index >= len(ANALYSIS_TASKS):
@@ -501,7 +497,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                                 if isinstance(item, dict) and validate_refs(item.get("evidence"), corpus)
                                 and isinstance(item.get("value"), str)
                                 and re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", item["value"])
-                                and any(item["value"] in ref.get("quote", "") for ref in item["evidence"])
+                                and any(re.search(r"(?<![0-9])" + re.escape(item["value"]) + r"(?![0-9])", ref.get("quote", "")) for ref in item["evidence"])
                             ]
                     state["cursor"] = (idx + 1) % len(jobs)
                     await checkpoint(attempt, state, collected, stage="analyzing")
