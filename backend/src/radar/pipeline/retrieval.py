@@ -242,3 +242,35 @@ async def retrieve_corpus(attempt, ai, context, job, rows, molecules, sections):
         # fails. DurableAIClient has already recorded a dispatched request if applicable.
         log.warning("retrieval_fallback type=%s", type(exc).__name__)
         return fragments[:FINAL], "lexical_fallback", None
+
+def normalized_result_hints(job, rows, corpus, *, limit=220):
+    """Guide the model using the same normalized result parser as the frozen dossier.
+    Hints never replace quotations and are restricted to results in supplied evidence.
+    """
+    from radar.pipeline.persistence import raw_results
+
+    texts = {}
+    for fragment in corpus:
+        texts.setdefault(fragment["source_record_id"], []).append(fragment["text"])
+    hints = []
+    for row in rows:
+        rid = str(row.id)
+        if rid not in texts or rid not in set(job.get("records", [])):
+            continue
+        try:
+            observations = raw_results(row, row.id, row.id)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        for observation in observations:
+            if observation.value is None or observation.endpoint_type != "primary":
+                continue
+            measurement = observation.statistics.get("measurement") or {}
+            token = str(measurement.get("value", ""))
+            if not token or not any(json.dumps(token, ensure_ascii=False) in part for part in texts[rid]):
+                continue
+            hint = f"{row.external_id}: {observation.endpoint}, {observation.arm}, {token} {observation.unit or ''}, {observation.followup or ''}"
+            if len(hint) <= limit and hint not in hints:
+                hints.append(hint)
+            if len("; ".join(hints)) >= limit:
+                break
+    return "; ".join(hints)[:limit]
