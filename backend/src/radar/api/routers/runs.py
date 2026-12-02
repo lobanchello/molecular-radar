@@ -12,6 +12,8 @@ from radar.schemas.filters import RunFilters
 from radar.schemas.runs import (
     RunAccepted,
     RunCreate,
+    RunControl,
+    RunRepeat,
     RunDetail,
     RunSummary,
     SourceRunRead,
@@ -69,3 +71,21 @@ async def get_run_sources(
     run_id: UUID, service: RunServiceDep, *, current_user: CurrentUserDep
 ) -> list[SourceRunRead]:
     return await service.get_sources(run_id, current_user=current_user)
+
+
+@router.post("/{run_id}/control", response_model=RunDetail)
+async def control_run(run_id: UUID, payload: RunControl, service: RunServiceDep, *, current_user: CurrentUserDep):
+    return await service.control(run_id, payload.action, current_user=current_user)
+
+
+@router.post("/{run_id}/repeat", response_model=RunAccepted, status_code=202)
+async def repeat_run(run_id: UUID, payload: RunRepeat, service: RunServiceDep, *, current_user: CurrentUserDep):
+    trace_id = uuid4()
+    accepted = await service.repeat(run_id, payload.replay, current_user=current_user, trace_id=trace_id)
+    await enqueue(accepted.id, trace_id)
+    return accepted
+
+
+@router.delete("/{run_id}", status_code=204)
+async def delete_run(run_id: UUID, service: RunServiceDep, *, current_user: CurrentUserDep):
+    await service.delete_terminal(run_id, current_user=current_user)
