@@ -79,8 +79,12 @@ def strict_schema(output_type):
             if node.get("type") == "object" and "properties" in node:
                 node["additionalProperties"] = False
                 node["required"] = list(node["properties"])
-            for value in node.values():
-                walk(value)
+            for key, value in node.items():
+                if key in {"properties", "$defs", "definitions"}:
+                    for child in value.values():
+                        walk(child)
+                elif key in {"items", "anyOf", "allOf", "oneOf", "additionalProperties"}:
+                    walk(value)
         elif isinstance(node, list):
             for value in node:
                 walk(value)
