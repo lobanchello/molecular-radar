@@ -1,5 +1,6 @@
 """Candidate-oriented staged workflow; every network step is separately resumable."""
 
+import logging
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -25,9 +26,10 @@ from radar.pipeline.research_web import (
     domains_for,
     retrieve,
 )
-from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
+from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 
+log = logging.getLogger(__name__)
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
     "clinical",
@@ -176,12 +178,12 @@ def validate_analysis(answer, job, corpus):
 
 def supports_numbers(claim):
     """A numeric assertion needs the same number in its cited text."""
-    pattern = r"(?<!\w)[0-9]+(?:[.,][0-9]+)?(?!\w)"
+    pattern = r"(?<![\w.,])[-+−]?[0-9]+(?:[.,][0-9]+)?(?!\w|[.,][0-9])"
     statement = {
-        value.replace(",", ".") for value in re.findall(pattern, claim["statement"])
+        value.replace(",", ".").replace("−", "-").lstrip("+") for value in re.findall(pattern, claim["statement"])
     }
     evidence = {
-        value.replace(",", ".")
+        value.replace(",", ".").replace("−", "-").lstrip("+")
         for ref in claim.get("evidence", [])
         for value in re.findall(pattern, ref["quote"])
     }
@@ -268,6 +270,8 @@ async def checkpoint(attempt, state, collected, *, stage):
             "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in state["jobs"]},
             "regional_search_progress": {j["name"]: {"finished_searches": j.get("search_round", 0), "regions": j.get("search_regions", [])} for j in state["jobs"]},
             "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in state["jobs"]),
+            "russia_disease_observations": len(state.get("russia_common", {}).get("observations", [])),
+            "russia_disease_stage": state.get("russia_common", {}).get("step", "pending"),
         }
     )
 
@@ -275,8 +279,8 @@ async def checkpoint(attempt, state, collected, *, stage):
 # One Analyst, several independent, checkpointed tasks.
 ANALYSIS_TASKS = (
     ("global_clinical", ("clinical", "safety"), False),
-    ("russia_access", ("regulatory", "alternatives"), True),
     ("global_regulatory", ("regulatory",), False),
+    ("russia_access", ("regulatory", "alternatives"), True),
     ("russia_market", ("demand",), True),
     ("global_legal", ("patents", "technology"), False),
     ("russia_legal", ("patents", "technology"), True),
@@ -289,6 +293,32 @@ def empty_assessment(name):
         "proposed_action": "monitor", "main_risk": "Необходима экспертная проверка.",
         "conditions": [], "limitations": [],
     }
+
+
+def market_observations(answer, name, corpus, *, scope="candidate"):
+    value = answer.get("result") or {}
+    if not isinstance(value, dict) or canonical_text(value.get("candidate_name", "")) != canonical_text(name):
+        log.info("market_validation identity_mismatch=true limitations=%s", answer.get("limitations", []))
+        return []
+    kept = []
+    dropped = defaultdict(int)
+    for item in value.get("observations", []):
+        if not isinstance(item, dict) or not validate_refs(item.get("evidence"), corpus):
+            dropped["citation"] += 1
+            continue
+        token = item.get("value")
+        if not isinstance(token, str) or not re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", token):
+            dropped["numeric_shape"] += 1
+            continue
+        if not any(re.search(r"(?<![0-9.,])" + re.escape(token) + r"(?![0-9]|[.,][0-9])", ref.get("quote", "")) for ref in item["evidence"]):
+            dropped["numeric_quote"] += 1
+            continue
+        if scope == "disease" and (item.get("country") != "RU" or item.get("key") not in {"population", "prevalence", "incidence", "access_share", "eligibility_share", "price_reference"}):
+            dropped["scope"] += 1
+            continue
+        kept.append({**item, "review_status": "unverified", "observation_scope": scope})
+    log.info("market_validation scope=%s accepted=%d rejected=%s limitations=%s", scope, len(kept), dict(dropped), answer.get("limitations", []))
+    return kept
 
 
 def section_assessment(answer, job, corpus, sections):
@@ -306,6 +336,7 @@ def section_assessment(answer, job, corpus, sections):
             continue
         clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
     if not any(clean[s] for s in sections):
+        log.info("section_validation candidate=%s sections=%s received=%d limitations=%s", job["name"], sections, len(value.get("claims", [])), answer.get("limitations", []))
         return None
     clean["limitations"] = list(dict.fromkeys(value.get("limitations", [])))
     return clean
@@ -440,12 +471,13 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             corpus = job.get("packet", [])
             if job.get("section_retry"):
                 corpus = corpus[:1]
-            answer = await ai.analyze(
-                "candidate-section", context, corpus,
-                f"Candidate: {job['name'][:130]}. Market: {'Russia only' if russian else 'international only'}. "
-                f"Requested sections: {', '.join(sections)}. Return only evidence-based Russian claims. "
-                "No assumptions about missing registrations, patients or patent freedom.",
-            )
+            task = (f"Candidate: {job['name'][:120]}. Market: {'Russia only' if russian else 'international only'}. "
+                    f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence.")
+            if "clinical" in sections:
+                hints = normalized_result_hints(job, rows, corpus, limit=max(0, 460 - len(task)))
+                if hints:
+                    task += " Registry result hints (verify quotes): " + hints
+            answer = await ai.analyze("candidate-section", context, corpus, task[:500])
             state["outputs"].append({"role": "russia_analyst" if russian else "global_analyst",
                 "candidate": job["name"], "section": label, "response": answer})
             assessment = section_assessment(answer, job, corpus, sections)
@@ -456,10 +488,13 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 advance_section(job, "grounded" if covered else "partial")
                 if not covered:
                     state["notes"].append(f"AI {label} incomplete for {job['name']}: evidence gaps")
-            elif not job.get("section_retry"):
+            elif not job.get("section_retry") and any(
+                code in {"CONTEXT_BUDGET_EXCEEDED", "CONTEXT_TOO_LARGE"}
+                for code in answer.get("limitations", [])
+            ) and len(corpus) > 1:
                 job["section_retry"] = True
             else:
-                state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims")
+                state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims; limitations={answer.get('limitations', [])}")
                 advance_section(job, "invalid_or_insufficient")
         elif step == "gap_fetch":
             ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
@@ -477,7 +512,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 # One bounded economic extraction, no additional model call without evidence.
                 # Preserve raw observations separately; do not silently make them MarketInputs.
                 local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("demand",), limit=2)
-                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("demand", "regulatory"), limit=1)
+                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("demand", "regulatory", "clinical"), limit=1)
                 corpus = local + foreign
                 job["market_attempted"] = True
                 if corpus:
@@ -495,22 +530,14 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                         state["notes"].append("Economic extraction incomplete: provider or validation failure")
                     else:
                         state["outputs"].append({"role": "market_analyst", "candidate": job["name"], "response": answer})
-                        result = answer.get("result") or {}
-                        if canonical_text(result.get("candidate_name", "")) == canonical_text(job["name"]):
-                            job["market_observations"] = [
-                                {**item, "review_status": "unverified"}
-                                for item in result.get("observations", [])
-                                if isinstance(item, dict) and validate_refs(item.get("evidence"), corpus)
-                                and isinstance(item.get("value"), str)
-                                and re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", item["value"])
-                                and any(re.search(r"(?<![0-9])" + re.escape(item["value"]) + r"(?![0-9])", ref.get("quote", "")) for ref in item["evidence"])
-                            ]
+                        job["market_observations"] = market_observations(answer, job["name"], corpus)
                     state["cursor"] = (idx + 1) % len(jobs)
                     await checkpoint(attempt, state, collected, stage="analyzing")
                     raise StageDeferred(0)
             missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
                             if job.get("section_status", {}).get(label) != "grounded"), None)
-            if missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
+            from radar.core.config import settings
+            if settings.pipeline_gap_search and missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
                 job["gap_attempted"] = True
                 job["gap_index"] = missing
                 label, sections, russian = ANALYSIS_TASKS[missing]
@@ -547,8 +574,10 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     except RateLimitError as exc:
         from radar.core.config import settings
         delay = max(1, exc.retry_after or 60)
-        remaining = settings.job_retry_window_seconds - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
-        if delay + 180 < remaining:
+        remaining = min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds) - (datetime.now(UTC) - (getattr(attempt.run, "started_at", None) or attempt.run.created_at)).total_seconds()
+        log.info("quota_wait run=%s candidate=%s stage=%s retry_after=%.1f remaining=%.1f local=%s",
+                 attempt.run.id, job["name"], step, delay, remaining, getattr(exc, "local", False))
+        if delay <= settings.pipeline_max_quota_wait_seconds and delay + 15 < remaining:
             job["retry_at"] = datetime.now(UTC).timestamp() + delay
             state["cursor"] = (idx + 1) % len(jobs)
             await checkpoint(attempt, state, collected, stage="retry_wait")
@@ -579,10 +608,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             job["search_round"] = job.get("search_round", 0) + 1
             job["step"] = "research"
         elif step == "section":
-            if not job.get("section_retry"):
-                job["section_retry"] = True
-            else:
-                advance_section(job, "failed")
+            advance_section(job, "failed")
         elif step == "rag":
             advance_section(job, "failed")
         elif step == "gap_fetch":

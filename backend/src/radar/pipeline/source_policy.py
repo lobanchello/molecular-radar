@@ -31,7 +31,10 @@ def regional_terms(dictionary, region):
 
 
 def regional_task(dictionary, region, candidate=None):
-    return " ".join(v for v in (str(candidate or "")[:100], regional_terms(dictionary, region), TASKS[region]) if v)[:350]
+    task = TASKS[region]
+    if candidate and region == "RU":
+        task = "регистрация инструкция патент правообладатель производство"
+    return " ".join(v for v in (str(candidate or "")[:100], regional_terms(dictionary, region), task) if v)[:350]
 
 
 def domain_matches(host, domain):

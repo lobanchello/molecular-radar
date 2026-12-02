@@ -37,6 +37,8 @@ from radar.pipeline.logic import (
 )
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
+from radar.pipeline.russia_common import shared_russia_step
+from radar.market.parameter_resolver import cohort_proposal, proposed_dose_inputs
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.search_planner import plan_queries
 from radar.repositories.source_records import SourceRecordRepository
@@ -116,6 +118,7 @@ class RadarPipelineExecutor:
                 "radar-release-1",
                 "radar-release-1.1",
                 "radar-release-2",
+                "radar-release-3",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -269,6 +272,9 @@ class RadarPipelineExecutor:
 
     async def enrich(self, context, registry, pairs, out, names):
         # Enrich only actually discovered names, never the expected golden dataset.
+        # Trademark markers are display metadata, not distinct search terms.
+        names = list(dict.fromkeys(n.replace("®", "").replace("™", "").strip() for n in names if n.strip()))
+        names = [name for name in names if name]
         for key in ("fda", "pubchem"):
             if key not in pairs or not pairs[key][2] or not names:
                 continue
@@ -568,8 +574,8 @@ class RadarPipelineExecutor:
                 discovery = state.get("discovery")
                 stopped = (
                     context.statistics.get("control") == "stop_requested"
-                    or (datetime.now(UTC) - context.created_at).total_seconds() + 180
-                    >= settings.job_retry_window_seconds
+                    or (datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds() + 15
+                    >= min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds)
                 )
                 if stopped:
                     state["notes"].append(
@@ -598,6 +604,9 @@ class RadarPipelineExecutor:
                         self.attempt, state, collected, stage="researching"
                     )
                     raise StageDeferred(0)
+                if not stopped and browser_ready and state["jobs"] and state.get("russia_common", {}).get("step") != "done":
+                    async with DurableAIClient(self.attempt, settings.ai_service_url, ai_token, timeout=settings.pipeline_ai_timeout) as ai:
+                        await shared_russia_step(self.attempt, ai, state, collected, pairs, public_rows, registry=registry)
                 if any(j["step"] != "done" for j in state["jobs"]):
                     async with DurableAIClient(
                         self.attempt,
@@ -609,13 +618,19 @@ class RadarPipelineExecutor:
                         # without waiting for the reconciler after every successful call.
                         from radar.db.models import Run as ActiveRun
 
-                        batch_deadline = time.monotonic() + 15
-                        for _ in range(6):
+                        batch_deadline = time.monotonic() + 30
+                        for _ in range(12):
                             async with self.attempt.transaction() as session:
                                 active = await session.get(ActiveRun, context.id)
                                 stop_requested = active.statistics.get("control") in {"stop_requested", "pause_requested", "paused"}
                             if stop_requested:
                                 raise StageDeferred(0)
+                            if (datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds() + 15 >= settings.pipeline_live_budget_seconds:
+                                state["notes"].append("Live analysis time budget exhausted; remaining sections not evaluated")
+                                for job in state["jobs"]:
+                                    job["step"] = "done"
+                                await checkpoint(self.attempt, state, collected, stage="analyzing")
+                                break
                             try:
                                 await agent_step(
                                     self.attempt, ai, state, collected, pairs,
@@ -735,6 +750,7 @@ class RadarPipelineExecutor:
                     if j.get("russia")
                 },
                 market_observations={j["name"]: j["market_observations"] for j in (state or {}).get("jobs", []) if j.get("market_observations")},
+                russia_disease_evidence=(state or {}).get("russia_common", {}),
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -781,6 +797,10 @@ class RadarPipelineExecutor:
                 "agent_candidates_analyzed_russia": sum(
                     bool(j.get("russia")) for j in (state or {}).get("jobs", [])
                 ),
+                "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in (state or {}).get("jobs", [])},
+                "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in (state or {}).get("jobs", [])),
+                "russia_disease_observations": len((state or {}).get("russia_common", {}).get("observations", [])),
+                "russia_disease_stage": (state or {}).get("russia_common", {}).get("step", "not_evaluated"),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
                 "ai_diagnostics": list(dict.fromkeys(
@@ -916,10 +936,16 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         observations = next(
             (v for k, v in result.get("market_observations", {}).items() if canonical_text(k) in names), []
         )
-        if observations:
+        shared = result.get("russia_disease_evidence") or {}
+        common_observations = shared.get("observations", [])
+        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") == VERSION else None
+        if observations or common_observations or shared.get("assessment") or cohort_draft:
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),
-                "market_observations": observations,
+                "market_observations": [*observations, *common_observations],
+                "disease_level_assessment": shared.get("assessment"),
+                "target_cohort_draft": cohort_draft,
+                "parameter_drafts": proposed_dose_inputs(observations),
             }
         if not russian:
             content["limitations"].append(
@@ -978,6 +1004,9 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
 
         action = (analysis or {}).get("proposed_action") or "monitor"
+        # Conditional prioritization from an explicit negative event, not absence of evidence.
+        if result.get("pipeline_version") == VERSION and negative and action == "monitor":
+            action = "deprioritize"
         # Citation matching is insufficient for an actionable investment conclusion.
         if action in {"develop", "license", "manufacture"} and (
             not cohort

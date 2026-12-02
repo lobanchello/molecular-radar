@@ -10,7 +10,7 @@ from uuid import UUID, uuid5
 
 from radar.normalization.identifiers import canonical_text
 
-VERSION = "radar-release-3"
+VERSION = "radar-release-3.1"
 NAMESPACE = UUID("7db00e40-22e8-44b9-9ac4-1e1dc67237e5")
 COUNTRIES = {"United States": "US", "Japan": "JP", "China": "CN"}
 CLINICAL = {
@@ -297,6 +297,18 @@ def clinical_observations(row, dictionary, molecules):
         # I/II discovery; III/IV data remain in dossiers, not silently counted as early-phase signals.
         if not set(tags) & {"early_I", "I", "II"} or (all_countries and not countries):
             continue
+        if status.get("overallStatus") in {"TERMINATED", "SUSPENDED"}:
+            published, precision = parse_date(status.get("lastUpdatePostDateStruct", {}).get("date"))
+            reason = status.get("whyStopped") or "Причина не указана в записи."
+            if published:
+                events.append(EventObservation(
+                    str(row.id), candidate, "terminated" if status["overallStatus"] == "TERMINATED" else "suspended",
+                    countries[0] if len(countries) == len(all_countries) == 1 else None,
+                    None, "unknown", bounds(published, precision)[1],
+                    f"{row.external_id}: registry status={status['overallStatus']}; reason: {reason[:500]}. Actual stop date unknown.",
+                    "unknown", row.external_id, "registry", True,
+                    quote=reason if reason in row.content else None, aliases=[name, *aliases], phase=phase,
+                ))
         for field_name, kind in [
             ("studyFirstPostDateStruct", "protocol_published"),
             ("resultsFirstPostDateStruct", "final_results"),

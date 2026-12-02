@@ -133,6 +133,7 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
                     )
         outcome = output.status
     except StageDeferred as exc:
+        event("job_deferred", delay_seconds=round(exc.delay, 3), **fields)
         async with async_session_maker() as session, session.begin():
             outcome = await QueueRepository(session).defer_stage(run_id, claim.attempt_id, exc.delay)
     except asyncio.CancelledError:

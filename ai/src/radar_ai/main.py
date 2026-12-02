@@ -73,8 +73,8 @@ def create_app(settings=None, provider=None):
     @app.exception_handler(AIError)
     async def ai_error(request, exc):
         logging.getLogger("radar_ai").warning(
-            "ai_request_failed path=%s status=%s code=%s",
-            request.url.path, exc.status, exc.code,
+            "ai_request_failed path=%s status=%s code=%s retry_after=%s",
+            request.url.path, exc.status, exc.code, exc.retry_after,
         )
         headers = {}
         if exc.status == 401:

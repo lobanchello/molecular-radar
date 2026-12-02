@@ -10,7 +10,7 @@ from radar_ai.core.errors import AIError
 from radar_ai.core.security import decode_state, encode_state
 from radar_ai.prompts.manager import SYSTEM, VERSION, prompt_for
 from radar_ai.schemas.contracts import OUTPUTS, Reply, ToolCall, Usage
-from radar_ai.services.evidence import check_input, verify_output
+from radar_ai.services.evidence import check_input, filter_grounded
 from radar_ai.tools.definitions import validate_call
 
 CALLS = Counter("radar_ai_calls_total", "LLM calls", ["model", "outcome"])
@@ -44,9 +44,8 @@ class Engine:
         estimate = self.budget.estimate(prompt + SYSTEM, overhead)
         self.budget.check_run(req.used, estimate)
         async with self.sem:
-            model, reservation = await self.budget.reserve_any(
-                [model, self.s.ai_primary_model, self.s.ai_complex_model, self.s.ai_fast_model], estimate
-            )
+            models = [model, self.s.ai_primary_model, self.s.ai_complex_model, self.s.ai_fast_model]
+            model, reservation = await self.budget.reserve_any(models, estimate)
             try:
                 with LATENCY.labels(model).time():
                     result = await method(model, prompt, *args)
@@ -67,9 +66,14 @@ class Engine:
                 )
                 return (*result, model)
             except AIError as exc:
+                CALLS.labels(model, "error").inc()
+                log.warning("llm_failed model=%s code=%s status=%s retry_after=%s",
+                            model, exc.code, exc.status, exc.retry_after)
                 if exc.status == 429:
                     await self.budget.block(model, exc.retry_after or 60)
-                CALLS.labels(model, "error").inc()
+                    # Retry may use another compatible model, never the blocked one.
+                    delay = await self.budget.next_available_delay(models, estimate)
+                    raise AIError(exc.code, 429, delay) from None
                 raise
             except Exception:
                 CALLS.labels(model, "error").inc()
@@ -156,7 +160,7 @@ class Engine:
     async def structured(self, op, req):
         model = (
             self.s.ai_fast_model
-            if op in {"relevance", "extract"}
+            if op in {"relevance", "extract", "market_evidence"}
             else (self.s.ai_complex_model or self.s.ai_primary_model)
             if op == "recommendations" or (op == "candidate_section" and any(term in req.task.lower() for term in ("sections: patents", "sections: demand")))
             else self.s.ai_primary_model
@@ -189,10 +193,13 @@ class Engine:
                 )
             raise
         try:
-            verify_output(output, req)
+            output, dropped = filter_grounded(output, req)
         except AIError as exc:
             return self.reply(model, usage, status="partial", limitations=[exc.code])
         limits = list(output.limitations)
+        if dropped:
+            limits.append(f"UNGROUNDED_ITEMS_DROPPED:{dropped}")
+            log.info("evidence_items_dropped model=%s operation=%s count=%d", model, op, dropped)
         if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
             limits.append("RUN_BUDGET_EXHAUSTED")
         return self.reply(

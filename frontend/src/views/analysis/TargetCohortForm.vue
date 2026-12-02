@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { api, type Page } from '../../api/client'
 import type { Dossier, Schema } from './data'
 import { fieldIssues, message } from './data'
@@ -12,6 +12,35 @@ const form = reactive({
   disease_form: '', line_of_therapy: '', age_min: '', age_max: '', inclusion: '', exclusion: '',
   population: '', population_min: '', population_max: '', reason: '',
 })
+type CohortDraft = { name: string; study_label: string | null; source_record_id: string; eligibility_text: string; age_min: string | null; age_max: string | null }
+const proposal = computed<CohortDraft | undefined>(() => {
+  const value = props.dossier.content.russian_alternatives?.target_cohort_draft
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const draft = value as Record<string, unknown>
+  const { name, eligibility_text, source_record_id, study_label, age_min, age_max } = draft
+  if (typeof name !== 'string' || typeof eligibility_text !== 'string' || typeof source_record_id !== 'string') return undefined
+  const ageText = (age: unknown): string | null =>
+    typeof age === 'string' ? age : typeof age === 'number' && Number.isFinite(age) ? String(age) : null
+  return {
+    name, eligibility_text, source_record_id,
+    study_label: typeof study_label === 'string' ? study_label : null,
+    age_min: ageText(age_min),
+    age_max: ageText(age_max),
+  }
+})
+function applyProposal() {
+  const draft = proposal.value
+  if (!draft) return
+  form.name = draft.name
+  form.age_min = draft.age_min ?? ''
+  form.age_max = draft.age_max ?? ''
+  const parts = draft.eligibility_text.split(/Exclusion Criteria\s*:/i)
+  form.inclusion = (parts[0] ?? '').replace(/Inclusion Criteria\s*:/i, '').trim()
+  form.exclusion = (parts[1] ?? '').trim()
+  form.source_record_id = draft.source_record_id
+  form.assumption = 'Черновик из критериев исследования; применимость к популяции РФ требует экспертной проверки.'
+  form.reason = 'Экспертная проверка и адаптация предложенной когорты'
+}
 const busy = ref(false)
 const error = ref('')
 const issues = ref<ReturnType<typeof fieldIssues>>([])
@@ -62,6 +91,11 @@ async function save() {
   <form class="panel" @submit.prevent="save">
     <h2>Российская целевая когорта</h2>
     <p class="muted">Новая оценка сохраняется в досье. Исходный информационный срез сохраняется без изменений.</p>
+    <div v-if="proposal" class="notice">
+      <strong>Подготовлен черновик по {{ proposal.study_label || 'клиническому исследованию' }}</strong>
+      <p>Это критерии исследовательской популяции, а не утверждённые критерии российского рынка. Проверьте и адаптируйте их перед сохранением. Численность не выдумывается.</p>
+      <button type="button" @click="applyProposal">Заполнить черновик из исследования</button>
+    </div>
     <div class="fields">
       <label>Название когорты<input v-model="form.name" required><FieldIssue :issues="issues" path="name" /></label>
       <label>Подтип или форма заболевания<input v-model="form.disease_form"></label>
@@ -76,6 +110,7 @@ async function save() {
       <label>Верхняя граница, чел.<input v-model="form.population_max" type="number" min="0" step="1"><FieldIssue :issues="issues" path="population_max" /></label>
       <label>Источник из среза
         <select v-model="form.source_record_id"><option value="">Без ссылки</option>
+          <option v-if="form.source_record_id && !records.some(record => record.id === form.source_record_id)" :value="form.source_record_id">{{ form.source_record_id }} (источник черновика)</option>
           <option v-for="record in records" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option>
         </select>
       </label>

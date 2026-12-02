@@ -72,8 +72,37 @@ class BudgetManager:
                     raise
                 errors.append(exc)
         if errors:
-            raise min(errors, key=lambda e: e.retry_after or 60)
+            chosen = min(errors, key=lambda e: e.retry_after or 60)
+            delay = await self.next_available_delay(models, estimate)
+            raise AIError(chosen.code, 429, delay)
         raise AIError("NO_MODEL_CONFIGURED", 422)
+
+    async def next_available_delay(self, models, estimate):
+        """Read-only availability estimate; never reserve or bypass provider cooldown."""
+        async with self.lock:
+            now = time.monotonic()
+            waits = []
+            for model in dict.fromkeys(m for m in models if m):
+                q = [x for x in self.events[model] if now - x[0] < 86400]
+                wait = max(0, self.blocked_until.get(model, 0) - now)
+                for window, request_limit, token_limit in (
+                    (86400, self.s.ai_rpd, self.s.ai_tpd),
+                    (60, self.s.ai_rpm, self.s.ai_tpm),
+                ):
+                    entries = [x for x in q if now - x[0] < window]
+                    total = sum(x[1] for x in entries)
+                    count = len(entries)
+                    if estimate > token_limit:
+                        wait = max(wait, window)
+                        continue
+                    for timestamp, tokens in entries:
+                        if count < request_limit and total + estimate <= token_limit:
+                            break
+                        wait = max(wait, window - (now - timestamp))
+                        count -= 1
+                        total -= tokens
+                waits.append(wait)
+            return max(1, min(waits, default=60))
 
     async def block(self, model, delay):
         async with self.lock:

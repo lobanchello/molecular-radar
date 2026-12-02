@@ -113,7 +113,21 @@ class HybridProvider:
         except httpx.HTTPError:
             raise AIError("PROVIDER_UNAVAILABLE", 503) from None
         if r.status_code != 200:
-            log.warning("provider_http_error provider=%s status=%s", provider, r.status_code)
+            code = "unknown"
+            try:
+                error = r.json().get("error") or {}
+                raw_code = error.get("code") if isinstance(error, dict) else None
+                # Allow known machine codes only, not provider error messages or prompt content.
+                if raw_code in {"rate_limit_exceeded", "invalid_request_error",
+                                "json_validate_failed", "model_not_found",
+                                "model_decommissioned", "context_length_exceeded",
+                                "invalid_json_schema", "unsupported_value"}:
+                    code = raw_code
+            except (ValueError, AttributeError, TypeError):
+                pass
+            log.warning("provider_http_error provider=%s model=%s status=%s error_code=%s retry_after=%s",
+                        provider, payload.get("model", "-"), r.status_code, code,
+                        retry_delay(r.headers.get("Retry-After")) if r.status_code == 429 else None)
             if r.status_code == 429:
                 raise AIError("PROVIDER_RATE_LIMIT", 429, retry_delay(r.headers.get("Retry-After")))
             if provider == "tavily" and r.status_code in {402, 432, 433}:
@@ -197,7 +211,7 @@ class HybridProvider:
             d.lower().strip(".") for d in payload.get("domains", [])
             if isinstance(d, str) and d and "/" not in d and ":" not in d
         ][:20]
-        excluded = ["patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com"]
+        excluded = ["patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com", "scribd.com", "withpower.com", "trial.medpath.com"]
         supplied_domains = bool(payload.get("domains"))
         domains = [d for d in domains if not any(d == x or d.endswith("." + x) for x in excluded)]
         if supplied_domains and not domains:
