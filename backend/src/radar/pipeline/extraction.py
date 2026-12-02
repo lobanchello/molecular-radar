@@ -180,6 +180,10 @@ async def extract_rows(
         stop = False
         document_failed = False
         for retry in range(3):
+            if time.monotonic() + request_timeout >= deadline:
+                notes.append("AI soft time budget reached")
+                stop = True
+                break
             try:
                 answer = await ai.analyze(
                     "extract", ctx, corpus,
@@ -230,6 +234,7 @@ async def extract_rows(
             break
         if document_failed:
             failed_documents += 1
+            notes.append(f"AI extraction incomplete: document {row.external_id} skipped after errors")
             consecutive_failures += 1
             await attempt.update_progress({"stage": "analyzing", "ai_failed_documents": failed_documents})
             if consecutive_failures >= 5:
