@@ -125,7 +125,7 @@ function clear() {
   }
   apply()
 }
-async function exportRun(format: 'json' | 'xlsx') {
+async function exportRun(format: 'xlsx') {
   exportFeedback.value = ''
   exporting.value = true
   try {
@@ -146,7 +146,6 @@ async function exportRun(format: 'json' | 'xlsx') {
       <p v-if="run" class="muted">{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }} · Срез на {{ displayDate(run.as_of) }}<template v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</template></p>
     </div>
     <div class="toolbar">
-      <button type="button" :disabled="exporting" @click="exportRun('json')">Экспорт JSON</button>
       <button type="button" :disabled="exporting" @click="exportRun('xlsx')">Экспорт XLSX</button>
     </div>
   </header>
