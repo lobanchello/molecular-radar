@@ -248,7 +248,7 @@ async function submit() {
   finally { pending.value = false; submitMode.value = 'calculate' }
 }
 
-async function exportFile(format: 'json' | 'xlsx') {
+async function exportFile(format: 'xlsx') {
   if (!selected.value) return
   pending.value = true
   error.value = ''
@@ -289,7 +289,6 @@ const charts = computed(() => {
         </div>
         <div class="toolbar" v-if="selected">
           <span class="badge">Версия {{ selected.version }} · {{ dateLabel(selected.created_at) }}</span>
-          <button type="button" :disabled="pending" @click="exportFile('json')">Скачать JSON</button>
           <button type="button" :disabled="pending" @click="exportFile('xlsx')">Скачать Excel</button>
         </div>
         <p v-if="versionsLoading" class="muted" role="status">Загружаем версии…</p>
