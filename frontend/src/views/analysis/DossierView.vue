@@ -3,12 +3,13 @@ import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, download, type Page } from '../../api/client'
+import DossierClinical from './DossierClinical.vue'
 import EvidenceRecord from './EvidenceRecord.vue'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
 import RecommendationsPanel from './RecommendationsPanel.vue'
 import ValuePreview from './ValuePreview.vue'
-import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, parseObject, shortId, toJson, usePage,
+import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, parseObject, toJson, usePage,
   type Dossier, type DossierStatus, type Schema } from './data'
 
 const route = useRoute()
@@ -134,7 +135,7 @@ async function exportFile(format: 'json' | 'xlsx') {
   <div>
     <RouterLink class="muted" to="/dossiers">← Все досье</RouterLink>
     <header class="page-head">
-      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Версия {{ dossier.version }} · Срез {{ shortId(dossier.snapshot_id) }} · {{ dateLabel(dossier.created_at) }}</p></div>
+      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Версия {{ dossier.version }} · {{ dateLabel(dossier.created_at) }}</p></div>
       <span v-if="dossier" class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span>
     </header>
     <p v-if="pending" class="notice" role="status">Загружаем досье…</p>
@@ -144,8 +145,8 @@ async function exportFile(format: 'json' | 'xlsx') {
         <div class="toolbar">
           <RouterLink :to="`/dossiers/${id}/market`">Экономическая модель →</RouterLink>
           <RouterLink :to="`/dossiers/${id}/review`">Экспертная проверка →</RouterLink>
-          <a href="#dossier-recommendations">Рекомендации ↓</a>
-          <RouterLink :to="{ path: '/dossiers', query: { candidate_id: dossier.candidate_id, disease_id: dossier.disease_id, snapshot_id: dossier.snapshot_id } }">Версии досье</RouterLink>
+          <RouterLink :to="`/runs/${dossier.run_id}/results`">К выпуску радара</RouterLink>
+          <RouterLink :to="{ path: '/dossiers', query: { candidate_id: dossier.candidate_id, run_id: dossier.run_id } }">Версии досье</RouterLink>
         </div>
         <div class="toolbar">
           <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('content')">Редактировать</button>
@@ -182,14 +183,16 @@ async function exportFile(format: 'json' | 'xlsx') {
         </form>
       </section>
 
+      <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
       <div class="dossier-grid">
-        <section v-for="(label, key) in blockLabels" :key="key" class="panel">
+        <section v-for="(label, key) in blockLabels" :key="key" class="panel" :class="{ 'wide-block': key === 'passport' || key === 'clinical_evidence' }">
           <h2>{{ label }}</h2>
-          <ValuePreview :value="dossier.content[key]" />
+          <DossierClinical v-if="key === 'passport' || key === 'clinical_evidence'" :dossier="dossier" :section="key" />
+          <ValuePreview v-else :value="dossier.content[key]" />
         </section>
         <section class="panel">
           <h2>Ограничения доказательств</h2>
-          <ValuePreview :value="dossier.content.limitations" />
+          <details><summary>Показать ограничения ({{ dossier.content.limitations.length }})</summary><ul class="bounded-list"><li v-for="(item,index) in dossier.content.limitations" :key="index">{{ item }}</li></ul></details>
         </section>
         <section class="panel">
           <h2>Подтверждение утверждений</h2>
@@ -220,7 +223,6 @@ async function exportFile(format: 'json' | 'xlsx') {
         </table></div>
         <PageNav :offset="alternativeOffset" :limit="alternativeLimit" :total="alternativeTotal" :pending="alternativeLoading" @turn="alternatives.turn" />
       </section>
-      <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
     </template>
   </div>
 </template>
@@ -236,4 +238,8 @@ async function exportFile(format: 'json' | 'xlsx') {
 .edit-block textarea {font-family:monospace;}
 .claim-list {list-style:none;padding:0;margin:0;display:grid;gap:.7rem;}
 .claim-list li {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;}
+.dossier-grid > .panel {min-width:0;overflow-wrap:anywhere;}
+.wide-block {grid-column:1/-1;}
+.bounded-list {max-height:20rem;overflow:auto;overflow-wrap:anywhere;}
+.dossier-edit textarea {width:100%;min-width:0;max-width:100%;}
 </style>
