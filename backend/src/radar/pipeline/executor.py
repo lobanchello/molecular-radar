@@ -707,6 +707,7 @@ class RadarPipelineExecutor:
                     for j in (state or {}).get("jobs", [])
                     if j.get("russia")
                 },
+                market_observations={j["name"]: j["market_observations"] for j in (state or {}).get("jobs", []) if j.get("market_observations")},
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -885,6 +886,14 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
                         content["limitations"] + assessment.get("limitations", [])
                     )
                 )
+        observations = next(
+            (v for k, v in result.get("market_observations", {}).items() if canonical_text(k) in names), []
+        )
+        if observations:
+            content["russian_alternatives"] = {
+                **(content.get("russian_alternatives") or {}),
+                "market_observations": observations,
+            }
         if not russian:
             content["limitations"].append(
                 "Недостаточно сверенных российских источников для оценки регистрации, терапии и спроса."
