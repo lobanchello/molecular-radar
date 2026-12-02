@@ -69,7 +69,9 @@ async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
   const response = await raw(path, init)
   if (!response.ok) {
     const payload: ErrorPayload = await response.json().catch(() => ({}))
-    const message = response.status >= 500 ? genericError
+    const message = path === '/auth/register' && response.status === 409
+      ? 'Имя пользователя уже занято. Выберите другое.'
+      : response.status >= 500 ? genericError
       : path === '/auth/login' && (response.status === 401 || response.status === 403)
         ? 'Не удалось войти. Проверьте введённые данные.'
         : messages[response.status] ?? genericError
