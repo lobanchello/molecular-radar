@@ -23,7 +23,8 @@ export const router = createRouter({
     { path: '/dossiers/:dossierId/review', component: () => import('./views/analysis/ReviewView.vue') },
     { path: '/settings/diseases', component: () => import('./views/analysis/DiseasesView.vue') },
     { path: '/settings/sources', component: () => import('./views/analysis/SourcesView.vue') },
-    { path: '/:pathMatch(.*)*', component: () => import('./views/NotFoundView.vue') },
+    { path: '/forbidden', component: () => import('./views/NotFoundView.vue'), meta: { errorPage: 403 } },
+    { path: '/:pathMatch(.*)*', meta: { errorPage: 404 }, component: () => import('./views/NotFoundView.vue') },
   ],
 })
 
@@ -32,9 +33,10 @@ router.beforeEach(to => {
     if (to.meta.public || to.meta.admin || to.path === '/account') return '/'
     return true
   }
+  if (to.meta.errorPage === 404) return true
   if (to.meta.public) return currentUser.value ? '/account' : true
   if (!currentUser.value) return to.meta.admin ? '/admin/login' : '/login'
-  if (to.meta.admin && !isAdmin.value) return '/account'
-  if (to.meta.researcher && !canResearch.value) return '/account'
+  if (to.meta.admin && !isAdmin.value) return '/forbidden'
+  if (to.meta.researcher && !canResearch.value) return '/forbidden'
   return true
 })
