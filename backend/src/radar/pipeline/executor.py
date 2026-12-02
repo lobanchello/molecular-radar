@@ -543,6 +543,10 @@ class RadarPipelineExecutor:
             await snapshots.add_records(snap.id, [r.id for r in rows])
             row = await session.get(Run, context.id)
             row.versions = {**row.versions, "pipeline": VERSION}
+            reported_usage = [
+                (item.get("response") or item.get("agent") or {}).get("usage", {})
+                for item in self.outputs
+            ]
             stats = {
                 **row.statistics,
                 "stage": "finished",
@@ -557,6 +561,9 @@ class RadarPipelineExecutor:
                 "ai_input_count": ai_input_count,
                 "ai_diagnostics": [n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))],
                 "ai_responses_count": len(self.outputs),
+                "ai_reported_requests": sum(u.get("requests", 0) for u in reported_usage),
+                "ai_reported_input_tokens": sum(u.get("input_tokens", 0) for u in reported_usage),
+                "ai_reported_output_tokens": sum(u.get("output_tokens", 0) for u in reported_usage),
                 "ai_completed_count": sum(
                     item.get("response", {}).get("status") == "completed"
                     for item in self.outputs
