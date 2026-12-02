@@ -97,6 +97,7 @@ class AIClient:
         if path not in {
             "candidate-analysis",
             "candidate-section",
+            "market-evidence",
             "embeddings",
             "relevance",
             "extract",
