@@ -26,7 +26,7 @@ from radar.pipeline.research_web import (
     domains_for,
     retrieve,
 )
-from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
+from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 
 log = logging.getLogger(__name__)
@@ -471,12 +471,13 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             corpus = job.get("packet", [])
             if job.get("section_retry"):
                 corpus = corpus[:1]
-            answer = await ai.analyze(
-                "candidate-section", context, corpus,
-                f"Candidate: {job['name'][:130]}. Market: {'Russia only' if russian else 'international only'}. "
-                f"Requested sections: {', '.join(sections)}. Return only evidence-based Russian claims. "
-                "No assumptions about missing registrations, patients or patent freedom.",
-            )
+            task = (f"Candidate: {job['name'][:120]}. Market: {'Russia only' if russian else 'international only'}. "
+                    f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence.")
+            if "clinical" in sections:
+                hints = normalized_result_hints(job, rows, corpus, limit=max(0, 460 - len(task)))
+                if hints:
+                    task += " Registry result hints (verify quotes): " + hints
+            answer = await ai.analyze("candidate-section", context, corpus, task[:500])
             state["outputs"].append({"role": "russia_analyst" if russian else "global_analyst",
                 "candidate": job["name"], "section": label, "response": answer})
             assessment = section_assessment(answer, job, corpus, sections)
