@@ -259,6 +259,13 @@ OUTPUTS = {
 }
 
 
+class ResearchRequest(DTO):
+    context: Context
+    task: Short
+    domains: list[Short] = Field(min_length=1, max_length=20)
+    used: Usage = Field(default_factory=Usage)
+
+
 class ToolCall(DTO):
     id: Short
     name: ToolName
