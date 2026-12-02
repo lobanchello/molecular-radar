@@ -41,7 +41,7 @@ try {
     }
 }
 finally { $rng.Dispose() }
-foreach ($provider in @('qwen', 'perplexity')) {
+foreach ($provider in @('groq', 'tavily')) {
     $name = $provider + '_api_key'
     if (Test-Path -LiteralPath (Join-Path $directory $name)) { continue }
     $secure = Read-Host "$provider API key (input hidden)" -AsSecureString
@@ -57,7 +57,7 @@ foreach ($provider in @('qwen', 'perplexity')) {
         Remove-Variable value -ErrorAction SilentlyContinue
     }
 }
-foreach ($name in @('postgres_admin_password','postgres_password','jwt_secret_key','redis_password','ai_service_token','qwen_api_key','perplexity_api_key')) {
+foreach ($name in @('postgres_admin_password','postgres_password','jwt_secret_key','redis_password','ai_service_token','groq_api_key','tavily_api_key')) {
     $path = Join-Path $directory $name
     if ((Get-Item -LiteralPath $path).Length -eq 0) { throw "Empty secret: $name" }
 }
