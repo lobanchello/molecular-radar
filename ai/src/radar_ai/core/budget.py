@@ -59,6 +59,17 @@ class BudgetManager:
             q.append(reservation)
             return reservation
 
+    async def reserve_search(self):
+        # Process-local safety cap, not a persistent monthly provider balance.
+        async with self.lock:
+            now = time.monotonic()
+            q = self.events["tavily-credit"]
+            while q and now - q[0][0] >= 86400:
+                q.popleft()
+            if len(q) >= self.s.ai_tavily_daily_limit:
+                raise AIError("SEARCH_DAILY_LIMIT", 422)
+            q.append([now, 0])
+
     async def reconcile(self, reservation, actual):
         async with self.lock:
             reservation[1] = max(0, actual)
