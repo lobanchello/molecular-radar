@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, datetime
 from uuid import UUID
+from urllib.parse import urlsplit
 
 from radar.clients.ai import AIResponseError
 from radar.clients.ai_tools import EXTERNAL, AIToolExecutor, evidence_fragment
@@ -25,7 +26,7 @@ from radar.pipeline.research_web import (
     retrieve,
 )
 from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
-from radar.pipeline.source_policy import REGIONAL_DOMAINS, regional_task
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
@@ -265,6 +266,8 @@ async def checkpoint(attempt, state, collected, *, stage):
             ),
             "agent_candidates_analyzed_russia": sum(bool(j.get("russia")) for j in state["jobs"]),
             "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in state["jobs"]},
+            "regional_search_progress": {j["name"]: {"finished_searches": j.get("search_round", 0), "regions": j.get("search_regions", [])} for j in state["jobs"]},
+            "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in state["jobs"]),
         }
     )
 
@@ -325,7 +328,10 @@ def advance_section(job, status):
 
 def region_rows(rows, pairs, russian):
     ids = {pair[1] for key, pair in pairs.items() if regional_key(key)}
-    return [row for row in rows if (row.source_id in ids) == russian]
+    def local(row):
+        host = urlsplit(row.url or "").hostname or ""
+        return row.source_id in ids or any(domain_matches(host, domain) for domain in REGIONAL_DOMAINS["RU"]) or host.endswith((".ru", ".su", ".xn--p1ai"))
+    return [row for row in rows if local(row) == russian]
 
 
 def decision_packet(job, rows):
