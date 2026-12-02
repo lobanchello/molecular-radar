@@ -1,0 +1,18 @@
+# Compose >= 2.24.4. Reuses the existing database and application secrets.
+# No external provider keys or network are needed for saved snapshots.
+services:
+  ai:
+    environment:
+      AI_PROVIDER: offline
+      AI_EMBEDDINGS_ENABLED: "false"
+    secrets: !override [ai_service_token]
+    networks: !override [ai_net]
+  worker:
+    environment:
+      PIPELINE_OFFLINE: "true"
+      PIPELINE_BROWSER_SEARCH: "false"
+      PIPELINE_RAG_ENABLED: "false"
+    networks: !override [data_net, ai_net]
+  backend:
+    environment:
+      PIPELINE_OFFLINE: "true"
