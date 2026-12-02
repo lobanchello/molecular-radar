@@ -150,6 +150,11 @@ async function exportRun(format: 'json' | 'xlsx') {
       <button type="button" :disabled="exporting" @click="exportRun('xlsx')">Экспорт XLSX</button>
     </div>
   </header>
+  <section v-if="run" class="panel">
+    <h2>Аналитические результаты</h2>
+    <p>Кандидатов для углублённого анализа: {{ run.statistics.agent_candidates_total ?? '—' }}. Обработано: {{ run.statistics.agent_candidates_done ?? '—' }}.</p>
+    <RouterLink class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
+  </section>
   <p v-if="exportFeedback" class="notice" role="alert">{{ exportFeedback }}</p>
   <p v-if="metadataError" class="notice" role="alert">Сведения о выпуске: {{ metadataError }}</p>
   <p v-if="run?.status === 'partial'" class="notice">{{ runStatuses.partial }}. Покрытие источников ограничено.</p>

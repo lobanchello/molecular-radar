@@ -47,7 +47,12 @@ class AIClient:
                 delay = float(r.headers.get("Retry-After", "60"))
             except ValueError:
                 delay = 60
-            raise RateLimitError(delay)
+            error = RateLimitError(delay)
+            try:
+                error.local = r.json().get("code") in {"LOCAL_RATE_LIMIT", "LOCAL_DAILY_LIMIT"}
+            except (ValueError, AttributeError):
+                error.local = False
+            raise error
         if r.status_code in {503, 504}:
             raise TemporaryError("AI unavailable")
         if r.status_code != 200:
@@ -73,6 +78,7 @@ class AIClient:
 
     async def analyze(self, path, context, evidence, task):
         if path not in {
+            "candidate-analysis",
             "relevance",
             "extract",
             "resolve",

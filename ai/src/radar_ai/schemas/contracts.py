@@ -248,7 +248,22 @@ class Recommendation(Result):
     conditions: list[Short] = Field(max_length=8)
 
 
+class CandidateAnalysis(Result):
+    candidate_name: Short
+    clinical: list[Claim] = Field(max_length=3)
+    safety: list[Claim] = Field(max_length=2)
+    regulatory: list[Claim] = Field(max_length=2)
+    patents: list[Claim] = Field(max_length=2)
+    technology: list[Claim] = Field(max_length=2)
+    alternatives: list[Claim] = Field(max_length=2)
+    demand: list[Claim] = Field(max_length=2)
+    proposed_action: Literal["develop", "license", "manufacture", "monitor", "deprioritize"] | None
+    main_risk: Short
+    conditions: list[Short] = Field(max_length=4)
+
+
 OUTPUTS = {
+    "candidate_analysis": CandidateAnalysis,
     "relevance": Relevance,
     "extract": Extraction,
     "resolve": Resolution,
@@ -257,6 +272,13 @@ OUTPUTS = {
     "dossier": Dossier,
     "recommendations": Recommendation,
 }
+
+
+class ResearchRequest(DTO):
+    context: Context
+    task: Short
+    domains: list[Short] = Field(min_length=1, max_length=20)
+    used: Usage = Field(default_factory=Usage)
 
 
 class ToolCall(DTO):

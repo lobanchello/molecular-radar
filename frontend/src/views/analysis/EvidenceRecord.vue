@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { api } from '../../api/client'
-import { dateLabel, message, safeLink, shortId, type Schema } from './data'
+import { dateLabel, message, safeLink, type Schema } from './data'
 
 const props = defineProps<{ id: string }>()
 const record = ref<Schema<'SourceRecordDetail'>>()
@@ -28,13 +28,13 @@ async function toggle() {
 <template>
   <div class="evidence">
     <button type="button" :aria-expanded="expanded" :title="id" @click="toggle">
-      Источник {{ shortId(id) }}
+      {{ expanded ? 'Скрыть источник' : 'Посмотреть источник' }}
     </button>
     <div v-if="expanded" class="evidence__content">
       <p v-if="pending" role="status">Загружаем запись…</p>
       <p v-else-if="error" class="error" role="alert">{{ error }}</p>
       <template v-else-if="record">
-        <strong>{{ record.title || record.external_id }}</strong>
+        <strong>{{ record.title || record.publisher || 'Первичный документ' }}</strong>
         <p class="muted">{{ record.publisher || 'Источник' }} · Публикация {{ dateLabel(record.published_at) }}</p>
         <a v-if="safeLink(record.url)" :href="safeLink(record.url)" target="_blank" rel="noopener noreferrer">Открыть оригинал ↗</a>
         <details v-if="record.content"><summary>Текст записи</summary><p>{{ record.content }}</p></details>

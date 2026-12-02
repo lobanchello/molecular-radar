@@ -68,6 +68,39 @@ class Engine:
                 CALLS.labels(model, "error").inc()
                 raise
 
+    async def research(self, req):
+        from datetime import UTC, datetime
+
+        if req.context.replay or req.context.as_of != datetime.now(UTC).date():
+            raise AIError("LIVE_SEARCH_DENIED", 422)
+        model = self.s.ai_fast_model
+        prompt = (
+            "Find primary public documents for the following research task. "
+            "Search only the listed domains. Return up to six direct HTTPS URLs, "
+            "one per line, no commentary. Never invent a URL. "
+            "Search results are leads, not verified evidence. "
+            + json.dumps({"domains": req.domains, "task": req.task,
+                          "disease": req.context.disease,
+                          "period_start": str(req.context.period_start),
+                          "period_end": str(req.context.period_end)}, ensure_ascii=False)
+        )
+        estimate = max(6000, self.budget.estimate(prompt))
+        self.budget.check_run(req.used, estimate)
+        async with self.sem:
+            reservation = await self.budget.reserve(model, estimate)
+            try:
+                urls, usage = await self.provider.research(model, prompt)
+                await self.budget.reconcile(reservation, usage.tokens)
+                CALLS.labels(model, "ok").inc()
+                TOKENS.labels(model, "input").inc(usage.input_tokens)
+                TOKENS.labels(model, "output").inc(usage.output_tokens)
+            except Exception:
+                CALLS.labels(model, "error").inc()
+                raise
+        return self.reply(model, usage, status="completed" if urls else "partial",
+                          result={"urls": urls},
+                          limitations=[] if urls else ["NO_SEARCH_LEADS"])
+
     async def structured(self, op, req):
         model = (
             self.s.ai_fast_model

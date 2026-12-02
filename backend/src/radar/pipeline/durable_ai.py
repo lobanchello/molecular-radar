@@ -1,7 +1,7 @@
 """Conservative, fenced per-run ledger. PostgreSQL is the authoritative ledger."""
 
 from radar.clients.ai import AIClient
-from radar.core.exceptions.tasks import PermanentError
+from radar.core.exceptions.tasks import PermanentError, RateLimitError
 
 KEY = "pipeline_ai_ledger"
 ZERO = {"requests": 0, "input_tokens": 0, "output_tokens": 0, "tool_calls": 0}
@@ -51,7 +51,16 @@ class DurableAIClient(AIClient):
             )
             row.statistics = {**row.statistics, KEY: reserved}
         self.used = prior
-        data = await super().request(path, payload)
+        try:
+            data = await super().request(path, payload)
+        except RateLimitError as exc:
+            # A local rejection happened before any provider request; release only that reservation.
+            if getattr(exc, "local", False):
+                async with self.attempt.transaction() as session:
+                    row = await session.get(Run, self.attempt.run.id)
+                    if row.statistics.get(KEY) == reserved:
+                        row.statistics = {**row.statistics, KEY: prior}
+            raise
         actual = self.used.copy()
         async with self.attempt.transaction() as session:
             row = await session.get(Run, self.attempt.run.id)

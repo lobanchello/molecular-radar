@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from radar.db.models import Run, Snapshot, SourceRun
@@ -26,8 +26,9 @@ class RunRepository(BaseRepository[Run]):
         *,
         user_id: UUID | None = None,
         owner_id: UUID | None = None,
+        archived: bool = False,
     ) -> tuple[list[Run], int]:
-        statement = select(Run)
+        statement = select(Run).where(func.coalesce(Run.statistics["archived"].astext, "false") == ("true" if archived else "false"))
         if user_id is not None:
             statement = statement.where(readable_run(user_id))
         if owner_id is not None:

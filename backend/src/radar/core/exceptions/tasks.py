@@ -17,3 +17,9 @@ class RateLimitError(TemporaryError):
 
 class LeaseLost(Exception):
     """The attempt no longer owns the run."""
+
+
+class StageDeferred(Exception):
+    """Planned workflow yield, not a failed execution attempt."""
+    def __init__(self, delay=0):
+        self.delay = max(0, delay)

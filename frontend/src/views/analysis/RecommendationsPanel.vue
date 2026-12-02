@@ -99,7 +99,7 @@ async function create() {
     <p v-else-if="!items.length" class="notice">Рекомендаций пока нет.</p>
     <article v-for="item in items" :key="item.id" class="recommendation">
       <header class="toolbar"><h3>{{ actions[item.action] }}</h3><span v-if="item.conditional" class="badge">Условная</span></header>
-      <p class="muted">{{ item.author === 'radar-pipeline' ? 'Автоматическая предварительная оценка по правилам (не заключение ИИ)' : 'Автор: ' + item.author }} · {{ dateLabel(item.created_at) }} · {{ item.checked_at ? 'Проверено ' + dateLabel(item.checked_at) : 'Экспертная проверка не выполнена' }}</p>
+      <p class="muted">{{ item.author === 'radar-analyst' ? 'Предварительное заключение ИИ-аналитика' : item.author === 'radar-pipeline' ? 'Автоматическая предварительная оценка по правилам (не заключение ИИ)' : 'Автор: ' + item.author }} · {{ dateLabel(item.created_at) }} · {{ item.checked_at ? 'Проверено ' + dateLabel(item.checked_at) : 'Экспертная проверка не выполнена' }}</p>
       <p><strong>Основной риск:</strong> {{ item.main_risk }}</p>
       <p><strong>Когда пересмотреть:</strong> {{ item.reconsider_if }}</p>
       <details><summary>Обоснование решения</summary><div class="rationale">

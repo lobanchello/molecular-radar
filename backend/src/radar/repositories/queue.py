@@ -28,6 +28,7 @@ class QueueRepository:
     def due(now):
         return and_(
             Run.status == "pending",
+            func.coalesce(Run.statistics["control"].astext, "") != "paused",
             or_(Run.next_retry_at.is_(None), Run.next_retry_at <= now),
             or_(
                 Run.last_enqueued_at.is_(None),
@@ -69,6 +70,7 @@ class QueueRepository:
                 .where(
                     Run.id == run_id,
                     Run.status == "pending",
+                    func.coalesce(Run.statistics["control"].astext, "") != "paused",
                     Run.attempt_count < settings.job_max_tries,
                     Run.created_at
                     > now - timedelta(seconds=settings.job_retry_window_seconds),
@@ -76,7 +78,7 @@ class QueueRepository:
                 )
                 .values(
                     status="running",
-                    started_at=now,
+                    started_at=func.coalesce(Run.started_at, now),
                     finished_at=None,
                     heartbeat_at=now,
                     attempt_id=token,
@@ -90,8 +92,9 @@ class QueueRepository:
         ).one_or_none()
         if row is None:
             return None
-        # Retry starts fresh; source progress from prior attempts is not evidence.
-        await self.session.execute(
+        # Agent stages reuse only an explicitly committed collection checkpoint.
+        if not row.statistics.get("agent_checkpoint_v1"):
+            await self.session.execute(
             update(SourceRun)
             .where(SourceRun.run_id == run_id)
             .values(
@@ -106,6 +109,33 @@ class QueueRepository:
         return Claim(
             RunDetail.model_validate(row), token, row.attempt_count, row.trace_id
         )
+
+    async def defer_stage(self, run_id, attempt_id, delay):
+        row = (await self.session.scalars(select(Run).where(
+            Run.id == run_id, Run.status == "running", Run.attempt_id == attempt_id,
+        ).with_for_update())).one_or_none()
+        if row is None:
+            return "stale"
+        if not row.statistics.get("agent_checkpoint_v1"):
+            return await self._failure(row, "MISSING_CHECKPOINT", False)
+        now = datetime.now(UTC)
+        row.status = "pending"
+        row.attempt_id = None
+        row.heartbeat_at = None
+        row.last_enqueued_at = None
+        row.next_retry_at = now + timedelta(seconds=delay)
+        # Planned successful stages are not failure retries.
+        row.attempt_count = max(0, row.attempt_count - 1)
+        paused = row.statistics.get("control") in {"pause_requested", "paused"}
+        stopped = row.statistics.get("control") == "stop_requested"
+        row.statistics = {**row.statistics,
+            "stage": "paused" if paused else "retry_wait" if delay and not stopped else "queued_stage",
+            "control": "paused" if paused else row.statistics.get("control", "active"),
+        }
+        if stopped:
+            row.next_retry_at = now
+        await self.session.flush()
+        return "paused" if paused else "deferred"
 
     async def heartbeat(self, run_id, attempt_id):
         return (

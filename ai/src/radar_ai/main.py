@@ -12,7 +12,7 @@ from pydantic import create_model
 from radar_ai.core.config import Settings
 from radar_ai.core.errors import AIError
 from radar_ai.providers.groq import GroqProvider
-from radar_ai.schemas.contracts import OUTPUTS, Reply, Request, StepRequest
+from radar_ai.schemas.contracts import OUTPUTS, Reply, Request, ResearchRequest, StepRequest
 from radar_ai.services.engine import Engine
 
 
@@ -121,6 +121,7 @@ def create_app(settings=None, provider=None):
         return handler
 
     for path, op in [
+        ("candidate-analysis", "candidate_analysis"),
         ("relevance", "relevance"),
         ("extract", "extract"),
         ("resolve", "resolve"),
@@ -141,6 +142,10 @@ def create_app(settings=None, provider=None):
             response_model=schema,
             dependencies=auth,
         )
+
+    @app.post("/internal/v1/research/search", response_model=Reply, dependencies=auth)
+    async def research(payload: ResearchRequest):
+        return await engine.research(payload)
 
     @app.post("/internal/v1/agent/step", response_model=Reply, dependencies=auth)
     async def step(payload: StepRequest):

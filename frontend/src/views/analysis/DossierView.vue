@@ -39,6 +39,9 @@ const issues = ref<ReturnType<typeof fieldIssues>>([])
 const downloadBusy = ref(false)
 const downloadError = ref('')
 const nextStatus = computed<DossierStatus>(() => dossier.value?.status === 'draft' ? 'reviewed' : 'published')
+const aiSections = {clinical:'Клиническая эффективность',safety:'Безопасность',regulatory:'Регуляторный статус',patents:'Патенты',technology:'Технология',alternatives:'Альтернативы в России',demand:'Спрос в России'} as const
+const agentClaims = computed(() => (dossier.value?.claims || []).filter(c=>c.field_path.startsWith('world_context.ai_analysis.')))
+function sectionClaims(section: string) {return agentClaims.value.filter(c=>c.field_path.startsWith('world_context.ai_analysis.'+section+'.'))}
 const title = computed(() => {
   const name = dossier.value?.content.passport?.name
   return typeof name === 'string' && name ? name : 'Досье кандидата'
@@ -184,8 +187,24 @@ async function exportFile(format: 'json' | 'xlsx') {
       </section>
 
       <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
+      <section v-if="agentClaims.length" class="panel agent-analysis">
+        <h2>Заключение ИИ-аналитика</h2>
+        <p class="muted">Предварительные выводы. Цитаты проверены на наличие в сохранённых документах; медицинская и правовая интерпретация требует эксперта.</p>
+        <div class="agent-grid">
+          <article v-for="(label, section) in aiSections" :key="section">
+            <h3>{{ label }}</h3>
+            <p v-if="!sectionClaims(section).length" class="muted">Недостаточно доказательств.</p>
+            <div v-for="claim in sectionClaims(section)" :key="claim.id" class="agent-claim">
+              <p>{{ claim.value }}</p>
+              <span class="badge">{{ claimStatuses[claim.status] }}</span>
+              <details><summary>Цитата на языке источника</summary><blockquote>{{ claim.excerpt }}</blockquote></details>
+              <EvidenceRecord v-if="claim.source_record_id" :id="claim.source_record_id" />
+            </div>
+          </article>
+        </div>
+      </section>
       <div class="dossier-grid">
-        <section v-for="(label, key) in blockLabels" :key="key" class="panel" :class="{ 'wide-block': key === 'passport' || key === 'clinical_evidence' }">
+        <section v-for="(label, key) in blockLabels" :key="key" v-show="key !== 'world_context' || !agentClaims.length" class="panel" :class="{ 'wide-block': key === 'passport' || key === 'clinical_evidence' }">
           <h2>{{ label }}</h2>
           <DossierClinical v-if="key === 'passport' || key === 'clinical_evidence'" :dossier="dossier" :section="key" />
           <ValuePreview v-else :value="dossier.content[key]" />
@@ -199,7 +218,7 @@ async function exportFile(format: 'json' | 'xlsx') {
           <p v-if="!dossier.claims.length" class="muted">К этому досье ещё не добавили утверждения.</p>
           <ul v-else class="claim-list">
             <li v-for="claim in dossier.claims" :key="claim.id">
-              <strong>{{ claim.field_path }}</strong>
+              <strong>{{ claim.field_path.startsWith('world_context.ai_analysis.') ? 'Вывод ИИ' : claim.field_path }}</strong>
               <span class="badge">{{ claimStatuses[claim.status] }}</span>
               <EvidenceRecord v-if="claim.source_record_id" :id="claim.source_record_id" />
             </li>
@@ -242,4 +261,9 @@ async function exportFile(format: 'json' | 'xlsx') {
 .wide-block {grid-column:1/-1;}
 .bounded-list {max-height:20rem;overflow:auto;overflow-wrap:anywhere;}
 .dossier-edit textarea {width:100%;min-width:0;max-width:100%;}
+.agent-analysis {margin:1rem 0;}
+.agent-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem;}
+.agent-grid article {min-width:0;border:1px solid var(--line,#dce6e8);padding:1rem;border-radius:8px;overflow-wrap:anywhere;}
+.agent-claim {margin-bottom:1rem;}
+.agent-claim blockquote {margin:.5rem 0;color:var(--muted,#536976);white-space:pre-wrap;}
 </style>

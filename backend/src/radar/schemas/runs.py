@@ -35,6 +35,14 @@ class RunCreate(Schema):
         return self
 
 
+class RunControl(Schema):
+    action: Literal["pause", "resume", "stop", "archive", "restore"]
+
+
+class RunRepeat(Schema):
+    replay: bool = False
+
+
 class RunAccepted(Schema):
     id: UUID
     status: Literal["pending"] = "pending"
