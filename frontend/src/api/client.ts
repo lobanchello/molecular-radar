@@ -59,7 +59,7 @@ function clearSession() {
 }
 async function raw(path: string, init: RequestInit = {}) {
   try {
-    return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'omit' })
+    return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'same-origin' })
   } catch (error) {
     if (init.signal?.aborted) throw error
     throw new ApiError(0, 'NETWORK_ERROR', genericError)
@@ -87,7 +87,7 @@ export async function signIn(username: string, password: string, adminEntrance =
   clearSession()
   const epoch = sessionEpoch
   const pair = await authResponse<TokenPair>('/auth/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Radar-Browser': '1' },
     body: new URLSearchParams({ username, password }),
   })
   try {
@@ -106,14 +106,15 @@ export async function signIn(username: string, password: string, adminEntrance =
 }
 async function refreshAccess() {
   if (refreshFlight) return refreshFlight
-  if (!tokens) throw new ApiError(401, 'UNAUTHORIZED', messages[401])
   const epoch = sessionEpoch
-  const refresh = tokens.refresh_token
   const flight = (async () => {
     try {
-      const pair = await authResponse<TokenPair>('/auth/refresh', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: refresh }),
+      const rotate = () => authResponse<TokenPair>('/auth/browser-refresh', {
+        method: 'POST', headers: { 'X-Radar-Browser': '1' },
       })
+      const pair = navigator.locks
+        ? await navigator.locks.request('radar-refresh', rotate)
+        : await rotate()
       if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
       tokens = pair
       const user = await authResponse<UserProfile>('/auth/me', { headers: bearer(pair.access_token) })
@@ -127,6 +128,12 @@ async function refreshAccess() {
   })()
   refreshFlight = flight
   try { await flight } finally { if (refreshFlight === flight) refreshFlight = null }
+}
+let restoration: Promise<void> | null = null
+export function restoreSession() {
+  if (demoMode) return Promise.resolve()
+  if (!restoration) restoration = refreshAccess().catch(() => undefined)
+  return restoration
 }
 export async function signOut() {
   try {
