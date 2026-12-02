@@ -10,7 +10,7 @@ from radar_ai.core.errors import AIError
 from radar_ai.core.security import decode_state, encode_state
 from radar_ai.prompts.manager import SYSTEM, VERSION, prompt_for
 from radar_ai.schemas.contracts import OUTPUTS, Reply, ToolCall, Usage
-from radar_ai.services.evidence import check_input, filter_grounded, verify_output
+from radar_ai.services.evidence import check_input, filter_grounded
 from radar_ai.tools.definitions import validate_call
 
 CALLS = Counter("radar_ai_calls_total", "LLM calls", ["model", "outcome"])
