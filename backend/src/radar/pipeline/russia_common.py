@@ -18,6 +18,8 @@ SEARCHES = (
      ["rosstat.gov.ru", "minzdrav.gov.ru", "endocrincentr.ru", "endojournals.ru", "cr.minzdrav.gov.ru"]),
     ("клинические рекомендации стандартная терапия доступность лечение",
      ["cr.minzdrav.gov.ru", "minzdrav.gov.ru", "grls.rosminzdrav.ru", "endocrincentr.ru", "endojournals.ru"]),
+    ("закупки стоимость упаковки лекарственные препараты стандартной терапии",
+     ["zakupki.gov.ru", "grls.rosminzdrav.ru", "minzdrav.gov.ru"]),
 )
 
 
