@@ -38,6 +38,7 @@ class SourceRecordFilters(Pagination):
 
 
 class RunFilters(Pagination):
+    archived: bool = False
     disease_id: UUID | None = None
     status: RunStatus | None = None
     snapshot_id: UUID | None = None
