@@ -13,7 +13,7 @@ from radar_ai.services.engine import Engine
 
 
 def settings():
-    return Settings(_env_file=None, ai_service_token="f" * 40, qwen_api_key="test-only", perplexity_api_key="test-only")
+    return Settings(_env_file=None, ai_service_token="f" * 40, groq_api_key="test-only", tavily_api_key="test-only")
 
 
 @pytest.mark.parametrize(
@@ -25,14 +25,14 @@ def settings():
 )
 @pytest.mark.asyncio
 async def test_remote_failures_distinguish_quota_and_unavailability(
-    monkeypatch, status, headers, expected_status, expected_code, delay
+    status, headers, expected_status, expected_code, delay
 ):
     provider = HybridProvider(settings(), transport=httpx.MockTransport(
         lambda request: httpx.Response(status, headers=headers)
     ))
     try:
         with pytest.raises(AIError) as error:
-            await provider.research("perplexity:search", "synthetic task")
+            await provider.research("tavily:search", "synthetic task")
     finally:
         await provider.close()
     assert (error.value.status, error.value.code, error.value.retry_after) == (
