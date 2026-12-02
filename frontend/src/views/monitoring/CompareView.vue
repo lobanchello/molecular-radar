@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { api } from '../../api/client'
+import { api, demoMode, downloadComparison } from '../../api/client'
 import {
   countries, displayDate, displayLabel, eventKinds, formatError, listAll, runPath, runStatuses, signals,
   snapshotKinds, sourceStatuses, type CandidateSummary, type DiseaseOption, type RadarEvent,
@@ -141,6 +141,17 @@ async function compare() {
   }
 }
 
+const exportError = ref('')
+const exporting = ref(false)
+async function exportComparison(format: 'json' | 'xlsx') {
+  if (!result.value) return
+  exportError.value = ''
+  exporting.value = true
+  try { await downloadComparison(fromId.value, toId.value, format) }
+  catch (cause) { exportError.value = formatError(cause) }
+  finally { exporting.value = false }
+}
+
 function eventLabel(event: RadarEvent) {
   return [
     displayDate(event.event_date, event.date_precision),
@@ -171,6 +182,11 @@ function eventLabel(event: RadarEvent) {
   </section>
 
   <template v-if="result">
+    <div v-if="!demoMode" class="toolbar">
+      <button :disabled="exporting" @click="exportComparison('xlsx')">Скачать сравнение (Excel)</button>
+      <button :disabled="exporting" @click="exportComparison('json')">Скачать сравнение (JSON)</button>
+    </div>
+    <p v-if="exportError" class="notice error" role="alert">{{ exportError }}</p>
     <section class="panel">
       <h2>Информационные срезы</h2>
       <div class="monitor-pair">

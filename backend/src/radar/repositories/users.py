@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from radar.core.security.usernames import valid_username
 from radar.db.models import User
 from radar.repositories.base import BaseRepository
 
@@ -29,6 +30,10 @@ class UserRepository(BaseRepository[User]):
     async def insert_user(
         self, *, username: str, password_hash: str, role: str
     ) -> User | None:
+        if not valid_username(username):
+            raise ValueError(
+                "Username must contain 3–64 ASCII letters, digits, dots, hyphens, or underscores."
+            )
         # Atomic registration including case-insensitive collisions.
         stmt = (
             insert(User)

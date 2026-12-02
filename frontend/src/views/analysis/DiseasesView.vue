@@ -138,13 +138,19 @@ onMounted(() => {
       <p v-if="pending" class="notice" role="status">Загружаем справочник…</p>
       <div v-else-if="error" class="notice error" role="alert">{{ error }} <button @click="page.load()">Повторить</button></div>
       <p v-else-if="!items.length" class="notice">Заболеваний по этому запросу нет.</p>
-      <div v-else class="table-wrap"><table>
-        <thead><tr><th>Название</th><th>Подтип</th><th>Синонимы</th><th>Версия</th><th>Дата проверки</th><th>Действия</th></tr></thead>
+      <div v-else class="table-wrap disease-table"><table>
+        <thead><tr><th>Название</th><th>Подтип</th><th>Синонимы</th><th>Версия</th><th>Дата проверки</th><th v-if="demoMode || isAdmin">Действия</th></tr></thead>
         <tbody><tr v-for="item in items" :key="item.id">
           <td><strong>{{ item.name }}</strong><div class="muted">{{ item.name_en }}</div></td><td>{{ item.subtype ?? '—' }}</td>
-          <td>{{ item.aliases?.map(alias => alias.name).join(', ') || '—' }}</td><td>v{{ item.version }}</td>
+          <td class="disease-aliases">
+            <span>{{ item.aliases?.slice(0, 3).map(alias => alias.name).join(', ') || '—' }}</span>
+            <details v-if="(item.aliases?.length ?? 0) > 3">
+              <summary>Все синонимы ({{ item.aliases?.length }})</summary>
+              <ul><li v-for="(alias, index) in item.aliases" :key="index">{{ alias.name }}</li></ul>
+            </details>
+          </td><td>v{{ item.version }}</td>
           <td>{{ dateLabel(item.checked_at) }}</td>
-          <td><button v-if="demoMode || isAdmin" type="button" :disabled="loadingDetails" @click="open(item.id)">Редактировать</button></td>
+          <td v-if="demoMode || isAdmin"><button type="button" :disabled="loadingDetails" @click="open(item.id)">Редактировать</button></td>
         </tr></tbody>
       </table></div>
       <PageNav :offset="offset" :limit="limit" :total="total" :pending="pending" @turn="page.turn" />
@@ -227,6 +233,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.disease-table table { min-width: 42rem; }
+.disease-table th { white-space: nowrap; }
+.disease-table td { overflow-wrap: break-word; word-break: normal; }
+.disease-table td:first-child { min-width: 12rem; }
+.disease-aliases { width: 32%; min-width: 10rem; }
+.disease-aliases ul { margin: .25rem 0; padding-inline-start: 1.25rem; }
+
 .dictionary-list {margin-bottom:1rem;}
 .filter {min-width:min(100%,20rem);display:grid;gap:.3rem;}
 form[role="search"] {align-items:end;}

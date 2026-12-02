@@ -1,10 +1,12 @@
 from copy import deepcopy
 from uuid import UUID
 
+from radar.core.exceptions.base import ConflictError
 from radar.core.exceptions.candidates import (
     CandidateNotFoundError,
     CandidateNotInRunError,
 )
+from radar.core.exceptions.claims import EvidenceNotInSnapshotError
 from radar.core.exceptions.dossiers import (
     DossierNotFoundError,
     DossierPublishedError,
@@ -12,10 +14,11 @@ from radar.core.exceptions.dossiers import (
 )
 from radar.core.exceptions.studies import CohortMismatchError, CohortNotFoundError
 from radar.core.security.principal import CurrentUser
-from radar.db.models import Claim, Dossier
+from radar.db.models import Claim, Cohort, Dossier
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.claims import ClaimRepository
 from radar.repositories.dossiers import DossierRepository
+from radar.repositories.snapshots import SnapshotRepository
 from radar.repositories.studies import StudyRepository
 from radar.schemas.dossiers import (
     AlternativeRead,
@@ -27,8 +30,10 @@ from radar.schemas.dossiers import (
     DossierRevision,
     DossierSummary,
     PatentRead,
+    TargetCohortCreate,
 )
 from radar.schemas.recommendations import RecommendationSummary
+from radar.schemas.studies import CohortRead
 
 from ._common import (
     by_id,
@@ -121,8 +126,6 @@ class DossierService:
     async def _validate_cohort(self, cohort_id, disease_id, *, run_id: UUID):
         if cohort_id is None:
             return None
-        from radar.schemas.studies import CohortRead
-
         _, result = await frozen_run(self.session, run_id)
         row = CohortRead.model_validate(
             by_id(items(result, "cohorts"), cohort_id, CohortNotFoundError)
@@ -132,8 +135,6 @@ class DossierService:
         return row
 
     def _build_content(self, run_id, result, candidate, cohort=None):
-        from radar.schemas.studies import CohortRead
-
         cid = str(candidate["id"])
         studies = [
             x
@@ -274,8 +275,6 @@ class DossierService:
                 payload.cohort_id, row.disease_id, run_id=row.run_id
             )
             if payload.cohort_id != row.cohort_id:
-                from radar.schemas.studies import CohortRead
-
                 content = deepcopy(values.get("content", row.content))
                 content["target_cohort"] = (
                     CohortRead.model_validate(cohort).model_dump(mode="json")
@@ -325,6 +324,111 @@ class DossierService:
                 before=before,
                 after=after,
             )
+        return await self._read(row)
+
+    @operation
+    async def create_target_cohort(
+        self, dossier_id, payload: TargetCohortCreate, *, current_user: CurrentUser
+    ) -> DossierDetail:
+        await AccessService(self.session).require_dossier_write(
+            dossier_id, current_user
+        )
+        row = require(
+            await self.dossiers.get_for_update(dossier_id), DossierNotFoundError
+        )
+        if row.status == "published":
+            raise DossierPublishedError()
+        if payload.expected_cohort_id != row.cohort_id:
+            raise ConflictError("Target cohort changed. Load the current dossier.")
+        require_valid(
+            payload.assessment_date <= utcnow().date(),
+            "Assessment date is in the future.",
+        )
+        if payload.source_record_id and not await SnapshotRepository(
+            self.session
+        ).contains_record(row.snapshot_id, payload.source_record_id):
+            raise EvidenceNotInSnapshotError()
+        before = DossierSummary.model_validate(row).model_dump(mode="json")
+        before["content"] = deepcopy(row.content)
+        criteria = payload.model_dump(
+            mode="json",
+            include={
+                "source_record_id",
+                "assessment_date",
+                "line_of_therapy",
+                "inclusion",
+                "exclusion",
+                "population",
+                "population_min",
+                "population_max",
+                "assumption",
+            },
+        )
+        criteria.update(
+            snapshot_id=str(row.snapshot_id),
+            candidate_id=str(row.candidate_id),
+            responsible=current_user.username,
+            status="expert_assumption" if payload.assumption else "evidence_supplied",
+        )
+        cohort = Cohort(
+            disease_id=row.disease_id,
+            kind="russian_target",
+            name=payload.name,
+            disease_form=payload.disease_form,
+            age_min=payload.age_min,
+            age_max=payload.age_max,
+            prior_therapy=payload.line_of_therapy,
+            criteria=criteria,
+        )
+        self.session.add(cohort)
+        await self.session.flush()
+        content = deepcopy(row.content)
+        content["target_cohort"] = CohortRead.model_validate(cohort).model_dump(
+            mode="json"
+        )
+        if row.cohort_id is not None:
+            content["limitations"] = list(
+                dict.fromkeys(
+                    [
+                        *content["limitations"],
+                        "Russian cohort revised. Revalidate applicability of earlier alternative and market assessments.",
+                    ]
+                )
+            )
+        await self.session.refresh(row, attribute_names=["claims"])
+        require_valid(
+            all(
+                claim.status != "verified"
+                or content_value(content, claim.field_path) == claim.value
+                for claim in row.claims
+            ),
+            "Cohort change conflicts with verified claim.",
+        )
+        row = require(
+            await self.dossiers.update(
+                dossier_id,
+                {
+                    "cohort_id": cohort.id,
+                    "content": content,
+                    "status": "draft",
+                    "reviewed_at": None,
+                    "reviewed_by": None,
+                },
+            ),
+            DossierPublishedError,
+        )
+        after = DossierSummary.model_validate(row).model_dump(mode="json")
+        after["content"] = deepcopy(row.content)
+        await self.reviews.record(
+            entity_type="dossier",
+            entity_id=row.id,
+            dossier_id=row.id,
+            operation="edit",
+            actor=current_user.username,
+            reason=payload.reason,
+            before=before,
+            after=after,
+        )
         return await self._read(row)
 
     @operation
@@ -404,6 +508,7 @@ class DossierService:
         _, r = await frozen_run(self.session, run_id)
         return paginate(
             PatentRead,
+            TargetCohortCreate,
             [
                 project(PatentRead, x)
                 for x in items(r, "patents")

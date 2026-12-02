@@ -6,6 +6,7 @@ import {
   countries, displayDate, eventKinds, formatError, listAll, runPath, snapshotKinds,
   type DiseaseOption, type RunCreate, type RunDetail, type Snapshot, type SourceOption,
 } from '../../api/monitoring'
+import DiseaseProfileForm from './DiseaseProfileForm.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -30,9 +31,12 @@ const retryId = typeof route.query.retry === 'string' ? route.query.retry : ''
 const restored = ref(false)
 const regionNames = new Intl.DisplayNames('ru', { type: 'region' })
 const currentSnapshot = computed(() => snapshots.value.find((entry) => entry.id === data.snapshot_id))
+const currentDisease = computed(() => diseases.value.find((entry) => entry.id === data.disease_id))
 const filteredDiseases = computed(() => {
   const needle = diseaseText.value.trim().toLocaleLowerCase('ru')
-  return diseases.value.filter((value) => value.id === data.disease_id || [value.name, value.name_en, value.subtype].some((part) => part?.toLocaleLowerCase('ru').includes(needle)))
+  return diseases.value.filter((value) => value.id === data.disease_id || [
+    value.name, value.name_en, value.subtype, ...(value.aliases ?? []).map((alias) => alias.name),
+  ].some((part) => part?.toLocaleLowerCase('ru').includes(needle)))
 })
 const availableSources = computed(() => data.snapshot_id ? sources.value : sources.value.filter((source) => source.enabled))
 const countryOptions = computed(() => {
@@ -134,6 +138,11 @@ async function submit() {
 function fieldError(field: keyof RunCreate) {
   return fieldErrors.value.find((entry) => entry.field.includes(field))?.message
 }
+function useProfile(profile: DiseaseOption) {
+  diseases.value = [...diseases.value.filter((item) => item.id !== profile.id), profile]
+  diseaseText.value = ''
+  data.disease_id = profile.id
+}
 </script>
 
 <template>
@@ -143,15 +152,16 @@ function fieldError(field: keyof RunCreate) {
   <p v-if="restored" class="notice">Параметры перенесены из предыдущего запуска. Подтверди их перед отправкой.</p>
   <p v-if="loading" class="notice" aria-live="polite">Загружаем справочники…</p>
   <p v-else-if="catalogError" class="notice" role="alert">{{ catalogError }} <button type="button" @click="loadCatalogs">Повторить</button></p>
-  <form v-else class="panel" @submit.prevent="submit">
+  <DiseaseProfileForm v-if="!loading && !catalogError" :search="diseaseText" :selected="currentDisease" @use-profile="useProfile" />
+  <form v-if="!loading && !catalogError" class="panel" @submit.prevent="submit">
     <div class="fields">
       <label>Поиск заболевания
-        <input v-model="diseaseText" type="search" placeholder="Название или подтип">
+        <input v-model="diseaseText" type="search" placeholder="Название, сокращение или подтип">
       </label>
       <label>Заболевание
         <select v-model="data.disease_id" required>
           <option value="" disabled>Выбери заболевание</option>
-          <option v-for="value in filteredDiseases" :key="value.id" :value="value.id">{{ value.name }}{{ value.subtype ? ' · ' + value.subtype : '' }}</option>
+          <option v-for="value in filteredDiseases" :key="value.id" :value="value.id">{{ value.name }}{{ value.subtype ? ' · ' + value.subtype : '' }}{{ value.visibility === 'private' ? ' · личный профиль' : '' }}</option>
         </select>
         <small v-if="fieldError('disease_id')" class="monitor-error">{{ fieldError('disease_id') }}</small>
       </label>

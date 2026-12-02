@@ -3,6 +3,10 @@ export type Page<T> = { items: T[]; total: number; limit: number; offset: number
 export type QueryValue = string | number | boolean | null | undefined
 export type Query = Record<string, QueryValue | readonly QueryValue[]>
 export type ApiOptions = { method?: string; query?: Query; body?: unknown; signal?: AbortSignal }
+let resourceNotFound: ((path: string, query: Query | undefined) => void) | undefined
+export function setResourceNotFoundHandler(handler: typeof resourceNotFound) {
+  resourceNotFound = handler
+}
 export type FieldError = { field: (string | number)[]; code: string; message: string }
 type ErrorPayload = { code?: string; message?: string; details?: { fields?: FieldError[] } | null }
 
@@ -193,6 +197,9 @@ async function request(path: string, options: ApiOptions) {
   if (!response.ok) {
     const payload: ErrorPayload = await response.json().catch(() => ({}))
     const message = response.status >= 500 ? genericError : messages[response.status] ?? genericError
+    if (response.status === 404 && method === 'GET' && !signal?.aborted) {
+      resourceNotFound?.(path, options.query)
+    }
     throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, safeFieldDetails(payload))
   }
   return response
@@ -205,10 +212,19 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
 
 export async function download(resource_type: string, resource_id: string, format: 'json' | 'xlsx') {
   const response = await request('/exports', { method: 'POST', body: { resource_type, resource_id, format } })
+  await saveDownload(response, `${resource_type}.${format}`)
+}
+
+export async function downloadComparison(from_run_id: string, to_run_id: string, format: 'json' | 'xlsx') {
+  const response = await request('/exports/comparison', { method: 'POST', body: { from_run_id, to_run_id, format } })
+  await saveDownload(response, `snapshot-comparison.${format}`)
+}
+
+async function saveDownload(response: Response, fallback: string) {
   const disposition = response.headers.get('content-disposition') ?? ''
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
   const normal = disposition.match(/filename="?([^";]+)"?/i)?.[1]
-  let name = normal ?? `${resource_type}.${format}`
+  let name = normal ?? fallback
   if (encoded) {
     try { name = decodeURIComponent(encoded) } catch { /* use fallback */ }
   }

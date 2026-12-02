@@ -1,6 +1,5 @@
 """Login and rotation. Token-related failures never expose supplied credentials."""
 
-import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -12,6 +11,7 @@ from radar.core.security.passwords import (
 )
 from radar.core.security.principal import CurrentUser
 from radar.core.security.tokens import TokenCodec
+from radar.core.security.usernames import valid_username
 from radar.db.models import AuthSession
 from radar.repositories.auth_sessions import AuthSessionRepository
 from radar.repositories.users import UserRepository
@@ -44,11 +44,7 @@ class AuthService:
         # Dedicated transaction; no token is returned before session creation commits.
         if self.session.in_transaction():
             raise RuntimeError("Login requires a fresh session.")
-        if (
-            not isinstance(username, str)
-            or not re.fullmatch(r"[A-Za-z0-9_.-]{3,64}", username)
-            or not valid_password_length(password)
-        ):
+        if not valid_username(username) or not valid_password_length(password):
             raise AuthenticationError()
         async with self.session.begin():
             user = await self.users.get_by_username(username)

@@ -11,6 +11,7 @@ from radar.schemas.dossiers import (
     DossierPatch,
     DossierRevision,
     DossierSummary,
+    TargetCohortCreate,
 )
 from radar.schemas.filters import DossierFilters
 
@@ -61,3 +62,18 @@ async def create_dossier_revision(
     current_user: CurrentUserDep,
 ) -> DossierDetail:
     return await service.create_revision(dossier_id, payload, current_user=current_user)
+
+
+@router.post(
+    "/{dossier_id}/target-cohort", response_model=DossierDetail, status_code=201
+)
+async def create_target_cohort(
+    dossier_id: UUID,
+    payload: TargetCohortCreate,
+    service: DossierServiceDep,
+    *,
+    current_user: CurrentUserDep,
+) -> DossierDetail:
+    return await service.create_target_cohort(
+        dossier_id, payload, current_user=current_user
+    )

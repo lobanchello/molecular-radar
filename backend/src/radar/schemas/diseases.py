@@ -1,10 +1,11 @@
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from .common import NonEmptyStr, Schema, Version
+from .sources import SourceRead
 
 
 class DiseaseTerm(Schema):
@@ -67,3 +68,24 @@ class DiseaseRead(DiseaseCreate):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     version: Version
+    visibility: Literal["shared", "private"] = "shared"
+
+
+class DiseasePublish(Schema):
+    expected_version: Version
+
+
+class DiseasePrepare(Schema):
+    query: Annotated[str, Field(min_length=2, max_length=500)]
+    language: Literal["ru", "en"] = "ru"
+    clarification: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+
+
+class DiseasePreparation(Schema):
+    status: Literal["existing", "needs_clarification", "draft", "unavailable"]
+    matches: list[DiseaseRead] = Field(default_factory=list)
+    alternatives: list[str] = Field(default_factory=list)
+    ambiguities: list[str] = Field(default_factory=list)
+    profile: DiseaseCreate | None = None
+    terminology_source: AnyHttpUrl | None = None
+    sources: list[SourceRead] = Field(default_factory=list)

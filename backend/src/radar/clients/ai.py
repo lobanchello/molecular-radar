@@ -1,6 +1,7 @@
 """Worker-side HTTP boundary. No AI package import and no database operations here."""
 
 from collections.abc import Awaitable, Callable
+from math import isfinite
 
 import httpx
 
@@ -9,6 +10,7 @@ from radar.core.exceptions.tasks import PermanentError, RateLimitError, Temporar
 
 class AIResponseError(PermanentError):
     """Sanitized AI-service error; do not retain raw provider responses."""
+
     def __init__(self, status, code):
         self.status = status
         self.code = code
@@ -47,9 +49,14 @@ class AIClient:
                 delay = float(r.headers.get("Retry-After", "60"))
             except ValueError:
                 delay = 60
-            error = RateLimitError(delay)
+            if not isfinite(delay):
+                delay = 60
+            error = RateLimitError(max(1, delay))
             try:
-                error.local = r.json().get("code") in {"LOCAL_RATE_LIMIT", "LOCAL_DAILY_LIMIT"}
+                error.local = r.json().get("code") in {
+                    "LOCAL_RATE_LIMIT",
+                    "LOCAL_DAILY_LIMIT",
+                }
             except (ValueError, AttributeError):
                 error.local = False
             raise error
@@ -59,10 +66,20 @@ class AIClient:
             code = "UNKNOWN_AI_ERROR"
             try:
                 value = r.json().get("code")
-                if isinstance(value, str) and len(value) <= 80 and value.isascii() and all(c.isupper() or c.isdigit() or c == "_" for c in value):
+                if (
+                    isinstance(value, str)
+                    and len(value) <= 80
+                    and value.isascii()
+                    and all(c.isupper() or c.isdigit() or c == "_" for c in value)
+                ):
                     code = value
             except (ValueError, AttributeError):
                 pass
+            if r.status_code == 502 and code in {
+                "PROVIDER_UNAVAILABLE",
+                "UNKNOWN_AI_ERROR",
+            }:
+                raise TemporaryError("AI unavailable")
             raise AIResponseError(r.status_code, code)
         try:
             data = r.json()

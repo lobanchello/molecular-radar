@@ -1,14 +1,14 @@
 from copy import deepcopy
-from datetime import UTC, datetime
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select, update
 
+from radar.core.exceptions.base import ConflictError
 from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.runs import InvalidRunStateError, RunNotFoundError
-from radar.core.exceptions.base import ConflictError
 from radar.core.exceptions.snapshots import SnapshotMismatchError
 from radar.core.security.principal import CurrentUser
 from radar.db.models import Dossier, Run, SourceRun
@@ -79,7 +79,8 @@ class RunService:
         require_researcher(current_user)
         payload = await self._validate_parameters(payload)
         disease = require(
-            await self.diseases.get_by_id(payload.disease_id), DiseaseNotFoundError
+            await self.diseases.get_visible(payload.disease_id, current_user.id),
+            DiseaseNotFoundError,
         )
         sources = await self.sources.validate_sources(
             payload.source_ids, reuse=payload.snapshot_id is not None

@@ -67,7 +67,7 @@ export type Query = Record<string, string | number | boolean | null | undefined 
 export type RunStatus = keyof typeof runStatuses
 export type EventKind = keyof typeof eventKinds
 
-export interface DiseaseOption { id: string; name: string; name_en: string; subtype?: string | null }
+export interface DiseaseOption { id: string; name: string; name_en: string; subtype?: string | null; aliases?: { name: string }[]; visibility?: 'shared' | 'private' }
 export interface SourceOption { id: string; name: string; enabled: boolean; country?: string | null }
 export interface RunCreate {
   disease_id: string

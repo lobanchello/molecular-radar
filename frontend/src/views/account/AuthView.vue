@@ -13,11 +13,17 @@ const role = ref<Exclude<Role, 'admin'>>('researcher')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const usernameHint = 'От 3 до 64 символов: латинские буквы, цифры, точка, дефис или подчёркивание.'
+const usernamePattern = /^[A-Za-z0-9_.-]{3,64}$/
 watch(() => route.path, () => { password.value = ''; repeat.value = ''; error.value = '' })
 async function submit() {
   if (busy.value) return
   error.value = ''
   notice.value = ''
+  if (!usernamePattern.test(username.value)) {
+    error.value = 'Имя пользователя: ' + usernameHint
+    return
+  }
   busy.value = true
   try {
     if (registering.value) {
@@ -41,10 +47,12 @@ async function submit() {
       <h1>{{ registering ? 'Регистрация' : admin ? 'Вход администратора' : 'Вход в систему' }}</h1>
       <p class="muted">{{ admin ? 'Только для существующих администраторов.' : registering ? 'Создайте собственный аккаунт для работы с радаром.' : 'Ваши исследования и доступные вам выпуски.' }}</p>
       <form class="auth-form" @submit.prevent="submit">
-        <label>Имя пользователя<input v-model.trim="username" autocomplete="username" required minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]+" :disabled="busy"></label>
+        <label>Имя пользователя<input v-model="username" autocomplete="username" required minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]+" aria-describedby="username-hint" :disabled="busy">
+          <small id="username-hint" class="muted">{{ usernameHint }}</small>
+        </label>
         <label>Пароль<input v-model="password" type="password" :autocomplete="registering ? 'new-password' : 'current-password'" required :minlength="registering ? 12 : undefined" maxlength="128" :disabled="busy"></label>
         <template v-if="registering">
-          <small class="muted">От 12 символов. Имя пользователя: латиница, цифры, точка, дефис или подчёркивание.</small>
+          <small class="muted">Пароль от 12 символов.</small>
           <label>Повторите пароль<input v-model="repeat" type="password" autocomplete="new-password" required :disabled="busy"></label>
           <label>Роль<select v-model="role" :disabled="busy"><option value="researcher">Исследователь</option><option value="viewer">Наблюдатель</option></select></label>
           <p class="muted">Исследователь создаёт свои исследования; наблюдатель читает предоставленные ему выпуски.</p>

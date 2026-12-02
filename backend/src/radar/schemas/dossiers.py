@@ -3,9 +3,9 @@ from decimal import Decimal
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import JsonValue, model_validator
+from pydantic import Field, JsonValue, model_validator
 
-from .common import NonEmptyStr, ReadSchema, Schema, Version
+from .common import Count, NonEmptyStr, NonNegativeDecimal, ReadSchema, Schema, Version
 from .recommendations import RecommendationSummary
 
 DossierStatus = Literal["draft", "reviewed", "published"]
@@ -55,6 +55,43 @@ class DossierPatch(ActorReason):
 
 class DossierRevision(ActorReason):
     pass
+
+
+class TargetCohortCreate(ActorReason):
+    expected_cohort_id: UUID | None
+    name: NonEmptyStr
+    disease_form: NonEmptyStr | None = None
+    age_min: NonNegativeDecimal | None = None
+    age_max: NonNegativeDecimal | None = None
+    line_of_therapy: NonEmptyStr | None = None
+    inclusion: list[NonEmptyStr] = Field(default_factory=list, max_length=40)
+    exclusion: list[NonEmptyStr] = Field(default_factory=list, max_length=40)
+    population: Count | None = None
+    population_min: Count | None = None
+    population_max: Count | None = None
+    assessment_date: date
+    source_record_id: UUID | None = None
+    assumption: NonEmptyStr | None = None
+
+    @model_validator(mode="after")
+    def validate_cohort(self) -> Self:
+        if self.source_record_id is None and self.assumption is None:
+            raise ValueError("Source or explicit expert assumption required")
+        if (
+            self.age_min is not None
+            and self.age_max is not None
+            and self.age_min > self.age_max
+        ):
+            raise ValueError("Invalid age range")
+        bounds = self.population_min, self.population_max
+        if self.population is None:
+            if any(value is not None for value in bounds):
+                raise ValueError("Population bounds require a population estimate")
+        elif any(value is None for value in bounds):
+            raise ValueError("A population estimate requires a range")
+        elif not self.population_min <= self.population <= self.population_max:
+            raise ValueError("Population estimate outside its range")
+        return self
 
 
 class ClaimCreate(ActorReason):
