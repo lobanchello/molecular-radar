@@ -57,26 +57,53 @@ class ToolPlan(DTO):
     summary: str = Field(default="", max_length=500)
 
 
+class SearchPlan(DTO):
+    query: str = Field(min_length=1, max_length=400)
+
+
+def strict_schema(output_type):
+    """Groq strict mode requires all properties and closed objects.
+
+    Retain validation in Pydantic for constraints outside the supported
+    JSON Schema subset. Free-form tool argument dictionaries use JSON mode.
+    """
+    schema = output_type.model_json_schema()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key in ("default", "title", "format", "pattern", "minLength",
+                        "maxLength", "minimum", "maximum", "minItems", "maxItems"):
+                node.pop(key, None)
+            if "const" in node:
+                node["enum"] = [node.pop("const")]
+            if node.get("type") == "object" and "properties" in node:
+                node["additionalProperties"] = False
+                node["required"] = list(node["properties"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(schema)
+    return schema
+
+
 class HybridProvider:
     def __init__(self, settings, transport=None):
         self.s = settings
-        self.research_model = "perplexity:" + settings.perplexity_mode
+        self.research_model = "tavily:agent"
         self.http = httpx.AsyncClient(
             timeout=settings.ai_timeout_seconds,
-            trust_env=False,
-            follow_redirects=False,
-            transport=transport,
+            trust_env=False, follow_redirects=False, transport=transport,
         )
 
     async def close(self):
         await self.http.aclose()
 
     async def post(self, url, key, payload, provider):
+        headers = {"Authorization": "Bearer " + key.get_secret_value()} if key else {}
         try:
-            r = await self.http.post(
-                url, headers={"Authorization": "Bearer " + key.get_secret_value()},
-                json=payload,
-            )
+            r = await self.http.post(url, headers=headers, json=payload)
         except httpx.TimeoutException:
             raise AIError("PROVIDER_TIMEOUT", 503) from None
         except httpx.HTTPError:
@@ -85,6 +112,8 @@ class HybridProvider:
             log.warning("provider_http_error provider=%s status=%s", provider, r.status_code)
             if r.status_code == 429:
                 raise AIError("PROVIDER_RATE_LIMIT", 429, retry_delay(r.headers.get("Retry-After")))
+            if provider == "tavily" and r.status_code in {402, 432, 433}:
+                raise AIError("SEARCH_CREDITS_EXHAUSTED", 422)
             if r.status_code in {401, 403}:
                 raise AIError("PROVIDER_AUTH_FAILED", 403)
             if r.status_code >= 500:
@@ -100,30 +129,40 @@ class HybridProvider:
 
     async def structured(self, model, prompt, output_type, context):
         system = DISEASE_PLANNER_SYSTEM if context is None else SYSTEM
+        if output_type is SearchPlan:
+            system = RESEARCH_SYSTEM + " Return one concise search query, not links. Preserve indication, candidate, region and native-language terminology."
         if output_type is ToolPlan:
             system = "Plan at most two permitted medical API calls. Do not make clinical claims."
-        schema = json.dumps(output_type.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+        if output_type is ToolPlan:
+            schema = json.dumps(output_type.model_json_schema(), ensure_ascii=False)
+            system += "\nReturn only JSON matching: " + schema
+            response_format = {"type": "json_object"}
+        else:
+            response_format = {"type": "json_schema", "json_schema": {
+                "name": output_type.__name__, "strict": True,
+                "schema": strict_schema(output_type),
+            }}
         data = await self.post(
-            self.s.qwen_base_url.rstrip("/") + "/chat/completions",
-            self.s.qwen_api_key,
+            "https://api.groq.com/openai/v1/chat/completions",
+            self.s.groq_api_key,
             {
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": system + "\nReturn only a JSON object matching this schema: " + schema},
+                    {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
-                "response_format": {"type": "json_object"},
-                "enable_thinking": False,
-                "max_tokens": self.s.ai_max_output_tokens,
+                "response_format": response_format,
+                "reasoning_effort": "none" if model.startswith("qwen/") else "low",
+                "max_completion_tokens": self.s.ai_max_output_tokens,
                 "temperature": 0.1,
             },
-            "qwen",
+            "groq",
         )
         try:
             choice = data["choices"][0]
             usage = data["usage"]
             if choice.get("finish_reason") != "stop":
-                log.warning("qwen_output_incomplete reason=%s", choice.get("finish_reason") == "length")
+                log.warning("groq_output_incomplete reason_length=%s", choice.get("finish_reason") == "length")
                 raise ValueError()
             output = output_type.model_validate_json(choice["message"]["content"])
             return output, Usage(
@@ -131,86 +170,55 @@ class HybridProvider:
                 output_tokens=usage["completion_tokens"],
             )
         except ValidationError as exc:
-            # Only schema error types, never model contents or credentials.
-            log.warning("qwen_schema_invalid types=%s", sorted({e["type"] for e in exc.errors(include_input=False)})[:8])
+            log.warning("groq_schema_invalid types=%s", sorted({e["type"] for e in exc.errors(include_input=False)})[:8])
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
         except (KeyError, IndexError, TypeError, ValueError):
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
 
     async def research(self, model, prompt):
-        # The Search API avoids LLM token cost. Agent API is available for deeper search.
-        if model == "perplexity:search":
-            try:
-                payload = json.loads(prompt.split("\nINPUT DATA:\n", 1)[-1])
-                query = f"{payload['disease']} {payload['task']} {payload['period_start']} to {payload['period_end']} {' '.join(payload.get('countries', []))}"
-            except (ValueError, KeyError, TypeError):
-                query = prompt
-            data = await self.post(
-                "https://api.perplexity.ai/search", self.s.perplexity_api_key,
-                {"query": query[:1000], "max_results": 12, "max_tokens_per_page": 200}, "perplexity",
-            )
-            if not isinstance(data.get("results"), list):
-                raise AIError("MODEL_OUTPUT_INVALID", 502)
-            urls = public_leads(x.get("url") for x in data["results"] if isinstance(x, dict))
-            return urls, Usage(requests=1, tool_calls=1)
-        data = await self.post(
-            "https://api.perplexity.ai/v1/agent", self.s.perplexity_api_key,
-            {
-                "effort": self.s.perplexity_effort,
-                "instructions": RESEARCH_SYSTEM,
-                "input": prompt,
-                "tools": [{"type": "web_search"}],
-                "max_steps": 3,
-                "max_output_tokens": 1000,
-                "store": False,
-            },
-            "perplexity",
-        )
-        if data.get("status") not in {"completed", "incomplete"}:
-            raise AIError("PROVIDER_REJECTED", 502)
-        urls = []
-        tool_calls = 0
-        for item in data.get("output", []):
-            if not isinstance(item, dict):
-                continue
-            if item.get("type") == "search_results":
-                tool_calls += 1
-                urls.extend(x.get("url") for x in item.get("results", []) if isinstance(x, dict))
-            for part in item.get("content", []):
-                if isinstance(part, dict):
-                    urls.extend(a.get("url") for a in part.get("annotations", [])
-                                if isinstance(a, dict) and a.get("type") == "url_citation")
         try:
-            u = data["usage"]
-            return public_leads(urls), Usage(
-                requests=1, input_tokens=u["input_tokens"],
-                output_tokens=u["output_tokens"], tool_calls=max(1, tool_calls),
+            payload = json.loads(prompt.split("\nINPUT DATA:\n", 1)[-1])
+            query = f"{payload['disease']} {payload['task']} {' '.join(payload.get('countries', []))}"
+        except (ValueError, KeyError, TypeError):
+            query = prompt
+        usage = Usage()
+        if model == "tavily:agent":
+            plan, usage = await self.structured(
+                self.s.ai_fast_model, prompt, SearchPlan, {},
             )
-        except (KeyError, TypeError, ValueError):
-            raise AIError("MODEL_OUTPUT_INVALID", 502) from None
+            query = plan.query
+        # Always one basic credit; never request answers, raw content or advanced depth.
+        data = await self.post(
+            "https://api.tavily.com/search", self.s.tavily_api_key,
+            {"query": query[:400], "search_depth": "basic", "auto_parameters": False,
+             "max_results": 10, "include_answer": False, "include_raw_content": False},
+            "tavily",
+        )
+        if not isinstance(data.get("results"), list):
+            raise AIError("MODEL_OUTPUT_INVALID", 502)
+        urls = public_leads(x.get("url") for x in data["results"] if isinstance(x, dict))
+        return urls, usage.plus(Usage(requests=1, tool_calls=1))
 
     async def embeddings(self, model, texts):
+        if not self.s.ai_embeddings_enabled:
+            raise AIError("LOCAL_EMBEDDINGS_DISABLED", 422)
         data = await self.post(
-            self.s.qwen_base_url.rstrip("/") + "/embeddings",
-            self.s.qwen_api_key,
-            {"model": model, "input": texts, "dimensions": 1024, "encoding_format": "float"},
-            "qwen_embedding",
+            "http://embeddings:11434/api/embed", None,
+            {"model": model, "input": texts, "truncate": False, "keep_alive": "2m"},
+            "local_embedding",
         )
         try:
-            rows = sorted(data["data"], key=lambda item: item["index"])
-            if [r["index"] for r in rows] != list(range(len(texts))):
+            vectors = data["embeddings"]
+            if len(vectors) != len(texts) or any(
+                len(v) != 1024 or not all(type(x) in (float, int) and math.isfinite(x) for x in v)
+                for v in vectors
+            ):
                 raise ValueError()
-            vectors = [r["embedding"] for r in rows]
-            if any(len(v) != 1024 or not all(type(x) in (float, int) and math.isfinite(x) for x in v) for v in vectors):
-                raise ValueError()
-            usage = data["usage"]
-            tokens = usage.get("prompt_tokens", usage.get("total_tokens"))
-            return vectors, Usage(requests=1, input_tokens=tokens)
+            return vectors, Usage(requests=1)
         except (KeyError, TypeError, ValueError, IndexError):
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
 
     async def step(self, model, prompt, context, history=None, results=None):
-        # Existing signed worker tool protocol is preserved; no arbitrary execution.
         if history is not None:
             prompt = history + "\nTOOL RESULTS:\n" + json.dumps(results, ensure_ascii=False)
         allowed = {n: TOOL_SPECS[n].model_json_schema() for n in context.allowed_tools if n in TOOL_SPECS}
