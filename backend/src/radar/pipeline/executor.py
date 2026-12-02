@@ -555,6 +555,7 @@ class RadarPipelineExecutor:
                 KEY: row.statistics.get(KEY, {}),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
+                "ai_diagnostics": [n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))],
                 "ai_responses_count": len(self.outputs),
                 "ai_completed_count": sum(
                     item.get("response", {}).get("status") == "completed"
@@ -615,17 +616,34 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         ))
         refs = sorted({str(e["id"]) for e in candidate.get("evidence", [])
                        if e.get("id")}, key=str)
+        candidate_events = candidate.get("events") or []
+        phases = ", ".join(candidate.get("phases") or []) or "не установлены"
+        studies_count = len(candidate.get("study_ids") or [])
+        negative = sum(e.get("signal") == "negative" for e in candidate_events)
+        stopped = sum(e.get("kind") in {"terminated", "suspended"} for e in candidate_events)
+        publications = sum(e.get("kind") in {"final_results", "interim_results"} for e in candidate_events)
+        clinical_summary = (
+            f"В срезе: {studies_count} исследований; фазы: {phases}; "
+            f"{len(candidate_events)} событий, включая {publications} публикаций результатов. "
+            f"Отрицательных сигналов: {negative}; событий остановки или приостановки: {stopped}. "
+            "Публикация результатов сама по себе не подтверждает эффективность."
+        )
+        risk = (
+            "Зафиксирован отрицательный сигнал или остановка исследования; необходимо проверить причину и сопоставимость."
+            if negative or stopped else
+            "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
+        )
         payload = RecommendationCreate(
             dossier_id=dossier.id, action="monitor", conditional=True,
             rationale={
-                "clinical": "Найдены сведения о кандидате; эффективность и безопасность требуют экспертной проверки.",
-                "russian_demand": "Подтверждённая оценка спроса отсутствует.",
+                "clinical": clinical_summary,
+                "russian_demand": ("Целевая когорта определена; необходимо рассчитать спрос и выручку." if cohort else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."),
                 "legal": "Патентная чистота и права не подтверждены.",
                 "technology": "Производственная осуществимость требует оценки.",
                 "evidence_refs": refs,
             },
-            main_risk="Недостаточная проверенность клинических, правовых и экономических данных.",
-            reconsider_if="После экспертной проверки первичных источников, патентов и экономических сценариев.",
+            main_risk=risk,
+            reconsider_if="После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
         session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-pipeline"))
     await session.flush()
