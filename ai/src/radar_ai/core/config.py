@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[3] / ".env",
         env_file_encoding="utf-8",
+        secrets_dir=Path("/run/secrets") if Path("/run/secrets").is_dir() else None,
         extra="ignore",
         hide_input_in_errors=True,
     )

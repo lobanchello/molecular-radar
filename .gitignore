@@ -34,3 +34,11 @@ dist/
 # OS
 .DS_Store
 Thumbs.db
+# Compose credentials, local evidence and backups
+/secrets/
+/deploy/imports/*
+!/deploy/imports/README.md
+/backend/pipeline-output/
+/backend/data/imports/*
+!/backend/data/imports/README.md
+/backups/
