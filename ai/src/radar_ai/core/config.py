@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     tavily_api_key: SecretStr | None = None
     ai_primary_model: str = "qwen/qwen3.8-27b"
     ai_fast_model: str = "openai/gpt-oss-20b"
+    ai_complex_model: str = "openai/gpt-oss-120b"
     ai_embedding_model: str = "bge-m3"
     ai_embeddings_enabled: bool = False
     ai_tavily_daily_limit: int = Field(default=30, ge=1, le=1000)
