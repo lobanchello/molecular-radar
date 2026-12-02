@@ -36,9 +36,9 @@ HOSTS = {
     "chictr": ("www.chictr.org.cn", "chictr.org.cn"),
     "grls": ("grls.rosminzdrav.ru",),
     "patents": (
-        "patentscope.wipo.int",
-        "worldwide.espacenet.com",
-        "patents.google.com",
+        "fips.ru",
+        "rospatent.gov.ru",
+        "eapo.org",
     ),
     "fda_labels": ("www.accessdata.fda.gov", "www.fda.gov"),
     "fda": ("www.accessdata.fda.gov", "www.fda.gov"),
@@ -86,6 +86,7 @@ def dynamic_url(url):
         host = (p.hostname or "").encode("idna").decode("ascii").lower()
         if (
             p.scheme != "https" or p.username or p.password or p.port not in (None, 443)
+            or any(host == d or host.endswith("." + d) for d in ("patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com"))
             or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
             or host.endswith((".local", ".internal", ".localhost", ".test", ".invalid", ".example", ".onion"))
             or len(host) > 253
@@ -250,7 +251,7 @@ async def read_document(http, url):
         parser = PageText()
         parser.feed(text)
         text = parser.text()
-    return text.replace("\\x00", "")[:120000], hashlib.sha256(data).hexdigest()
+    return text.replace("\x00", "")[:120000], hashlib.sha256(data).hexdigest()
 
 
 async def retrieve(attempt, pairs, collected, urls):
