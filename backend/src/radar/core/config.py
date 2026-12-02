@@ -101,7 +101,10 @@ class Settings(BaseSettings):
     pipeline_ncbi_email: str = ""
     pipeline_record_limit: int = Field(default=250, ge=1, le=1000)
     pipeline_source_requests: int = Field(default=100, ge=1, le=500)
-    pipeline_ai_document_limit: int = Field(default=12, ge=0, le=40)
+    pipeline_ai_document_limit: int = Field(default=12, ge=-1)
+    pipeline_ai_max_requests: int = Field(default=40, ge=1)
+    pipeline_ai_max_tokens: int = Field(default=40000, ge=1000)
+    pipeline_ai_max_tools: int = Field(default=8, ge=0, le=30)
     pipeline_ai_timeout: float = Field(default=135, gt=0, le=180)
     metrics_host: str = "127.0.0.1"
     api_metrics_port: int = Field(default=9101, ge=0, le=65535)
