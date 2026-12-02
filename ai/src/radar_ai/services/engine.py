@@ -74,8 +74,8 @@ class Engine:
         if req.context.replay or req.context.as_of != datetime.now(UTC).date():
             raise AIError("LIVE_SEARCH_DENIED", 422)
         model = getattr(self.provider, "research_model", self.s.ai_fast_model)
-        if req.mode and model.startswith("perplexity:"):
-            model = "perplexity:" + req.mode
+        if req.mode and model.startswith("tavily:"):
+            model = "tavily:" + req.mode
         prompt = (
             "Find primary public documents for the following research task. "
             "Use suggested domains as hints, not an exclusive list. Prefer official and primary sources. "
@@ -93,12 +93,16 @@ class Engine:
                 ensure_ascii=False,
             )
         )
-        estimate = 1 if model == "perplexity:search" else max(6000, self.budget.estimate(prompt))
-        if req.used.tool_calls + (1 if model == "perplexity:search" else 3) > self.s.ai_max_tool_calls:
+        is_search = model.startswith("tavily:")
+        planned = model == "tavily:agent"
+        estimate = 1 if model == "tavily:search" else max(2000, self.budget.estimate(prompt, 300))
+        if req.used.tool_calls + 1 > self.s.ai_max_tool_calls:
             raise AIError("RUN_BUDGET_EXHAUSTED", 422)
-        self.budget.check_run(req.used, estimate)
+        self.budget.check_run(req.used, estimate, requests=2 if planned else 1)
         async with self.sem:
-            reservation = await self.budget.reserve(model, estimate)
+            if is_search:
+                await self.budget.reserve_search()
+            reservation = await self.budget.reserve(self.s.ai_fast_model if planned else model, estimate)
             try:
                 urls, usage = await self.provider.research(model, prompt)
                 await self.budget.reconcile(reservation, usage.tokens)
@@ -122,9 +126,11 @@ class Engine:
 
     async def embeddings(self, req):
         check_input(req)
-        model = self.s.qwen_embedding_model
+        model = self.s.ai_embedding_model
+        if not self.s.ai_embeddings_enabled:
+            raise AIError("LOCAL_EMBEDDINGS_DISABLED", 422)
         texts = [req.task, *[item.text for item in req.evidence]]
-        estimate = max(1, sum((len(t.encode()) + 2) // 3 for t in texts))
+        estimate = 1
         self.budget.check_run(req.used, estimate)
         if len("".join(texts).encode()) > self.s.ai_max_context_bytes:
             raise AIError("CONTEXT_TOO_LARGE", 422)
