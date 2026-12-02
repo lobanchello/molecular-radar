@@ -584,7 +584,7 @@ class RadarPipelineExecutor:
                         timeout=settings.pipeline_ai_timeout,
                     ) as ai:
                         await discovery_step(
-                            self.attempt, ai, state, collected, pairs, public_rows
+                            self.attempt, ai, state, collected, pairs, public_rows, registry=registry
                         )
                 if discovery and not discovery.get("ranked") and not stopped:
                     state["jobs"] = ranked_jobs()
