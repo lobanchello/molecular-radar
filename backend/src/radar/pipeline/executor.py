@@ -13,9 +13,10 @@ from sqlalchemy import select
 
 from radar.adapters.registry import build_registry
 from radar.core.config import settings
-from radar.core.exceptions.tasks import PermanentError, TemporaryError
+from radar.core.exceptions.tasks import PermanentError, StageDeferred, TemporaryError
 from radar.core.http import SourceHTTP
 from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
+from radar.pipeline.agent_workflow import (KEY as AGENT_KEY, agent_step, checkpoint, rank_candidates, unpack_collection)
 from radar.pipeline.collector import collect_query
 from radar.pipeline.durable_ai import KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
@@ -149,6 +150,7 @@ class RadarPipelineExecutor:
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output
             )
+            await create_automatic_analysis(session, context, context.snapshot_id, result)
             return output
 
     async def saved_collection(self, pairs, manual_ids, archive):
@@ -395,10 +397,22 @@ class RadarPipelineExecutor:
         manifest = load_manifest(settings.pipeline_manifest or None)
         pairs = await self.source_pairs()
         source_map = {key: v[1] for key, v in pairs.items() if v[2]}
-        manual_ids, archive, annotations = await import_manifest(
-            self.attempt, manifest, source_map
-        )
-        saved = settings.pipeline_offline or context.as_of < datetime.now(UTC).date()
+        state = context.statistics.get(AGENT_KEY)
+        agent_mode = bool(state) or settings.pipeline_agent_mode
+        if state:
+            # Only the checkpoint's exact corpus is reused; no live collection on resumption.
+            manual_ids = {k: {UUID(x) for x in v} for k, v in state["manual_ids"].items()}
+            archive = {UUID(k): v for k, v in state["archive"].items()}
+            annotations = {UUID(k): v for k, v in state["annotations"].items()}
+            manifest = state["manifest"]
+            saved = state["saved"]
+            self.notes = list(state["notes"])
+            self.outputs = list(state["outputs"])
+        else:
+            manual_ids, archive, annotations = await import_manifest(
+                self.attempt, manifest, source_map
+            )
+            saved = settings.pipeline_offline or context.as_of < datetime.now(UTC).date()
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30, connect=5), trust_env=False
         ) as http:
@@ -406,7 +420,9 @@ class RadarPipelineExecutor:
                 SourceHTTP(http, request_budget=settings.pipeline_source_requests),
                 ncbi_email=settings.pipeline_ncbi_email or None,
             )
-            if saved:
+            if state:
+                collected = unpack_collection(state["collection"])
+            elif saved:
                 collected = await self.saved_collection(pairs, manual_ids, archive)
             else:
                 # Collector persists exact versioned source data; source failures remain partial.
@@ -433,7 +449,7 @@ class RadarPipelineExecutor:
             studies, events, unstructured = self.normalize(
                 rows, pairs, annotations, dictionary, molecules
             )
-            if not saved:
+            if not saved and not state:
                 names = sorted(
                     {x.candidate for x in [*studies, *events]}, key=canonical_text
                 )
@@ -449,7 +465,31 @@ class RadarPipelineExecutor:
                 "time_budget"
             )
             ai_input_count = len(unstructured)
-            if (
+            if agent_mode and not saved and settings.ai_service_token and settings.ai_service_token.get_secret_value():
+                if state is None:
+                    jobs = rank_candidates(context, studies, events, molecules, settings.pipeline_agent_candidates)
+                    state = {"jobs": jobs, "outputs": [], "notes": list(self.notes),
+                             "saved": saved, "manifest": manifest,
+                             "manual_ids": {k: sorted(map(str, v)) for k, v in manual_ids.items()},
+                             "archive": {str(k): v for k,v in archive.items()},
+                             "annotations": {str(k): v for k,v in annotations.items()}}
+                    if not jobs:
+                        state["notes"].append("AI analysis incomplete: no ranked candidate with eligible events")
+                    await checkpoint(self.attempt, state, collected, stage="researching")
+                    if jobs:
+                        raise StageDeferred(0)
+                if context.statistics.get("control") == "stop_requested":
+                    state["notes"].append("AI analysis incomplete: stopped by owner")
+                    for job in state["jobs"]:
+                        job["step"] = "done"
+                if any(j["step"] != "done" for j in state["jobs"]):
+                    async with DurableAIClient(self.attempt, settings.ai_service_url,
+                        settings.ai_service_token.get_secret_value(), timeout=settings.pipeline_ai_timeout) as ai:
+                        await agent_step(self.attempt, ai, state, collected, pairs, rows, molecules)
+                self.outputs = state["outputs"]
+                self.notes.extend(state["notes"])
+                ai_state = "responses_saved" if self.outputs else "no_responses"
+            elif (
                 settings.ai_service_token is not None
                 and settings.ai_service_token.get_secret_value()
                 and not saved
@@ -525,6 +565,7 @@ class RadarPipelineExecutor:
                 limitations=sorted(set(self.notes)),
                 pipeline_version=VERSION,
                 ai_outputs=self.outputs,
+                candidate_analyses={j["name"]: j["analysis"] for j in (state or {}).get("jobs", []) if j.get("analysis")},
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -548,7 +589,7 @@ class RadarPipelineExecutor:
                 for item in self.outputs
             ]
             stats = {
-                **row.statistics,
+                **{k:v for k,v in row.statistics.items() if k != AGENT_KEY},
                 "stage": "finished",
                 "pipeline_version": VERSION,
                 "raw_record_count": len(collected.all_record_ids),
