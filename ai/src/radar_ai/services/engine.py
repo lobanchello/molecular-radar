@@ -109,7 +109,8 @@ class Engine:
                 CALLS.labels(model, "error").inc()
                 raise
         limitations = [] if urls else ["NO_SEARCH_LEADS"]
-        if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
+        if (req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run
+                or req.used.plus(usage).tool_calls > self.s.ai_max_tool_calls):
             limitations.append("RUN_BUDGET_EXHAUSTED")
         return self.reply(
             model,
