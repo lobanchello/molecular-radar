@@ -124,7 +124,7 @@ async def extract_rows(
     request_timeout=135,
 ):
     from radar.clients.ai_tools import EXTERNAL, AIToolExecutor
-    from radar.core.exceptions.tasks import PermanentError, TemporaryError
+    from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
     from radar.pipeline.durable_ai import BudgetExhausted
 
     events, outputs, notes = [], [], []
@@ -148,13 +148,14 @@ async def extract_rows(
     await attempt.update_progress({"stage": "analyzing", "ai_relevant_documents": len(rows)})
     if not rows:
         notes.append("AI extraction skipped: no relevant text fragments")
-    if len(rows) > limit:
-        notes.append(f"AI document limit: {limit}/{len(rows)}")
-    for index, row in enumerate(rows[:limit], 1):
+    selected = rows if limit == -1 else rows[:limit]
+    if len(selected) < len(rows):
+        notes.append(f"AI document limit: {len(selected)}/{len(rows)}")
+    for index, row in enumerate(selected, 1):
         await attempt.update_progress({
             "stage": "analyzing",
             "ai_document_index": index,
-            "ai_document_total": min(limit, len(rows)),
+            "ai_document_total": len(selected),
         })
         if time.monotonic() + request_timeout >= deadline:
             notes.append("AI soft time budget reached")
@@ -169,28 +170,57 @@ async def extract_rows(
             notes.append(f"Unstructured indication needs review: {row.external_id}")
             continue
         ctx = ai_context(attempt)
-        try:
-            answer = await ai.analyze(
-                "extract",
-                ctx,
-                corpus,
-                "Extract investigational candidates for the selected disease and dated events. Do not assign success from study status. Distinguish country/site and national approval. Keep evidence exact; unknowns remain unknown.",
-            )
-        except BudgetExhausted:
-            notes.append("AI run budget exhausted")
+        answer = None
+        stop = False
+        for retry in range(3):
+            try:
+                answer = await ai.analyze(
+                    "extract", ctx, corpus,
+                    "Extract investigational candidates for the selected disease and dated events. Do not assign success from study status. Distinguish country/site and national approval. Keep evidence exact; unknowns remain unknown.",
+                )
+                limits = answer.get("limitations", [])
+                if not answer.get("result") and any(
+                    x in limits for x in ("CONTEXT_TOO_LARGE", "CONTEXT_BUDGET_EXCEEDED")
+                ) and len(corpus) > 1 and retry < 2:
+                    outputs.append({"record_id": str(row.id), "response": answer})
+                    corpus = corpus[:1]
+                    answer = None
+                    notes.append("AI context reduced to first source fragment")
+                    continue
+                break
+            except RateLimitError as exc:
+                delay = max(1.0, exc.retry_after or 60.0)
+                if retry == 2 or delay > 90 or time.monotonic() + delay + request_timeout >= deadline:
+                    notes.append("AI rate limit: retry budget or time exhausted")
+                    stop = True
+                    break
+                await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": round(delay)})
+                await asyncio.sleep(delay)
+                await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": 0})
+            except BudgetExhausted:
+                notes.append("AI run budget exhausted")
+                stop = True
+                break
+            except (TemporaryError, PermanentError) as exc:
+                notes.append("AI extraction unavailable: " + type(exc).__name__ + " (" + str(exc) + ")")
+                stop = True
+                break
+        if stop:
             break
-        except (TemporaryError, PermanentError) as exc:
-            notes.append("AI extraction unavailable: " + type(exc).__name__ + " (" + str(exc) + ")")
-            break
-        outputs.append({"record_id": str(row.id), "response": answer})
-        if answer.get("status") != "completed" or not answer.get("result"):
-            notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
+        if answer is None:
             continue
-        events.extend(ai_events(answer["result"], row, corpus))
+        outputs.append({"record_id": str(row.id), "response": answer})
+        if answer.get("status") != "completed":
+            notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
+        if "RUN_BUDGET_EXHAUSTED" in answer.get("limitations", []):
+            break
+        if answer.get("status") in {"completed", "partial"} and answer.get("result"):
+            # Partial results are not automatically true: apply the same evidence checks.
+            events.extend(ai_events(answer["result"], row, corpus))
     # One bounded agent search, then deterministic/structured extraction of any new records in executor.
     if (
         events
-        and not notes
+        and selected
         and attempt.run.as_of == datetime.now(UTC).date()
         and time.monotonic() + request_timeout * 2 < deadline
     ):
