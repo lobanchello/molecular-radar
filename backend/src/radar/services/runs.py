@@ -11,7 +11,7 @@ from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.runs import InvalidRunStateError, RunNotFoundError
 from radar.core.exceptions.snapshots import SnapshotMismatchError
 from radar.core.security.principal import CurrentUser
-from radar.db.models import Dossier, Run, SourceRun
+from radar.db.models import Dossier, Run, Source, SourceRun
 from radar.repositories.diseases import DiseaseRepository
 from radar.repositories.runs import RunRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -82,6 +82,12 @@ class RunService:
             await self.diseases.get_visible(payload.disease_id, current_user.id),
             DiseaseNotFoundError,
         )
+        if not payload.source_ids and payload.snapshot_id is None:
+            # Working structured APIs are optional tools, not a closed search catalog.
+            source_ids = list((await self.session.scalars(
+                select(Source.id).where(Source.enabled.is_(True), Source.access_method == "api")
+            )).all())
+            payload = payload.model_copy(update={"source_ids": source_ids})
         sources = await self.sources.validate_sources(
             payload.source_ids, reuse=payload.snapshot_id is not None
         )
@@ -112,6 +118,10 @@ class RunService:
                 trace_id=trace_id or uuid4(),
             )
         )
+        if payload.snapshot_id is not None:
+            # Include dynamically discovered source runs in exact replay without changing the saved filter.
+            source_runs = await self.runs.list_source_runs(original.id)
+            sources = await self.sources.validate_sources([sr.source_id for sr in source_runs], reuse=True)
         for source in sources:
             await self.runs.create_source_run(
                 SourceRun(
