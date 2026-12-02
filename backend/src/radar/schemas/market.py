@@ -58,6 +58,11 @@ class CalculateRequest(Schema):
     inputs: MarketInputs
 
 
+class ScenarioPlanRequest(ActorReason):
+    dossier_id: UUID
+    inputs: MarketInputs
+
+
 class ScenarioPatch(ActorReason):
     inputs: MarketInputs
 
