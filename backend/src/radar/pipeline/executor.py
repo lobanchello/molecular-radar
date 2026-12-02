@@ -134,7 +134,11 @@ class RadarPipelineExecutor:
                 }
             await session.flush()
             stats = {
-                **previous.statistics,
+                **{k: v for k, v in previous.statistics.items() if k not in {AGENT_KEY, KEY, "control", "archived"}},
+                "ai_state": "replayed",
+                "ai_reported_requests": 0,
+                "ai_reported_input_tokens": 0,
+                "ai_reported_output_tokens": 0,
                 "stage": "finished",
                 "pipeline_version": previous_version,
                 "replay_of_run_id": str(previous.id),
@@ -404,6 +408,7 @@ class RadarPipelineExecutor:
             archive = {UUID(k): v for k, v in state["archive"].items()}
             annotations = {UUID(k): v for k, v in state["annotations"].items()}
             manifest = state["manifest"]
+            molecules = state.get("molecules", molecules)
             saved = state["saved"]
             self.notes = list(state["notes"])
             self.outputs = list(state["outputs"])
@@ -467,9 +472,10 @@ class RadarPipelineExecutor:
             ai_input_count = len(unstructured)
             if agent_mode and not saved and settings.ai_service_token and settings.ai_service_token.get_secret_value():
                 if state is None:
-                    jobs = rank_candidates(context, studies, events, molecules, settings.pipeline_agent_candidates)
+                    public_ids = {str(r.id) for r in rows if r.id not in annotations or annotations[r.id].get("public_for_ai") is True}
+                    jobs = rank_candidates(context, [s for s in studies if str(s.record_id) in public_ids], [e for e in events if str(e.record_id) in public_ids], molecules, settings.pipeline_agent_candidates)
                     state = {"jobs": jobs, "outputs": [], "notes": list(self.notes),
-                             "saved": saved, "manifest": {"cohorts": [c for c in manifest.get("cohorts", []) if c.get("disease") == dictionary["name_en"]]},
+                             "saved": saved, "molecules": molecules, "manifest": {"cohorts": [c for c in manifest.get("cohorts", []) if c.get("disease") == dictionary["name_en"]]},
                              "manual_ids": {k: sorted(map(str, v)) for k, v in manual_ids.items()},
                              "archive": {str(k): v for k,v in archive.items()},
                              "annotations": {str(k): {a:b for a,b in v.items() if a != "record"} for k,v in annotations.items()}}
@@ -477,14 +483,14 @@ class RadarPipelineExecutor:
                         state["notes"].append("AI analysis incomplete: no ranked candidate with eligible events")
                     await checkpoint(self.attempt, state, collected, stage="researching")
                     raise StageDeferred(0)
-                if context.statistics.get("control") == "stop_requested":
-                    state["notes"].append("AI analysis incomplete: stopped by owner")
+                if context.statistics.get("control") == "stop_requested" or (datetime.now(UTC) - context.created_at).total_seconds() + 180 >= settings.job_retry_window_seconds:
+                    state["notes"].append("AI analysis incomplete: stopped by owner or remaining time budget exhausted")
                     for job in state["jobs"]:
                         job["step"] = "done"
                 if any(j["step"] != "done" for j in state["jobs"]):
                     async with DurableAIClient(self.attempt, settings.ai_service_url,
                         settings.ai_service_token.get_secret_value(), timeout=settings.pipeline_ai_timeout) as ai:
-                        await agent_step(self.attempt, ai, state, collected, pairs, rows, molecules)
+                        await agent_step(self.attempt, ai, state, collected, pairs, [r for r in rows if r.id not in annotations or annotations[r.id].get("public_for_ai") is True], molecules, registry=registry)
                 self.outputs = state["outputs"]
                 self.notes.extend(state["notes"])
                 ai_state = "responses_saved" if self.outputs else "no_responses"
@@ -564,6 +570,7 @@ class RadarPipelineExecutor:
                 limitations=sorted(set(self.notes)),
                 pipeline_version=VERSION,
                 ai_outputs=self.outputs,
+                candidate_priorities=[{"name": j["name"], "score": j["score"]} for j in (state or {}).get("jobs", [])],
                 candidate_analyses={j["name"]: j["analysis"] for j in (state or {}).get("jobs", []) if j.get("analysis")},
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
@@ -595,7 +602,9 @@ class RadarPipelineExecutor:
                 "eligible_record_count": len(rows),
                 "candidate_count": len(result["candidates"]),
                 "event_count": len(result["events"]),
-                "elapsed_seconds": round(time.monotonic() - self.started, 3),
+                "elapsed_seconds": round((datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds(), 3),
+                "agent_candidates_done": sum(j["step"] == "done" for j in (state or {}).get("jobs", [])),
+                "agent_candidates_analyzed": sum(bool(j.get("analysis")) for j in (state or {}).get("jobs", [])),
                 KEY: row.statistics.get(KEY, {}),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
@@ -657,6 +666,9 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             continue
         content = service._build_content(run.id, result, candidate, cohort)
         names = {canonical_text(candidate["name"]), *(canonical_text(a["alias"]) for a in candidate.get("aliases", []))}
+        priorities = result.get("candidate_priorities", [])
+        if priorities and not any(canonical_text(p["name"]) in names for p in priorities):
+            continue
         analysis = next((v for k,v in result.get("candidate_analyses", {}).items()
                          if canonical_text(k) in names), None)
         sections = ("clinical", "safety", "regulatory", "patents", "technology", "alternatives", "demand")
@@ -702,7 +714,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
         )
         def statements(*keys):
-            return "\\n".join(claim["statement"] for key in keys
+            return "\n".join(claim["statement"] for key in keys
                               for claim in (analysis or {}).get(key, []))
 
         action = (analysis or {}).get("proposed_action") or "monitor"
