@@ -171,19 +171,23 @@ services:
     environment:
       AI_HOST: 0.0.0.0
       AI_PORT: "8001"
-      AI_PROVIDER: groq
-      AI_PRIMARY_MODEL: openai/gpt-oss-120b
-      AI_FAST_MODEL: openai/gpt-oss-20b
+      AI_PROVIDER: qwen-perplexity
+      AI_PRIMARY_MODEL: "${RADAR_QWEN_PRIMARY_MODEL:-qwen3.5-plus}"
+      AI_FAST_MODEL: "${RADAR_QWEN_FAST_MODEL:-qwen3.5-flash}"
+      QWEN_BASE_URL: "${RADAR_QWEN_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}"
+      PERPLEXITY_MODE: "${RADAR_PERPLEXITY_MODE:-search}"
+      PERPLEXITY_EFFORT: "${RADAR_PERPLEXITY_EFFORT:-fast}"
+      AI_MAX_OUTPUT_TOKENS: "${RADAR_AI_MAX_OUTPUT_TOKENS:-1800}"
       AI_MAX_REQUESTS_PER_RUN: "${RADAR_AI_MAX_REQUESTS_PER_RUN:-300}"
       AI_MAX_TOKENS_PER_RUN: "${RADAR_AI_MAX_TOKENS_PER_RUN:-500000}"
       AI_MAX_TOOL_CALLS: "${RADAR_AI_MAX_TOOL_CALLS:-30}"
-      AI_TPM: "${RADAR_AI_TPM:-8000}"
+      AI_TPM: "${RADAR_AI_TPM:-16000}"
       AI_RPM: "${RADAR_AI_RPM:-30}"
       AI_TPD: "${RADAR_AI_TPD:-200000}"
       AI_RPD: "${RADAR_AI_RPD:-1000}"
       AI_DOCS_ENABLED: "false"
       PYDANTIC_AI_NO_BANNER: "1"
-    secrets: [ai_service_token, groq_api_key]
+    secrets: [ai_service_token, qwen_api_key, perplexity_api_key]
     networks: [ai_net, egress_net]
     healthcheck:
       test: ["CMD", "python", "/app/docker/health.py"]
@@ -248,5 +252,7 @@ secrets:
     file: ./secrets/redis_password
   ai_service_token:
     file: ./secrets/ai_service_token
-  groq_api_key:
-    file: ./secrets/groq_api_key
+  qwen_api_key:
+    file: ./secrets/qwen_api_key
+  perplexity_api_key:
+    file: ./secrets/perplexity_api_key
