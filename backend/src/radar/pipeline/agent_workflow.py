@@ -308,11 +308,16 @@ def section_assessment(answer, job, corpus, sections):
 def advance_section(job, status):
     index = job.get("section_cursor", 0)
     label, _, _ = ANALYSIS_TASKS[index]
-    job.setdefault("section_status", {})[label] = status
+    previous = job.setdefault("section_status", {}).get(label)
+    job["section_status"][label] = previous if previous in {"grounded", "partial"} and status not in {"grounded", "partial"} else status
     job["section_cursor"] = index + 1
     job.pop("packet", None)
     job.pop("section_retry", None)
-    job["step"] = "rag" if index + 1 < len(ANALYSIS_TASKS) else "decision"
+    if job.pop("gap_retry_active", False):
+        job["section_cursor"] = len(ANALYSIS_TASKS)
+        job["step"] = "decision"
+    else:
+        job["step"] = "rag" if index + 1 < len(ANALYSIS_TASKS) else "decision"
 
 
 def region_rows(rows, pairs, russian):
@@ -354,7 +359,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     # Preserve active checkpoints from the previous release.
     if step in {"analyze", "russia"}:
         step = job["step"] = "rag"
-    stage = "researching" if step in {"api", "research", "fetch"} else "analyzing"
+    stage = "researching" if step in {"api", "research", "fetch", "gap_fetch"} else "analyzing"
     await attempt.update_progress({"stage": stage, "agent_candidate": job["name"], "ai_wait_seconds": 0})
     try:
         if step == "api":
@@ -447,7 +452,39 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             else:
                 state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims")
                 advance_section(job, "invalid_or_insufficient")
+        elif step == "gap_fetch":
+            ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []))
+            new_ids = set(ids) - set(job["extra"]) - set(job["records"])
+            job["extra"] = sorted(set(job["extra"]) | set(ids))
+            state["notes"].extend(notes)
+            if new_ids:
+                job["section_cursor"] = job["gap_index"]
+                job["gap_retry_active"] = True
+                job["step"] = "rag"
+            else:
+                job["step"] = "decision"
         elif step == "decision":
+            missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
+                            if job.get("section_status", {}).get(label) != "grounded"), None)
+            if missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
+                job["gap_attempted"] = True
+                job["gap_index"] = missing
+                label, sections, russian = ANALYSIS_TASKS[missing]
+                task = f"{job['name'][:120]}: find primary documents for missing sections {', '.join(sections)}."
+                if russian:
+                    task += " Россия: регистрация, клинические рекомендации, пациенты, закупки, патенты."
+                answer = await ai.request("research/search", {
+                    "context": {**context, "countries": []} if russian else context,
+                    "domains": [], "task": task[:500], "mode": "search",
+                })
+                state["browser_searches"] = state.get("browser_searches", 0) + 1
+                state["outputs"].append({"role": "gap_researcher", "candidate": job["name"],
+                                         "section": label, "response": answer})
+                job["urls"] = (answer.get("result") or {}).get("urls", [])
+                job["step"] = "gap_fetch" if job["urls"] else "decision"
+                state["cursor"] = (idx + 1) % len(jobs)
+                await checkpoint(attempt, state, collected, stage="researching")
+                raise StageDeferred(0)
             corpus = decision_packet(job, rows)
             if job.get("analysis") and corpus:
                 answer = await ai.analyze("recommendations/generate", context, corpus,
@@ -479,6 +516,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             job["step"] = "research"
         elif step in {"api", "fetch"}:
             job["step"] = "research"
+        elif step == "gap_fetch":
+            job["step"] = "decision"
         else:
             job["step"] = "done"
     except BudgetExhausted:
@@ -500,6 +539,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 advance_section(job, "failed")
         elif step == "rag":
             advance_section(job, "failed")
+        elif step == "gap_fetch":
+            job["step"] = "decision"
         else:
             job["step"] = "done"
     state["cursor"] = (idx + 1) % len(jobs)
