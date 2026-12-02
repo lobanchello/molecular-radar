@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     pipeline_record_limit: int = Field(default=250, ge=1, le=1000)
     pipeline_source_requests: int = Field(default=100, ge=1, le=500)
     pipeline_agent_mode: bool = True
+    pipeline_live_budget_seconds: int = Field(default=300, ge=60, le=1800)
+    pipeline_max_quota_wait_seconds: int = Field(default=65, ge=1, le=180)
+    pipeline_gap_search: bool = False
     pipeline_agent_candidates: int = Field(default=3, ge=1, le=5)
     pipeline_browser_search: bool = True
     pipeline_embedding_model: str = "bge-m3"
