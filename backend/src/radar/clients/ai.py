@@ -43,7 +43,7 @@ class AIClient:
         if r.status_code in {503, 504}:
             raise TemporaryError("AI unavailable")
         if r.status_code != 200:
-            raise PermanentError("AI request rejected")
+            raise PermanentError(f"AI request rejected (HTTP {r.status_code})")
         try:
             data = r.json()
             usage = data["usage"]
