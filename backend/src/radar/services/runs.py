@@ -1,15 +1,17 @@
 from copy import deepcopy
+from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from radar.core.exceptions.diseases import DiseaseNotFoundError
 from radar.core.exceptions.runs import InvalidRunStateError, RunNotFoundError
+from radar.core.exceptions.base import ConflictError
 from radar.core.exceptions.snapshots import SnapshotMismatchError
 from radar.core.security.principal import CurrentUser
-from radar.db.models import Run, SourceRun
+from radar.db.models import Dossier, Run, SourceRun
 from radar.repositories.diseases import DiseaseRepository
 from radar.repositories.runs import RunRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -131,7 +133,84 @@ class RunService:
         await AccessService(self.session).require_run_read(run_id, current_user)
         row = require(await self.runs.get_by_id(run_id), RunNotFoundError)
         data = RunDetail.model_validate(row)
-        return data.model_copy(update={"stage": row.statistics.get("stage")})
+        return data.model_copy(update={"stage": row.statistics.get("stage"),
+            "statistics": {k:v for k,v in row.statistics.items() if k != "agent_checkpoint_v1"}})
+
+    @operation
+    async def control(self, run_id, action, *, current_user):
+        row = await AccessService(self.session).require_run_write(run_id, current_user)
+        await self.session.refresh(row, with_for_update=True)
+        stats = dict(row.statistics)
+        active = row.status in {"pending", "running"}
+        now = datetime.now(UTC)
+        if action in {"archive", "restore"}:
+            if active:
+                raise ConflictError("Stop the run before archiving.")
+            stats["archived"] = action == "archive"
+        elif not active:
+            raise InvalidRunStateError()
+        elif action == "pause":
+            if stats.get("control") == "stop_requested":
+                raise InvalidRunStateError()
+            stats["control"] = "paused" if row.status == "pending" else "pause_requested"
+            if row.status == "pending":
+                stats["stage"] = "paused"
+        elif action == "resume":
+            if stats.get("control") not in {"paused", "pause_requested"}:
+                raise InvalidRunStateError()
+            stats["control"] = "active"
+            if row.status == "pending":
+                stats["stage"] = "queued_stage"
+                row.last_enqueued_at = None
+        elif action == "stop":
+            stats["control"] = "stop_requested"
+            if row.status == "pending" and not stats.get("agent_checkpoint_v1"):
+                row.status = "failed"
+                row.finished_at = now
+                row.next_retry_at = None
+                stats["stage"] = "cancelled"
+                row.errors = [{"code": "USER_CANCELLED", "message": "Cancelled before collection."}]
+                await self.session.execute(update(SourceRun).where(
+                    SourceRun.run_id == run_id, SourceRun.status.in_(["pending", "running"])
+                ).values(status="failed", finished_at=now, error="USER_CANCELLED"))
+            elif row.status == "pending":
+                row.next_retry_at = now
+                row.last_enqueued_at = None
+                stats["stage"] = "queued_stage"
+        row.statistics = stats
+        await self.session.flush()
+        return RunDetail.model_validate(row).model_copy(update={
+            "stage": stats.get("stage"),
+            "statistics": {k:v for k,v in stats.items() if k != "agent_checkpoint_v1"},
+        })
+
+    @operation
+    async def repeat(self, run_id, replay, *, current_user, trace_id):
+        row = await AccessService(self.session).require_run_write(run_id, current_user)
+        if row.status in {"pending", "running"}:
+            raise InvalidRunStateError()
+        if replay and (row.snapshot_id is None or row.status not in {"completed", "partial"}):
+            raise InvalidRunStateError()
+        params = {k:v for k,v in row.parameters.items() if k in RunCreate.model_fields}
+        params["snapshot_id"] = row.snapshot_id if replay else None
+        if not replay:
+            params["as_of"] = datetime.now(UTC).date()
+        return await self.create(RunCreate.model_validate(params), current_user=current_user, trace_id=trace_id)
+
+    @operation
+    async def delete_terminal(self, run_id, *, current_user):
+        row = await AccessService(self.session).require_run_write(run_id, current_user)
+        await self.session.refresh(row, with_for_update=True)
+        if row.status in {"pending", "running"}:
+            raise InvalidRunStateError()
+        if await self.session.scalar(select(Dossier.id).where(Dossier.run_id == run_id).limit(1)):
+            raise ConflictError("Run has dependent dossiers; use archive.", code="RUN_HAS_DOSSIERS")
+        if row.snapshot_id and await self.session.scalar(select(Run.id).where(
+            Run.snapshot_id == row.snapshot_id, Run.id != run_id).limit(1)):
+            raise ConflictError("Snapshot is used by another run; use archive.", code="RUN_HAS_REPLAYS")
+        await self.session.execute(delete(SourceRun).where(SourceRun.run_id == run_id))
+        await self.session.delete(row)
+        await self.session.flush()
 
     @operation
     async def list(
@@ -139,6 +218,7 @@ class RunService:
         disease_id=None,
         status=None,
         snapshot_id=None,
+        archived=False,
         limit=20,
         offset=0,
         *,
@@ -148,6 +228,7 @@ class RunService:
             disease_id=disease_id,
             status=status,
             snapshot_id=snapshot_id,
+            archived=archived,
             limit=limit,
             offset=offset,
             user_id=current_user.id,
