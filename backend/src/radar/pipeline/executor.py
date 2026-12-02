@@ -545,6 +545,11 @@ class RadarPipelineExecutor:
                 "event_count": len(result["events"]),
                 "elapsed_seconds": round(time.monotonic() - self.started, 3),
                 KEY: row.statistics.get(KEY, {}),
+                "ai_responses_count": len(self.outputs),
+                "ai_completed_count": sum(
+                    item.get("response", {}).get("status") == "completed"
+                    for item in self.outputs
+                ),
             }
             incomplete = bool(
                 collected.errors
