@@ -216,17 +216,17 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
 
         delay = max(1, exc.retry_after or 60)
         remaining = (
-            settings.job_retry_window_seconds
+            min(settings.job_retry_window_seconds, settings.pipeline_live_budget_seconds)
             - (datetime.now(UTC) - run.created_at).total_seconds()
         )
-        if remaining > delay + 180:
+        if delay <= settings.pipeline_max_quota_wait_seconds and remaining > delay + 15:
             if stage == "search":
                 state["browser_searches"] -= 1
             await checkpoint(attempt, state, collected, stage="retry_wait")
             await attempt.update_progress({"ai_wait_seconds": round(delay)})
             raise StageDeferred(delay) from None
-        discovery["step"] = "done"
-        state["notes"].append("Discovery search quota exceeds the remaining run time")
+        next_region(discovery, regions)
+        state["notes"].append(f"Discovery {region} quota exceeds permitted wait; retry_after={delay:.0f}s")
     except BudgetExhausted:
         discovery["step"] = "done"
         state["notes"].append("AI run budget exhausted before discovery completed")
