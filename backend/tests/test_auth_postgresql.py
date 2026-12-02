@@ -322,7 +322,7 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
                         ExportRequest(
                             resource_type="run",
                             resource_id=report.id,
-                            format="json",
+                            format="xlsx",
                         ),
                         current_user=user,
                     )
@@ -376,11 +376,11 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
             assert (
                 await ExportService(db).export(
                     ExportRequest(
-                        resource_type="run", resource_id=report.id, format="json"
+                        resource_type="run", resource_id=report.id, format="xlsx"
                     ),
                     current_user=viewer,
                 )
-            ).media_type == "application/json"
+            ).media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             with pytest.raises(ForbiddenError):
                 await access.require_run_write(report.id, viewer)
             with pytest.raises(ForbiddenError):
@@ -414,7 +414,7 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
                 await access.require_run_read(rid, viewer)
             with pytest.raises(NotFoundError):
                 await ExportService(db).export(
-                    ExportRequest(resource_type="run", resource_id=rid, format="json"),
+                    ExportRequest(resource_type="run", resource_id=rid, format="xlsx"),
                     current_user=viewer,
                 )
             assert visible.total == 0
