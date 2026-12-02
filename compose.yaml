@@ -90,7 +90,7 @@ services:
   vector-init:
     image: pgvector/pgvector:0.8.7-pg18-bookworm
     entrypoint: ["/bin/sh", "-ec"]
-    command: ['PGPASSWORD="$(cat /run/secrets/postgres_admin_password)" psql -h db -U postgres -d molecule_radar -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"']
+    command: ['PGPASSWORD="$$(cat /run/secrets/postgres_admin_password)" psql -h db -U postgres -d molecule_radar -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"']
     secrets: [postgres_admin_password]
     networks: [data_net]
     depends_on:
