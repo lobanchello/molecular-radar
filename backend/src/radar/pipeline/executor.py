@@ -574,7 +574,7 @@ class RadarPipelineExecutor:
                 discovery = state.get("discovery")
                 stopped = (
                     context.statistics.get("control") == "stop_requested"
-                    or (datetime.now(UTC) - context.created_at).total_seconds() + 15
+                    or (datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds() + 15
                     >= min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds)
                 )
                 if stopped:
@@ -625,7 +625,7 @@ class RadarPipelineExecutor:
                                 stop_requested = active.statistics.get("control") in {"stop_requested", "pause_requested", "paused"}
                             if stop_requested:
                                 raise StageDeferred(0)
-                            if (datetime.now(UTC) - context.created_at).total_seconds() + 15 >= settings.pipeline_live_budget_seconds:
+                            if (datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds() + 15 >= settings.pipeline_live_budget_seconds:
                                 state["notes"].append("Live analysis time budget exhausted; remaining sections not evaluated")
                                 for job in state["jobs"]:
                                     job["step"] = "done"
@@ -797,6 +797,10 @@ class RadarPipelineExecutor:
                 "agent_candidates_analyzed_russia": sum(
                     bool(j.get("russia")) for j in (state or {}).get("jobs", [])
                 ),
+                "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in (state or {}).get("jobs", [])},
+                "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in (state or {}).get("jobs", [])),
+                "russia_disease_observations": len((state or {}).get("russia_common", {}).get("observations", [])),
+                "russia_disease_stage": (state or {}).get("russia_common", {}).get("step", "not_evaluated"),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
                 "ai_diagnostics": list(dict.fromkeys(
@@ -934,7 +938,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         shared = result.get("russia_disease_evidence") or {}
         common_observations = shared.get("observations", [])
-        cohort_draft = cohort_proposal(candidate, result) if not cohort else None
+        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") == VERSION else None
         if observations or common_observations or shared.get("assessment") or cohort_draft:
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),
@@ -1000,6 +1004,9 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
 
         action = (analysis or {}).get("proposed_action") or "monitor"
+        # Conditional prioritization from an explicit negative event, not absence of evidence.
+        if negative and action == "monitor":
+            action = "deprioritize"
         # Citation matching is insufficient for an actionable investment conclusion.
         if action in {"develop", "license", "manufacture"} and (
             not cohort
