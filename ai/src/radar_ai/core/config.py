@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     qwen_api_key: SecretStr | None = None
     perplexity_api_key: SecretStr | None = None
     qwen_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    perplexity_mode: Literal["agent", "search"] = "search"
+    perplexity_mode: Literal["agent", "search"] = "agent"
     perplexity_effort: str = "fast"
     ai_primary_model: str = "qwen3.5-plus"
     ai_fast_model: str = "qwen3.5-flash"
