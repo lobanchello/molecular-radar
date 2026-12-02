@@ -16,6 +16,7 @@ from radar.core.exceptions.tasks import (
     LeaseLost,
     PermanentError,
     RateLimitError,
+    StageDeferred,
     TemporaryError,
 )
 from radar.core.logging import event
@@ -131,6 +132,9 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
                         run_id, output
                     )
         outcome = output.status
+    except StageDeferred as exc:
+        async with async_session_maker() as session, session.begin():
+            outcome = await QueueRepository(session).defer_stage(run_id, claim.attempt_id, exc.delay)
     except asyncio.CancelledError:
         # No ACK. Reconciler recovers expired running state. A committed result
         # is already terminal if cancellation arrived immediately after commit.
