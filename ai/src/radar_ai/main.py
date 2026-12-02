@@ -117,7 +117,7 @@ def create_app(settings=None, provider=None):
             "status": "ok",
             "provider": s.ai_provider,
             "contract_version": "1",
-            "models": [s.ai_primary_model, s.ai_fast_model],
+            "models": list(dict.fromkeys(m for m in [s.ai_primary_model, s.ai_fast_model, s.ai_complex_model] if m)),
             "researcher": getattr(active_provider, "research_model", "injected"),
         }
 
