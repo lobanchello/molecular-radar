@@ -24,8 +24,19 @@ from radar_ai.services.disease_planner import PlannerRequest, plan_disease
 from radar_ai.services.engine import Engine
 
 
+class OfflineProvider:
+    research_model = "offline"
+
+    async def unavailable(self, *args, **kwargs):
+        raise AIError("OFFLINE_MODE", 422)
+
+    structured = research = embeddings = step = unavailable
+
+
 def create_app(settings=None, provider=None):
     s = settings or Settings()
+    if provider is None and s.ai_provider == "offline":
+        provider = OfflineProvider()
     if provider is None:
         if s.ai_provider != "groq-tavily":
             raise ValueError("Unsupported AI provider")
