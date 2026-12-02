@@ -262,7 +262,31 @@ class CandidateAnalysis(Result):
     conditions: list[Short] = Field(max_length=4)
 
 
+SectionName = Literal["clinical", "safety", "regulatory", "patents", "technology", "alternatives", "demand"]
+
+
+class SectionClaim(DTO):
+    section: SectionName
+    statement: Short
+    evidence: list[Reference] = Field(min_length=1, max_length=2)
+    requires_review: bool = True
+
+
+class CandidateSection(DTO):
+    candidate_name: Short
+    claims: list[SectionClaim] = Field(default_factory=list, max_length=3)
+    limitations: list[Short] = Field(default_factory=list, max_length=4)
+
+
+class EmbeddingRequest(DTO):
+    context: Context
+    task: Short
+    evidence: list[Evidence] = Field(max_length=8)
+    used: Usage = Field(default_factory=Usage)
+
+
 OUTPUTS = {
+    "candidate_section": CandidateSection,
     "candidate_analysis": CandidateAnalysis,
     "relevance": Relevance,
     "extract": Extraction,
