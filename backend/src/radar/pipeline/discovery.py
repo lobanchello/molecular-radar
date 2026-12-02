@@ -139,7 +139,7 @@ def saved_events(state, rows):
     return events
 
 
-async def discovery_step(attempt, ai, state, collected, pairs, rows):
+async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry=None):
     discovery = state["discovery"]
     run = attempt.run
     dictionary = run.parameters["disease_dictionary"]
@@ -185,7 +185,7 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows):
                 next_region(discovery, regions)
         elif stage == "fetch":
             record_ids, notes = await retrieve(
-                attempt, pairs, collected, discovery.pop("urls", [])
+                attempt, pairs, collected, discovery.pop("urls", []), registry=registry
             )
             state["notes"].extend(notes)
             seen = set(discovery.get("seen", []))
