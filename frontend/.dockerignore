@@ -1,0 +1,17 @@
+**
+!package.json
+!pnpm-lock.yaml
+!index.html
+!tsconfig.json
+!vite.config.ts
+!openapi.json
+!src/
+!src/**
+!public/
+!public/**
+!docker/
+!docker/**
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
