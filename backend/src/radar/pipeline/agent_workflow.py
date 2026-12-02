@@ -178,12 +178,12 @@ def validate_analysis(answer, job, corpus):
 
 def supports_numbers(claim):
     """A numeric assertion needs the same number in its cited text."""
-    pattern = r"(?<!\w)[0-9]+(?:[.,][0-9]+)?(?!\w)"
+    pattern = r"(?<![\w.,])[-+−]?[0-9]+(?:[.,][0-9]+)?(?!\w|[.,][0-9])"
     statement = {
-        value.replace(",", ".") for value in re.findall(pattern, claim["statement"])
+        value.replace(",", ".").replace("−", "-").lstrip("+") for value in re.findall(pattern, claim["statement"])
     }
     evidence = {
-        value.replace(",", ".")
+        value.replace(",", ".").replace("−", "-").lstrip("+")
         for ref in claim.get("evidence", [])
         for value in re.findall(pattern, ref["quote"])
     }
@@ -574,7 +574,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     except RateLimitError as exc:
         from radar.core.config import settings
         delay = max(1, exc.retry_after or 60)
-        remaining = min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds) - (datetime.now(UTC) - attempt.run.created_at).total_seconds()
+        remaining = min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds) - (datetime.now(UTC) - (getattr(attempt.run, "started_at", None) or attempt.run.created_at)).total_seconds()
         log.info("quota_wait run=%s candidate=%s stage=%s retry_after=%.1f remaining=%.1f local=%s",
                  attempt.run.id, job["name"], step, delay, remaining, getattr(exc, "local", False))
         if delay <= settings.pipeline_max_quota_wait_seconds and delay + 15 < remaining:
