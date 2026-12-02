@@ -299,6 +299,7 @@ OUTPUTS = {
 
 
 class ResearchRequest(DTO):
+    mode: Literal["search", "agent"] | None = None
     context: Context
     task: Short
     domains: list[Short] = Field(default_factory=list, max_length=20)
