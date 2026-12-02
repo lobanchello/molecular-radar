@@ -16,7 +16,7 @@ async function logout() {
   leaving.value = true
   logoutError.value = ''
   const target = isAdmin.value ? '/admin/login' : '/login'
-  try { await signOut() } catch { logoutError.value = 'Локальная сессия завершена. Серверный отзыв сессии не подтверждён.' }
+  try { await signOut() } catch { logoutError.value = 'Не удалось полностью завершить сеанс. Попробуйте позже.' }
   finally { leaving.value = false; await router.replace(target) }
 }
 const runId = computed(() => typeof route.params.runId === 'string' ? route.params.runId : '')

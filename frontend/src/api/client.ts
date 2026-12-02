@@ -15,16 +15,27 @@ export class ApiError extends Error {
 
 export const demoMode = import.meta.env.VITE_API_MODE === 'demo'
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+const genericError = 'Не удалось выполнить операцию. Попробуйте позже.'
 const messages: Record<number, string> = {
   401: 'Сессия истекла. Войдите снова.',
   403: 'Недостаточно прав для этого действия.',
   404: 'Запрошенные данные не найдены.',
   409: 'Данные или состояние изменились. Обновите страницу и проверьте изменения.',
   422: 'Проверьте указанные параметры.',
-  500: 'Не удалось выполнить запрос. Попробуйте ещё раз.',
-  503: 'Сервис временно недоступен.',
+  429: 'Попробуйте немного позже.',
+  500: genericError,
+  503: genericError,
 }
 
+
+// Keep machine-readable error codes for application logic, not for rendering.
+// Never pass free-form server messages to user-facing views.
+function safeFieldDetails(payload: ErrorPayload): ErrorPayload['details'] {
+  if (!Array.isArray(payload.details?.fields)) return null
+  return { fields: payload.details.fields.filter(item => Array.isArray(item.field)).map(item => ({
+    field: item.field, code: item.code, message: 'Проверьте значение поля.',
+  })) }
+}
 
 export type Role = 'viewer' | 'researcher' | 'admin'
 export interface UserProfile { id: string; username: string; role: Role; is_active: boolean; created_at: string }
@@ -51,14 +62,18 @@ async function raw(path: string, init: RequestInit = {}) {
     return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'omit' })
   } catch (error) {
     if (init.signal?.aborted) throw error
-    throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к backend. Проверьте соединение.')
+    throw new ApiError(0, 'NETWORK_ERROR', genericError)
   }
 }
 async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
   const response = await raw(path, init)
   if (!response.ok) {
     const payload: ErrorPayload = await response.json().catch(() => ({}))
-    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', messages[response.status] ?? payload.message ?? 'Ошибка авторизации.', payload.details)
+    const message = response.status >= 500 ? genericError
+      : path === '/auth/login' && (response.status === 401 || response.status === 403)
+        ? 'Не удалось войти. Проверьте введённые данные.'
+        : messages[response.status] ?? genericError
+    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, safeFieldDetails(payload))
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
@@ -76,7 +91,7 @@ export async function signIn(username: string, password: string, adminEntrance =
   try {
     const user = await authResponse<UserProfile>('/auth/me', { headers: bearer(pair.access_token) })
     if (!user.is_active || (user.role === 'admin') !== adminEntrance) {
-      throw new ApiError(403, 'WRONG_ENTRANCE', adminEntrance ? 'Этот вход предназначен только для администратора.' : 'Используйте отдельный вход администратора.')
+      throw new ApiError(403, 'WRONG_ENTRANCE', 'Не удалось войти. Проверьте введённые данные.')
     }
     if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', 'Сессия изменена.')
     tokens = pair
@@ -164,18 +179,12 @@ async function request(path: string, options: ApiOptions) {
     }
   } catch (error) {
     if (signal?.aborted || error instanceof ApiError) throw error
-    throw new ApiError(0, 'NETWORK_ERROR', 'Не удалось подключиться к backend. Проверьте соединение.', null)
+    throw new ApiError(0, 'NETWORK_ERROR', genericError, null)
   }
   if (!response.ok) {
     const payload: ErrorPayload = await response.json().catch(() => ({}))
-    const message = payload.code === 'PIPELINE_UNAVAILABLE'
-      ? 'Конвейер мониторинга пока не подключён. Можно открыть существующий выпуск.'
-      : payload.code === 'RUN_RECOVERY_UNAVAILABLE'
-        ? 'Подготовка конвейера ещё не завершена. Повторите попытку позже.'
-        : response.status >= 500
-          ? messages[response.status] ?? messages[500]
-          : (response.status === 401 || response.status === 403 ? messages[response.status] : payload.message) ?? messages[response.status] ?? 'Ошибка запроса.'
-    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, payload.details)
+    const message = response.status >= 500 ? genericError : messages[response.status] ?? genericError
+    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, safeFieldDetails(payload))
   }
   return response
 }
