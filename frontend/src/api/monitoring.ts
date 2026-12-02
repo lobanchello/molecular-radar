@@ -110,6 +110,7 @@ export interface SourceRun {
   records_count: number
   error?: string | null
   details?: {
+    warnings?: string[]
     queries?: {
       query: string
       country?: string | null

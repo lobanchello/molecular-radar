@@ -1,0 +1,237 @@
+name: molecular-radar
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  image: molecular-radar-backend:local
+  build:
+    context: ./backend
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  environment: &backend-env
+    DEBUG: "false"
+    DOCS_ENABLED: "false"
+    CORS_ORIGINS: "[]"
+    DB_ECHO: "false"
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_DB: "0"
+    QUEUE_NAME: radar:runs
+    QUEUE_GROUP: radar-workers
+    PIPELINE_FACTORY: radar.pipeline.executor:factory
+    QUEUE_SMOKE_ENABLED: "false"
+    AI_SERVICE_URL: http://ai:8001
+    PIPELINE_OFFLINE: "${RADAR_PIPELINE_OFFLINE:-false}"
+    PIPELINE_RECORD_LIMIT: "250"
+    PIPELINE_SOURCE_REQUESTS: "100"
+    PIPELINE_AI_DOCUMENT_LIMIT: "12"
+    PIPELINE_AI_TIMEOUT: "135"
+    METRICS_HOST: 127.0.0.1
+  secrets: [postgres_password, jwt_secret_key, redis_password]
+  logging: *logging
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:18-bookworm
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: molecule_radar
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    secrets: [postgres_admin_password, postgres_password]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./deploy/postgres/init-radar.sh:/docker-entrypoint-initdb.d/10-init-radar.sh:ro
+    networks: [data_net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d molecule_radar"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    entrypoint: ["/bin/sh", "/opt/radar/start.sh"]
+    secrets: [redis_password]
+    volumes:
+      - redis_data:/data
+      - ./deploy/redis/start.sh:/opt/radar/start.sh:ro
+    networks: [data_net]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$(cat /run/secrets/redis_password) redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    logging: *logging
+
+  migrate:
+    <<: *backend
+    command: ["/bin/sh", "-ec", "alembic upgrade head && python -m scripts.seed_dictionaries --apply"]
+    secrets: [postgres_password, jwt_secret_key]
+    networks: [data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    <<: *backend
+    command: ["uvicorn", "radar.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    networks: [proxy_net, data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "/app/docker/health.py", "api"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "scripts.run_worker"]
+    environment:
+      <<: *backend-env
+      PIPELINE_MANIFEST: "${RADAR_PIPELINE_MANIFEST:-}"
+      PIPELINE_NCBI_EMAIL: "${RADAR_NCBI_EMAIL:-}"
+    secrets: [postgres_password, jwt_secret_key, redis_password, ai_service_token]
+    volumes:
+      - ./deploy/imports:/app/imports:ro
+    networks: [data_net, ai_net, egress_net]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      ai:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "/app/docker/health.py", "worker"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 45s
+
+  reconciler:
+    <<: *backend
+    command: ["python", "-m", "radar.worker.reconciler"]
+    networks: [data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "/app/docker/health.py", "reconciler"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+
+  ai:
+    image: molecular-radar-ai:local
+    build:
+      context: ./ai
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=128m,mode=1777
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      AI_HOST: 0.0.0.0
+      AI_PORT: "8001"
+      AI_PROVIDER: groq
+      AI_PRIMARY_MODEL: openai/gpt-oss-120b
+      AI_FAST_MODEL: openai/gpt-oss-20b
+      AI_DOCS_ENABLED: "false"
+      PYDANTIC_AI_NO_BANNER: "1"
+    secrets: [ai_service_token, groq_api_key]
+    networks: [ai_net, egress_net]
+    healthcheck:
+      test: ["CMD", "python", "/app/docker/health.py"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging: *logging
+
+  frontend:
+    image: molecular-radar-frontend:local
+    build:
+      context: ./frontend
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${RADAR_BIND_ADDRESS:-127.0.0.1}:${RADAR_HTTP_PORT:-8080}:8080"
+    networks: [edge_net, proxy_net]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  edge_net:
+    driver: bridge
+  proxy_net:
+    driver: bridge
+    internal: true
+  data_net:
+    driver: bridge
+    internal: true
+  ai_net:
+    driver: bridge
+    internal: true
+  egress_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+
+secrets:
+  postgres_admin_password:
+    file: ./secrets/postgres_admin_password
+  postgres_password:
+    file: ./secrets/postgres_password
+  jwt_secret_key:
+    file: ./secrets/jwt_secret_key
+  redis_password:
+    file: ./secrets/redis_password
+  ai_service_token:
+    file: ./secrets/ai_service_token
+  groq_api_key:
+    file: ./secrets/groq_api_key

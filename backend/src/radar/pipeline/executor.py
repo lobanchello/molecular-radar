@@ -276,6 +276,7 @@ class RadarPipelineExecutor:
                 details["queries"].append(response.query_log(query))
                 details["warnings"].extend(response.warnings)
                 if response.temporary:
+                    complete = False
                     break
             if len(names) > 8:
                 complete = False
@@ -313,7 +314,9 @@ class RadarPipelineExecutor:
                     {
                         "source_id": str(sid),
                         "code": "SOURCE_COVERAGE_INCOMPLETE",
-                        "message": "Bounded candidate enrichment.",
+                        "message": "; ".join(details["warnings"] or [
+                            q["error"] for q in details["queries"] if q.get("error")
+                        ]) or "Bounded candidate enrichment.",
                     }
                 )
                 out.limitations.append(key + ": enrichment coverage incomplete")

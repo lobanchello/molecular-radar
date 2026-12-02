@@ -1,0 +1,573 @@
+"""Production release executor. Analytics/dossier edits remain independent API operations."""
+
+import asyncio
+import json
+import time
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+from sqlalchemy import select
+
+from radar.adapters.registry import build_registry
+from radar.core.config import settings
+from radar.core.exceptions.tasks import PermanentError, TemporaryError
+from radar.core.http import SourceHTTP
+from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
+from radar.pipeline.collector import collect_query
+from radar.pipeline.durable_ai import KEY, DurableAIClient
+from radar.pipeline.extraction import extract_rows
+from radar.pipeline.logic import (
+    VERSION,
+    canonical_text,
+    clinical_observations,
+    manual_event,
+)
+from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
+from radar.pipeline.persistence import build_release
+from radar.pipeline.search_planner import plan_queries
+from radar.repositories.source_records import SourceRecordRepository
+from radar.services.runs import RunOutput, RunService
+from radar.services.snapshots import SnapshotService
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def same_filters(run, previous):
+    return (
+        run.disease_id == previous.disease_id
+        and run.as_of == previous.as_of
+        and run.period_start == previous.period_start
+        and run.period_end == previous.period_end
+        and all(
+            set(map(str, run.parameters[k])) == set(map(str, previous.parameters[k]))
+            for k in ("source_ids", "countries", "event_kinds")
+        )
+    )
+
+
+class RadarPipelineExecutor:
+    completes_run = (
+        True  # worker's existing completion path is retained for legacy executors
+    )
+
+    def __init__(self, attempt):
+        self.attempt = attempt
+        self.notes = []
+        self.outputs = []
+        self.started = time.monotonic()
+
+    async def progress(self, stage, **stats):
+        await self.attempt.update_progress(
+            {"stage": stage, "pipeline_version": VERSION, **stats}
+        )
+
+    async def source_pairs(self):
+        from radar.db.models import Source, SourceRun
+
+        async with self.attempt.transaction() as session:
+            pairs = (
+                await session.execute(
+                    select(SourceRun, Source)
+                    .join(Source, Source.id == SourceRun.source_id)
+                    .where(SourceRun.run_id == self.attempt.run.id)
+                )
+            ).all()
+            return {
+                s.name: (sr.id, s.id, s.enabled, s.access_method) for sr, s in pairs
+            }
+
+    async def rows(self, ids):
+        async with self.attempt.transaction() as session:
+            return await SourceRecordRepository(session).get_by_ids(
+                sorted(ids, key=str)
+            )
+
+    async def replay(self, context):
+        from radar.db.models import Run, SourceRun
+        from radar.services._common import frozen_run
+
+        async with self.attempt.transaction() as session:
+            previous_id = UUID(context.parameters["replay_of_run_id"])
+            previous, result = await frozen_run(session, previous_id)
+            row = await session.get(Run, context.id)
+            if (
+                previous.owner_id != row.owner_id
+                or previous.snapshot_id != context.snapshot_id
+                or not same_filters(context, previous)
+            ):
+                raise PermanentError("Exact authorized release replay required")
+            previous_version = previous.statistics.get("pipeline_version")
+
+            if previous.statistics.get("test_only") or previous_version not in {
+                "radar-release-1",
+                VERSION,
+            }:
+                raise PermanentError("This snapshot is not a production release")
+            old = {
+                x.source_id: x
+                for x in (
+                    await session.scalars(
+                        select(SourceRun).where(SourceRun.run_id == previous.id)
+                    )
+                ).all()
+            }
+            new = (
+                await session.scalars(
+                    select(SourceRun).where(SourceRun.run_id == context.id)
+                )
+            ).all()
+            now = datetime.now(UTC)
+            for source_run in new:
+                prior = old[source_run.source_id]
+                source_run.status = prior.status
+                source_run.records_count = prior.records_count
+                source_run.error = prior.error
+                source_run.started_at = now
+                source_run.finished_at = now
+                source_run.details = {
+                    **(prior.details or {}),
+                    "replayed_from_run_id": str(previous.id),
+                }
+            await session.flush()
+            stats = {
+                **previous.statistics,
+                "stage": "finished",
+                "pipeline_version": previous_version,
+                "replay_of_run_id": str(previous.id),
+                "ai_requests_this_run": 0,
+            }
+            output = RunOutput(
+                context.snapshot_id,
+                deepcopy(result),
+                statistics=stats,
+                errors=deepcopy(previous.errors or []),
+                status=previous.status,
+            )
+            await RunService(session, attempt_id=self.attempt.attempt_id).complete(
+                context.id, output
+            )
+            return output
+
+    async def saved_collection(self, pairs, manual_ids, archive):
+        out = CollectedRun()
+        for key, (srid, sid, enabled, method) in pairs.items():
+            ids = manual_ids.get(key, set())
+            out.eligible_record_ids.update(ids)
+            out.all_record_ids.update(ids)
+            status = "partial" if ids else "unavailable"
+            now = datetime.now(UTC)
+            details = {
+                "adapter_key": key,
+                "method": method,
+                "collection_mode": "saved_manifest",
+                "queries": [
+                    {
+                        "query": "operator-approved saved records",
+                        "status": "found" if ids else "not_checked",
+                        "records_count": len(ids) if ids else None,
+                    }
+                ],
+                "raw_record_count": len(ids),
+                "eligible_record_count": len(ids),
+                "archive_record_count": len(ids & archive.keys()),
+                "warnings": ["Saved records only; not exhaustive search"],
+            }
+            await self.attempt.update_progress(
+                {"stage": "collecting"},
+                srid,
+                {
+                    "status": status,
+                    "started_at": now,
+                    "finished_at": now,
+                    "records_count": len(ids),
+                    "error": "SOURCE_COVERAGE_INCOMPLETE",
+                    "details": details,
+                },
+            )
+            out.coverage.append({"source_id": str(sid), "status": status, **details})
+            out.errors.append(
+                {
+                    "source_id": str(sid),
+                    "code": "SOURCE_COVERAGE_INCOMPLETE",
+                    "message": "Only saved approved records were examined.",
+                }
+            )
+            out.limitations.append(
+                f"{key}: saved evidence only; source coverage incomplete"
+            )
+        return out
+
+    async def merge_manual(self, out, pairs, manual_ids, archive):
+        for key, ids in manual_ids.items():
+            if not ids:
+                continue
+            out.all_record_ids.update(ids)
+            out.eligible_record_ids.update(ids)
+            srid, sid, _, _ = pairs[key]
+            coverage = next(
+                (x for x in out.coverage if x["source_id"] == str(sid)), None
+            )
+            if coverage is None:
+                continue
+            # Existing collector may have skipped API-source imports. Preserve provenance and count distinct rows.
+            coverage["operator_record_ids"] = sorted(map(str, ids))
+            coverage["archive_record_count"] = len(ids & archive.keys())
+            coverage["status"] = "partial"
+            coverage.setdefault("warnings", []).append(
+                "Operator-supplied records; completeness not inferred"
+            )
+            await self.attempt.update_progress(
+                {"stage": "collecting"},
+                srid,
+                {
+                    "status": "partial",
+                    "records_count": max(coverage.get("raw_record_count", 0), len(ids)),
+                    "error": "SOURCE_COVERAGE_INCOMPLETE",
+                    "details": {
+                        k: v
+                        for k, v in coverage.items()
+                        if k not in {"source_id", "status"}
+                    },
+                },
+            )
+            if not any(x.get("source_id") == str(sid) for x in out.errors):
+                out.errors.append(
+                    {
+                        "source_id": str(sid),
+                        "code": "SOURCE_COVERAGE_INCOMPLETE",
+                        "message": "Operator import coverage is bounded.",
+                    }
+                )
+
+    async def enrich(self, context, registry, pairs, out, names):
+        # Enrich only actually discovered names, never the expected golden dataset.
+        for key in ("fda", "pubchem"):
+            if key not in pairs or not pairs[key][2] or not names:
+                continue
+            srid, sid, _, method = pairs[key]
+            details = {
+                "adapter_key": key,
+                "method": method,
+                "queries": [],
+                "warnings": [],
+                "collection_mode": "candidate_enrichment",
+            }
+            ids = set()
+            eligible = set()
+            complete = True
+
+            async def store(records, source_id=sid):
+                return await _store(self.attempt, source_id, records)
+
+            for query in plan_queries(context, key, molecule_terms=names[:8], limit=20):
+                if time.monotonic() - self.started > settings.job_timeout - 180:
+                    complete = False
+                    details["warnings"].append("Enrichment time budget reached")
+                    break
+                response = await collect_query(
+                    registry.get(key), query, store, max_pages=3
+                )
+                ids.update(response.record_ids)
+                eligible.update(response.eligible_ids)
+                complete &= response.complete
+                details["queries"].append(response.query_log(query))
+                details["warnings"].extend(response.warnings)
+                if response.temporary:
+                    break
+            if len(names) > 8:
+                complete = False
+                details["warnings"].append("Enrichment candidate budget reached")
+            # Drugs@FDA application data do not establish the indication by themselves.
+            if key == "fda":
+                complete = False
+                details["warnings"].append(
+                    "Approval indication must be confirmed by label/regulator evidence"
+                )
+            prior = next((x for x in out.coverage if x["source_id"] == str(sid)), {})
+            if prior.get("operator_record_ids"):
+                complete = False
+                details["operator_record_ids"] = prior["operator_record_ids"]
+            out.all_record_ids.update(ids)
+            out.eligible_record_ids.update(eligible)
+            status = (
+                "completed"
+                if complete
+                else "partial"
+                if ids or prior.get("operator_record_ids")
+                else "unavailable"
+            )
+            details.update(
+                raw_record_count=len(ids), eligible_record_count=len(eligible)
+            )
+            out.coverage = [x for x in out.coverage if x["source_id"] != str(sid)]
+            out.coverage.append({"source_id": str(sid), "status": status, **details})
+            out.errors = [x for x in out.errors if x.get("source_id") != str(sid)]
+            out.limitations = [
+                x for x in out.limitations if not x.startswith(key + ":")
+            ]
+            if status != "completed":
+                out.errors.append(
+                    {
+                        "source_id": str(sid),
+                        "code": "SOURCE_COVERAGE_INCOMPLETE",
+                        "message": "Bounded candidate enrichment.",
+                    }
+                )
+                out.limitations.append(key + ": enrichment coverage incomplete")
+            now = datetime.now(UTC)
+            await self.attempt.update_progress(
+                {"stage": "enriching"},
+                srid,
+                {
+                    "status": status,
+                    "finished_at": now,
+                    "records_count": max(
+                        len(ids), len(prior.get("operator_record_ids", []))
+                    ),
+                    "error": None if complete else "SOURCE_COVERAGE_INCOMPLETE",
+                    "details": details,
+                },
+            )
+
+    def normalize(self, rows, pairs, annotations, dictionary, molecules):
+        keys = {v[1]: k for k, v in pairs.items()}
+        studies = []
+        events = []
+        unstructured = []
+        latest = {}
+        for row in rows:
+            if keys.get(row.source_id) == "clinicaltrials":
+                k = (row.source_id, row.external_id)
+                rank = (
+                    row.updated_at or row.published_at or row.fetched_at,
+                    row.fetched_at,
+                    str(row.id),
+                )
+                if k not in latest or rank > latest[k][0]:
+                    latest[k] = (rank, row.id)
+        for row in rows:
+            entry = annotations.get(row.id, {})
+            for e in entry.get("events", []):
+                events.append(manual_event(row, e))
+            if (
+                keys.get(row.source_id) == "clinicaltrials"
+                and isinstance(row.raw_payload, dict)
+                and "protocolSection" in row.raw_payload
+                and latest[(row.source_id, row.external_id)][1] == row.id
+            ):
+                try:
+                    so, eo, notes = clinical_observations(row, dictionary, molecules)
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    self.notes.append(f"Unparseable registry record {row.external_id}")
+                    continue
+                studies.extend(so)
+                events.extend(eo)
+                self.notes.extend(notes)
+                # Ambiguous intervention roles may be extracted by AI from observed records.
+                if (
+                    notes
+                    and not so
+                    and (not entry or entry.get("public_for_ai") is True)
+                ):
+                    unstructured.append(row)
+            elif (
+                keys.get(row.source_id) in {"pubmed", "fda"}
+                and not entry.get("events")
+                and (not entry or entry.get("public_for_ai") is True)
+            ):
+                unstructured.append(row)
+        return studies, events, unstructured
+
+    async def execute(self, context):
+        if context.snapshot_id is not None:
+            return await self.replay(context)
+        await self.progress("collecting")
+        dictionary = context.parameters["disease_dictionary"]
+        molecules = json.loads(
+            (ROOT / "data/dictionaries/molecules.json").read_text(encoding="utf-8")
+        )["molecules"]
+        manifest = load_manifest(settings.pipeline_manifest or None)
+        pairs = await self.source_pairs()
+        source_map = {key: v[1] for key, v in pairs.items() if v[2]}
+        manual_ids, archive, annotations = await import_manifest(
+            self.attempt, manifest, source_map
+        )
+        saved = settings.pipeline_offline or context.as_of < datetime.now(UTC).date()
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(30, connect=5), trust_env=False
+        ) as http:
+            registry = build_registry(
+                SourceHTTP(http, request_budget=settings.pipeline_source_requests),
+                ncbi_email=settings.pipeline_ncbi_email or None,
+            )
+            if saved:
+                collected = await self.saved_collection(pairs, manual_ids, archive)
+            else:
+                # Collector persists exact versioned source data; source failures remain partial.
+                try:
+                    async with asyncio.timeout(max(1, settings.job_timeout - 300)):
+                        collected = await collect_run(
+                            self.attempt,
+                            registry,
+                            limit_per_query=settings.pipeline_record_limit,
+                            manual_record_ids=manual_ids,
+                        )
+                except (TemporaryError, TimeoutError):
+                    if not manual_ids:
+                        raise
+                    collected = await self.saved_collection(pairs, manual_ids, archive)
+                    self.notes.append(
+                        "Live collection unavailable; only explicitly approved saved evidence used"
+                    )
+                await self.merge_manual(collected, pairs, manual_ids, archive)
+            await self.progress(
+                "normalizing", raw_record_count=len(collected.all_record_ids)
+            )
+            rows = await self.rows(collected.eligible_record_ids)
+            studies, events, unstructured = self.normalize(
+                rows, pairs, annotations, dictionary, molecules
+            )
+            if not saved:
+                names = sorted(
+                    {x.candidate for x in [*studies, *events]}, key=canonical_text
+                )
+                await self.enrich(context, registry, pairs, collected, names)
+                rows = await self.rows(collected.eligible_record_ids)
+                studies, events, unstructured = self.normalize(
+                    rows, pairs, annotations, dictionary, molecules
+                )
+            if (
+                settings.ai_service_token is not None
+                and settings.ai_service_token.get_secret_value()
+                and not saved
+                and unstructured
+                and time.monotonic() - self.started < settings.job_timeout - 180
+            ):
+                await self.progress("analyzing")
+                async with DurableAIClient(
+                    self.attempt,
+                    settings.ai_service_url,
+                    settings.ai_service_token.get_secret_value(),
+                    timeout=settings.pipeline_ai_timeout,
+                ) as ai:
+                    ai_events, outputs, notes = await extract_rows(
+                        self.attempt,
+                        ai,
+                        unstructured,
+                        collected,
+                        registry,
+                        limit=settings.pipeline_ai_document_limit,
+                        deadline=self.started + settings.job_timeout - 90,
+                        request_timeout=settings.pipeline_ai_timeout,
+                    )
+                self.outputs = outputs
+                self.notes.extend(notes)
+                # Re-read additional records admitted by agent tools. No tool output by itself becomes a medical fact.
+                rows = await self.rows(collected.eligible_record_ids)
+                studies, events, _ = self.normalize(
+                    rows, pairs, annotations, dictionary, molecules
+                )
+                events.extend(ai_events)
+            elif unstructured:
+                self.notes.append(
+                    "Unstructured records were not semantically extracted (offline mode, no AI token or time budget)"
+                )
+        if not rows:
+            self.notes.append(
+                "No evidence demonstrably available for this cutoff; supply approved saved versions"
+            )
+        if not events:
+            self.notes.append(
+                "No eligible event observations found; not proof of no world events"
+            )
+        if archive:
+            self.notes.append(
+                "Reconstruction from operator-attested versioned records; archive attestations are not independent automated verification"
+            )
+        self.notes.extend(collected.limitations)
+        self.notes.append(
+            "Research observations remain drafts; clinical/market/legal conclusions require expert verification"
+        )
+        await self.progress("finalizing")
+        from radar.db.models import Run
+
+        async with self.attempt.transaction() as session:
+            result = await build_release(
+                session,
+                context,
+                rows,
+                studies,
+                events,
+                manifest,
+                self.notes,
+                annotations=annotations,
+                molecules=molecules,
+            )
+            if not result["events"]:
+                self.notes.append("Release has no events matching selected filters")
+            # Distinguish algorithm and input dictionary versions, do not imply exhaustive search.
+            result.update(
+                coverage=collected.coverage,
+                limitations=sorted(set(self.notes)),
+                pipeline_version=VERSION,
+                ai_outputs=self.outputs,
+                archive_proofs=[
+                    {"source_record_id": str(k), **v}
+                    for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
+                ],
+            )
+            snapshots = SnapshotService(
+                session, archive_verifier=archive_verifier(archive)
+            )
+            snap = await snapshots.create(
+                context.as_of,
+                kind="reconstructed"
+                if archive or saved and context.as_of < datetime.now(UTC).date()
+                else "observed",
+                limitations=result["limitations"],
+            )
+            await snapshots.add_records(snap.id, [r.id for r in rows])
+            row = await session.get(Run, context.id)
+            row.versions = {**row.versions, "pipeline": VERSION}
+            stats = {
+                **row.statistics,
+                "stage": "finished",
+                "pipeline_version": VERSION,
+                "raw_record_count": len(collected.all_record_ids),
+                "eligible_record_count": len(rows),
+                "candidate_count": len(result["candidates"]),
+                "event_count": len(result["events"]),
+                "elapsed_seconds": round(time.monotonic() - self.started, 3),
+                KEY: row.statistics.get(KEY, {}),
+            }
+            incomplete = bool(
+                collected.errors
+                or saved
+                or not result["events"]
+                or any(
+                    "review" in n
+                    or "incomplete" in n
+                    or "limit" in n.lower()
+                    or "not " in n.lower()
+                    for n in self.notes
+                    if not n.startswith("Research observations")
+                )
+            )
+            output = RunOutput(
+                snap.id,
+                result,
+                statistics=stats,
+                errors=collected.errors,
+                status="partial" if incomplete else "completed",
+            )
+            await RunService(session, attempt_id=self.attempt.attempt_id).complete(
+                context.id, output
+            )
+            return output
+
+
+def factory(attempt):
+    return RadarPipelineExecutor(attempt)

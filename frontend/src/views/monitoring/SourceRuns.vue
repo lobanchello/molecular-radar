@@ -16,7 +16,7 @@ defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
             <td><span class="badge" :data-status="source.status">{{ sourceStatuses[source.status] }}</span></td>
             <td>{{ displayLabel({ api: 'API', import: 'Импорт', web: 'Веб', document: 'Документ' }, source.method) }}</td>
             <td>{{ source.status === 'unavailable' || source.status === 'failed' ? '—' : source.records_count }}</td>
-            <td>{{ source.error || '—' }}</td>
+            <td>{{ source.details?.warnings?.join('; ') || source.error || '—' }}</td>
           </tr>
         </tbody>
       </table>

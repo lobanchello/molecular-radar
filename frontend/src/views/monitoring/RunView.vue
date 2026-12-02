@@ -27,7 +27,7 @@ const diseaseName = computed(() => {
   return run.value?.disease_id
 })
 const records = computed(() => {
-  const figure = run.value?.statistics.records_after
+  const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
   return typeof figure === 'number' ? figure : '—'
 })
 
@@ -103,7 +103,7 @@ watch([runId, retry], ([id], _prior, clean) => {
       <dl class="monitor-details">
         <div><dt>Период</dt><dd>{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }}</dd></div>
         <div><dt>Дата среза</dt><dd>{{ displayDate(run.as_of) }}<span v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</span></dd></div>
-        <div><dt>Текущий этап</dt><dd>{{ run.stage || '—' }}</dd></div>
+        <div><dt>Текущий этап</dt><dd>{{ run.stage || '—' }}<template v-if="run.stage === 'analyzing' && typeof run.statistics.ai_document_index === 'number'"> · {{ run.statistics.ai_document_index }}/{{ run.statistics.ai_document_total }}</template></dd></div>
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
         <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
@@ -118,7 +118,10 @@ watch([runId, retry], ([id], _prior, clean) => {
       </template>
       <template v-if="snapshot?.limitations?.length">
         <h3>Ограничения среза</h3>
-        <ul><li v-for="item in snapshot.limitations" :key="item">{{ item }}</li></ul>
+        <details>
+          <summary>Показать ограничения ({{ snapshot.limitations.length }})</summary>
+          <ul class="limitations-list"><li v-for="(item, index) in snapshot.limitations" :key="index">{{ item }}</li></ul>
+        </details>
       </template>
     </section>
     <section class="panel">
@@ -133,4 +136,5 @@ watch([runId, retry], ([id], _prior, clean) => {
 .monitor-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 11rem), 1fr)); gap:1rem; }
 .monitor-details dt { color:var(--muted,#657187); }
 .monitor-details dd { margin:.25rem 0 0; font-weight:650; }
+.limitations-list { max-height: 24rem; overflow: auto; overflow-wrap: anywhere; }
 </style>

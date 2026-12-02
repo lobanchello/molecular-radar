@@ -162,11 +162,15 @@ async def collect_run(
                         status = "partial"
                         any_checked = True
                     details["warnings"].extend(batch.warnings)
+                    if not ids:
+                        details["warnings"].append(
+                            "No approved import records supplied; automatic search not implemented"
+                        )
                     details["queries"].append(
                         {
                             "query": "manual import",
-                            "status": "not_checked",
-                            "records_count": None,
+                            "status": "found" if ids else "not_checked",
+                            "records_count": len(ids) if ids else None,
                         }
                     )
                 else:
@@ -255,7 +259,10 @@ async def collect_run(
                 {
                     "source_id": str(sid),
                     "code": error,
-                    "message": "Source coverage is incomplete.",
+                    "message": "; ".join(
+                        details["warnings"]
+                        + [q["error"] for q in details["queries"] if q.get("error")]
+                    ) or "Source coverage is incomplete.",
                 }
             )
             out.limitations.append(f"{key}: source coverage incomplete")
@@ -273,6 +280,11 @@ async def collect_run(
         out.all_record_ids.update(ids)
         out.eligible_record_ids.update(eligible)
         out.coverage.append({"source_id": str(sid), "status": status, **details})
+        await attempt.update_progress({
+            "stage": "collecting",
+            "raw_record_count": len(out.all_record_ids),
+            "eligible_record_count": len(out.eligible_record_ids),
+        })
     # Retry whole job only when no source produced any useful search outcome.
     # A partial report can be produced otherwise, with the missing source explicit.
     if not any_checked and transient:

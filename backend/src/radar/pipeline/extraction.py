@@ -134,9 +134,25 @@ async def extract_rows(
         key=lambda r: (r.updated_at or r.published_at or r.fetched_at, str(r.id)),
         reverse=True,
     )
+    # Filter before allocating scarce AI calls. Preserve review warnings.
+    relevant = []
+    for row in rows:
+        if not disease_match(
+            [row.content], attempt.run.parameters["disease_dictionary"]
+        ):
+            notes.append(f"Unstructured indication needs review: {row.external_id}")
+            continue
+        if fragments(row):
+            relevant.append(row)
+    rows = relevant
     if len(rows) > limit:
         notes.append(f"AI document limit: {limit}/{len(rows)}")
-    for row in rows[:limit]:
+    for index, row in enumerate(rows[:limit], 1):
+        await attempt.update_progress({
+            "stage": "analyzing",
+            "ai_document_index": index,
+            "ai_document_total": min(limit, len(rows)),
+        })
         if time.monotonic() + request_timeout >= deadline:
             notes.append("AI soft time budget reached")
             break
