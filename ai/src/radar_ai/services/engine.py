@@ -73,17 +73,18 @@ class Engine:
 
         if req.context.replay or req.context.as_of != datetime.now(UTC).date():
             raise AIError("LIVE_SEARCH_DENIED", 422)
-        model = self.s.ai_fast_model
+        model = getattr(self.provider, "research_model", self.s.ai_fast_model)
         prompt = (
             "Find primary public documents for the following research task. "
-            "Search only the listed domains. Return up to six direct HTTPS URLs, "
-            "one per line, no commentary. Never invent a URL. "
-            "Search results are leads, not verified evidence. "
+            "Use suggested domains as hints, not an exclusive list. Prefer official and primary sources. "
+            "Return up to twelve cited HTTPS document URLs. Never invent a URL. "
+            "Search results are leads, not verified evidence.\\nINPUT DATA:\\n"
             + json.dumps(
                 {
                     "domains": req.domains,
                     "task": req.task,
                     "disease": req.context.disease,
+                    "countries": req.context.countries,
                     "period_start": str(req.context.period_start),
                     "period_end": str(req.context.period_end),
                 },
