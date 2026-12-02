@@ -98,7 +98,10 @@ class DossierService:
         offset=0,
         *,
         current_user: CurrentUser,
+        run_id=None,
     ):
+        if run_id is not None:
+            await AccessService(self.session).require_run_read(run_id, current_user)
         if snapshot_id is not None:
             await AccessService(self.session).require_snapshot_read(
                 snapshot_id, current_user
@@ -111,6 +114,7 @@ class DossierService:
             limit=limit,
             offset=offset,
             user_id=current_user.id,
+            run_id=run_id,
         )
         return page(DossierSummary, rows, total, limit, offset)
 
