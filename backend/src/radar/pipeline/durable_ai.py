@@ -1,7 +1,6 @@
 """Conservative, fenced per-run ledger. PostgreSQL is the authoritative ledger."""
 
 from radar.clients.ai import AIClient
-from radar.core.config import settings
 from radar.core.exceptions.tasks import PermanentError
 
 KEY = "pipeline_ai_ledger"
@@ -29,6 +28,7 @@ class DurableAIClient(AIClient):
         self.attempt = attempt
 
     async def request(self, path, payload):
+        from radar.core.config import settings
         from radar.db.models import Run
 
         # No network calls under the PostgreSQL row lock. Reserve first, settle only on known response.
