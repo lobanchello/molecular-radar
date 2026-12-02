@@ -250,7 +250,7 @@ async def read_document(http, url):
         parser = PageText()
         parser.feed(text)
         text = parser.text()
-    return text, hashlib.sha256(data).hexdigest()
+    return text.replace("\\x00", "")[:120000], hashlib.sha256(data).hexdigest()
 
 
 async def retrieve(attempt, pairs, collected, urls):
@@ -294,9 +294,6 @@ async def retrieve(attempt, pairs, collected, urls):
                 if key is None:
                     continue
                 srid, sid, _, method = pairs[key]
-                if len(text.strip()) < 100:
-                    notes.append(f"{key}: no readable primary text")
-                    continue
                 raw = RawSourceRecord(
                     source_key=key if len(key) <= 80 else "dynamic_web",
                     external_id="web:" + hashlib.sha256(url.encode()).hexdigest(),
