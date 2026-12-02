@@ -7,7 +7,6 @@ import json
 import logging
 import math
 import re
-from collections import defaultdict
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
