@@ -151,6 +151,8 @@ async def extract_rows(
     selected = rows if limit == -1 else rows[:limit]
     if len(selected) < len(rows):
         notes.append(f"AI document limit: {len(selected)}/{len(rows)}")
+    halted = False
+    agent_row = None
     for index, row in enumerate(selected, 1):
         await attempt.update_progress({
             "stage": "analyzing",
@@ -159,6 +161,7 @@ async def extract_rows(
         })
         if time.monotonic() + request_timeout >= deadline:
             notes.append("AI soft time budget reached")
+            halted = True
             break
         corpus = fragments(row)
         if not corpus:
@@ -206,21 +209,26 @@ async def extract_rows(
                 stop = True
                 break
         if stop:
+            halted = True
             break
         if answer is None:
             continue
         outputs.append({"record_id": str(row.id), "response": answer})
         if answer.get("status") != "completed":
             notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
-        if "RUN_BUDGET_EXHAUSTED" in answer.get("limitations", []):
-            break
         if answer.get("status") in {"completed", "partial"} and answer.get("result"):
             # Partial results are not automatically true: apply the same evidence checks.
-            events.extend(ai_events(answer["result"], row, corpus))
+            grounded = ai_events(answer["result"], row, corpus)
+            events.extend(grounded)
+            if grounded and agent_row is None:
+                agent_row = row
+        if "RUN_BUDGET_EXHAUSTED" in answer.get("limitations", []):
+            halted = True
+            break
     # One bounded agent search, then deterministic/structured extraction of any new records in executor.
     if (
-        events
-        and selected
+        agent_row is not None
+        and not halted
         and attempt.run.as_of == datetime.now(UTC).date()
         and time.monotonic() + request_timeout * 2 < deadline
     ):
@@ -232,7 +240,7 @@ async def extract_rows(
             async with asyncio.timeout(max(1, deadline - time.monotonic())):
                 response, _ = await ai.agent(
                     ai_context(attempt, tools),
-                    fragments(rows[0])[:1],
+                    fragments(agent_row)[:1],
                     "Find additional public evidence for relevant candidate regulatory status or clinical outcomes using allowed tools. Search results are evidence, not final conclusions.",
                     executor,
                     max_steps=2,
