@@ -3,7 +3,7 @@ from datetime import UTC, datetime, time
 from pydantic import BaseModel
 
 from radar_ai.core.errors import AIError
-from radar_ai.schemas.contracts import Event, Reference, Relevance, Request
+from radar_ai.schemas.contracts import CandidateSection, Event, MarketEvidence, Recommendation, Reference, Relevance, Request
 
 
 def check_input(req: Request):
@@ -56,3 +56,27 @@ def verify_output(output, req):
         ):
             raise AIError("INCOMPLETE_RELEVANCE", 502)
     return output
+
+def filter_grounded(output, req):
+    """Keep independent grounded items; never weaken exact quotation validation."""
+    check_input(req)
+    field = ("claims" if isinstance(output, CandidateSection) else
+             "observations" if isinstance(output, MarketEvidence) else
+             "rationale" if isinstance(output, Recommendation) else None)
+    if field is None:
+        return verify_output(output, req), 0
+    values = getattr(output, field)
+    kept = []
+    for value in values:
+        try:
+            verify_output(value, req)
+        except AIError as exc:
+            if exc.code != "UNGROUNDED_OUTPUT":
+                raise
+        else:
+            kept.append(value)
+    changes = {field: kept}
+    # A rejected rationale cannot support an investment action.
+    if isinstance(output, Recommendation) and not kept:
+        changes["proposed_action"] = None
+    return output.model_copy(update=changes), len(values) - len(kept)
