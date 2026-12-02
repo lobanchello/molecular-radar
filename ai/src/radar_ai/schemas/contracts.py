@@ -278,6 +278,26 @@ class CandidateSection(DTO):
     limitations: list[Short] = Field(default_factory=list, max_length=4)
 
 
+class MarketObservation(DTO):
+    key: Literal[
+        "population", "prevalence", "incidence", "eligibility_share",
+        "access_share", "uptake_share", "annual_dropout_share",
+        "daily_dose", "package_amount", "net_price", "price_reference",
+        "launch_year", "launch_month",
+    ]
+    value: Short
+    unit: Short
+    denominator: Short | None
+    scope: Short
+    country: Literal["RU", "US", "JP", "CN", "other", "unknown"]
+    evidence: list[Reference] = Field(min_length=1, max_length=2)
+
+
+class MarketEvidence(Result):
+    candidate_name: Short
+    observations: list[MarketObservation] = Field(max_length=8)
+
+
 class EmbeddingRequest(DTO):
     context: Context
     task: Short
@@ -287,6 +307,7 @@ class EmbeddingRequest(DTO):
 
 OUTPUTS = {
     "candidate_section": CandidateSection,
+    "market_evidence": MarketEvidence,
     "candidate_analysis": CandidateAnalysis,
     "relevance": Relevance,
     "extract": Extraction,
