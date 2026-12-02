@@ -24,7 +24,7 @@ from radar.pipeline.research_web import (
     domains_for,
     retrieve,
 )
-from radar.pipeline.retrieval import retrieve_corpus
+from radar.pipeline.retrieval import lexical_shortlist, retrieve_corpus
 
 KEY = "agent_checkpoint_v1"
 SECTIONS = (
@@ -471,6 +471,41 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             else:
                 job["step"] = "decision"
         elif step == "decision":
+            if not job.get("market_attempted"):
+                # One bounded economic extraction, no additional model call without evidence.
+                # Preserve raw observations separately; do not silently make them MarketInputs.
+                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("demand",), limit=2)
+                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("demand", "regulatory"), limit=1)
+                corpus = local + foreign
+                job["market_attempted"] = True
+                if corpus:
+                    try:
+                        answer = await ai.analyze(
+                            "market-evidence", context, corpus,
+                            f"Candidate: {job['name'][:120]}. Extract economic inputs with exact value, unit, denominator, geography and population. No predictions or assumptions.",
+                        )
+                    except RateLimitError:
+                        job["market_attempted"] = False
+                        raise
+                    except BudgetExhausted:
+                        state["notes"].append("Economic extraction incomplete: run budget exhausted")
+                    except (TemporaryError, PermanentError):
+                        state["notes"].append("Economic extraction incomplete: provider or validation failure")
+                    else:
+                        state["outputs"].append({"role": "market_analyst", "candidate": job["name"], "response": answer})
+                        result = answer.get("result") or {}
+                        if canonical_text(result.get("candidate_name", "")) == canonical_text(job["name"]):
+                            job["market_observations"] = [
+                                {**item, "review_status": "unverified"}
+                                for item in result.get("observations", [])
+                                if isinstance(item, dict) and validate_refs(item.get("evidence"), corpus)
+                                and isinstance(item.get("value"), str)
+                                and re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", item["value"])
+                                and any(item["value"] in ref.get("quote", "") for ref in item["evidence"])
+                            ]
+                    state["cursor"] = (idx + 1) % len(jobs)
+                    await checkpoint(attempt, state, collected, stage="analyzing")
+                    raise StageDeferred(0)
             missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
                             if job.get("section_status", {}).get(label) != "grounded"), None)
             if missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
