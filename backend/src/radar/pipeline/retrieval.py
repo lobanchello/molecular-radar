@@ -7,16 +7,19 @@ import json
 import logging
 import math
 import re
+from urllib.parse import urlsplit
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from radar.clients.ai_tools import evidence_fragment
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
+from radar.pipeline.logic import disease_match
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches
 
 log = logging.getLogger(__name__)
-CHUNK = 1000
-STRIDE = 800
+CHUNK = 1400
+STRIDE = 1100
 SHORTLIST = 6
 FINAL = 3
 
@@ -24,11 +27,63 @@ KEYWORDS = {
     "clinical": ("endpoint", "efficacy", "results", "randomized", "placebo", "cohort", "результат", "эффективност", "有効性", "疗效"),
     "safety": ("safety", "adverse", "tolerability", "serious", "нежелательн", "безопасност", "安全性", "副作用"),
     "regulatory": ("approval", "approved", "regulator", "application", "label", "регистрац", "показани", "承認", "批准"),
-    "patents": ("patent", "claim", "expiry", "intellectual property", "патент", "изобретен", "特許", "专利"),
+    "patents": ("patent", "patent application", "expiry", "intellectual property", "патент", "изобретен", "特許", "专利"),
     "technology": ("manufactur", "formulation", "synthesis", "production", "производств", "синтез", "製造", "生产"),
     "alternatives": ("standard of care", "comparator", "guideline", "treatment", "рекомендац", "терапи", "лекарствен"),
     "demand": ("prevalence", "incidence", "population", "price", "procurement", "пациент", "распростран", "закупк", "цена", "заболеваем"),
 }
+
+
+def host_for(row):
+    return (urlsplit(getattr(row, "url", "") or "").hostname or "").lower()
+
+
+def authority(row, sections):
+    host = host_for(row)
+    if any(domain_matches(host, d) for d in (
+        "clinicaltrials.gov", "fda.gov", "pmda.go.jp", "mhlw.go.jp",
+        "nmpa.gov.cn", "cde.org.cn", "grls.rosminzdrav.ru", "cr.minzdrav.gov.ru",
+        "rosstat.gov.ru", "zakupki.gov.ru", "fips.ru", "rospatent.gov.ru", "eapo.org",
+    )):
+        return 9
+    if any(domain_matches(host, d) for domains in REGIONAL_DOMAINS.values() for d in domains):
+        return 5
+    return 0
+
+
+def structured_outcomes(row, sections):
+    """Select exact spans of the registry's original result objects, not generated summaries."""
+    payload = getattr(row, "raw_payload", None)
+    if not isinstance(payload, dict) or not payload.get("protocolSection"):
+        return []
+    results = payload.get("resultsSection") or {}
+    candidates = []
+    if "clinical" in sections:
+        measures = (results.get("outcomeMeasuresModule") or {}).get("outcomeMeasures", [])
+        for item in measures:
+            if not isinstance(item, dict) or not item.get("classes"):
+                continue
+            candidates.append((35 if item.get("type") == "PRIMARY" else 23, item))
+    if "safety" in sections and results.get("adverseEventsModule"):
+        candidates.append((31, results["adverseEventsModule"]))
+    spans = []
+    for score, obj in candidates:
+        encoded = json.dumps(obj, ensure_ascii=False, sort_keys=True)
+        at = row.content.find(encoded)
+        if at < 0:
+            continue
+        if len(encoded) <= CHUNK:
+            spans.append((score, at, len(encoded)))
+        else:
+            # Preserve exact offsets. A long result table can need two distinct spans:
+            # one with numerical observations and one with title, units and follow-up.
+            marker = encoded.find('"measurements"')
+            if marker < 0:
+                marker = encoded.find('"seriousEvents"')
+            offset = max(0, marker - 200)
+            spans.append((score, at + offset, min(CHUNK, len(encoded) - offset)))
+            spans.append((score - 1, at + len(encoded) - CHUNK, CHUNK))
+    return spans
 
 
 def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
@@ -37,16 +92,29 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     for molecule in molecules:
         if molecule["name"].casefold() == name:
             terms.update(a.casefold() for a in molecule.get("aliases", []) if a)
+    dictionary = job.get("disease_scope")
     keywords = tuple(k for section in sections for k in KEYWORDS.get(section, ()))
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
+    attributable = set(job.get("records", []))
     scored = []
     for row in rows:
         folded = row.content.casefold()
-        identity = any(t in folded for t in terms)
+        identity = disease_match([row.content], dictionary) if dictionary else any(t in folded for t in terms)
+        if dictionary and not identity:
+            continue
         if not identity and str(row.id) not in preferred:
             continue
+        if set(sections) <= {"patents", "technology"}:
+            # A clinical protocol's copyright or trial claim is not a patent or production disclosure.
+            legal = re.search(r"\b(?:US|RU|EP|WO|JP|CN|EA)\s*\d{5,}[A-Z0-9]*\b", row.content, re.I)
+            explicit = any(x in folded for x in ("patent application", "patent protection", "patent rights", "патент", "特許", "专利", "manufacturing process", "chemical synthesis", "производственный процесс"))
+            if not legal and not explicit:
+                continue
+        rank = authority(row, sections)
+        if str(row.id) in attributable or identity:
+            for score, at, size in structured_outcomes(row, sections):
+                scored.append((score + rank, str(row.id), at, size, row))
         chunks = []
-        # Offsets refer to original text, not casefolded offsets (Unicode may expand).
         for start in range(0, len(row.content), STRIDE):
             fragment = row.content[start:start + CHUNK]
             if not fragment.strip():
@@ -54,23 +122,37 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             value = fragment.casefold()
             mentions = sum(t in value for t in terms)
             matches = sum(k in value for k in keywords)
-            if not mentions and not matches:
+            if not matches:
                 continue
-            score = 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
-            chunks.append((score, start))
-        for score, start in sorted(chunks, key=lambda x: (-x[0], x[1]))[:2]:
-            scored.append((score, str(row.id), start, row))
-    # Prefer diversity, while retaining a second fragment from a useful source.
+            if "demand" in sections and not re.search(r"\d", value):
+                continue
+            score = rank + 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
+            chunks.append((score, start, min(CHUNK, len(row.content) - start)))
+        for score, at, size in sorted(chunks, key=lambda x: (-x[0], x[1]))[:2]:
+            scored.append((score, str(row.id), at, size, row))
     ranked = sorted(scored, key=lambda x: (-x[0], x[1], x[2]))
-    first, rest, seen = [], [], set()
+    first, rest, seen, spans = [], [], set(), set()
     for entry in ranked:
+        span = entry[1:4]
+        if span in spans:
+            continue
+        spans.add(span)
         if entry[1] in seen:
             rest.append(entry)
         else:
             first.append(entry)
             seen.add(entry[1])
-    return [evidence_fragment(row, start=start, size=CHUNK)
-            for _, _, start, row in (first + rest)[:limit]]
+    # Never let a weak protocol displace an actual posted result solely for diversity.
+    chosen = first + rest
+    if set(sections) & {"clinical", "safety"}:
+        structured = [e for e in ranked if e[0] >= 23 and structured_outcomes(e[-1], sections)]
+        selected = []
+        for entry in [*structured[:2], *chosen]:
+            if entry[1:4] not in [x[1:4] for x in selected]:
+                selected.append(entry)
+        chosen = selected
+    return [evidence_fragment(row, start=at, size=size)
+            for _, _, at, size, row in chosen[:limit]]
 
 
 def key_for(fragment):
