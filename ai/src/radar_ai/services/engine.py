@@ -78,7 +78,7 @@ class Engine:
             model = "tavily:" + req.mode
         prompt = (
             "Find primary public documents for the following research task. "
-            "Use suggested domains as hints, not an exclusive list. Prefer official and primary sources. "
+            "Use the supplied domain allowlist for targeted search. Prefer official and primary sources. "
             "Return up to twelve cited HTTPS document URLs. Never invent a URL. "
             "Search results are leads, not verified evidence.\nINPUT DATA:\n"
             + json.dumps(
