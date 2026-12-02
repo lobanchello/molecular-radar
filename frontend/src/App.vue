@@ -11,7 +11,7 @@ watch(() => route.fullPath, () => { mobileNavOpen.value = false })
 const logoutError = ref('')
 watch(currentUser, user => {
   if (!demoMode && !user && !route.meta.public) void router.replace('/login')
-  else if (user && route.meta.admin && !isAdmin.value) void router.replace('/account')
+  else if (user && route.meta.admin && !isAdmin.value) void router.replace('/forbidden')
   else if (user && route.meta.researcher && !canResearch.value) void router.replace('/account')
 })
 async function logout() {
@@ -49,7 +49,7 @@ const icons: Record<string, string> = {
   <a class="skip-link" href="#main-content">К основному содержимому</a>
   <template v-if="!demoMode && (route.meta.public || !currentUser)">
     <p v-if="logoutError" class="notice auth-notice" role="alert">{{ logoutError }}</p>
-    <RouterView v-if="route.meta.public" :key="route.path === '/admin/login' ? 'admin' : 'auth'" />
+    <RouterView v-if="route.meta.public || route.meta.errorPage === 404" :key="route.path === '/admin/login' ? 'admin' : 'auth'" />
   </template>
   <div v-else class="app-shell">
     <aside class="sidebar">
