@@ -41,6 +41,8 @@ x-backend: &backend
     PIPELINE_AI_MAX_TOOLS: "${RADAR_AI_MAX_TOOL_CALLS:-30}"
     JOB_TIMEOUT: "${RADAR_JOB_TIMEOUT:-2700}"
     JOB_RETRY_WINDOW_SECONDS: "${RADAR_JOB_RETRY_WINDOW_SECONDS:-7200}"
+    PIPELINE_EMBEDDING_MODEL: "${RADAR_QWEN_EMBEDDING_MODEL:-text-embedding-v4}"
+    PIPELINE_RAG_ENABLED: "${RADAR_RAG_ENABLED:-true}"
     PIPELINE_AI_TIMEOUT: "${RADAR_PIPELINE_AI_TIMEOUT:-135}"
     METRICS_HOST: 127.0.0.1
   secrets: [postgres_password, jwt_secret_key, redis_password]
@@ -49,7 +51,7 @@ x-backend: &backend
 
 services:
   db:
-    image: postgres:18-bookworm
+    image: pgvector/pgvector:0.8.7-pg18-bookworm
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: molecule_radar
@@ -84,6 +86,20 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  vector-init:
+    image: pgvector/pgvector:0.8.7-pg18-bookworm
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['PGPASSWORD="$(cat /run/secrets/postgres_admin_password)" psql -h db -U postgres -d molecule_radar -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"']
+    secrets: [postgres_admin_password]
+    networks: [data_net]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
   migrate:
     <<: *backend
     command: ["/bin/sh", "-ec", "alembic upgrade head && python -m scripts.seed_dictionaries --apply"]
@@ -92,6 +108,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      vector-init:
+        condition: service_completed_successfully
     restart: "no"
 
   backend:
@@ -174,6 +192,7 @@ services:
       AI_PROVIDER: qwen-perplexity
       AI_PRIMARY_MODEL: "${RADAR_QWEN_PRIMARY_MODEL:-qwen3.5-plus}"
       AI_FAST_MODEL: "${RADAR_QWEN_FAST_MODEL:-qwen3.5-flash}"
+      QWEN_EMBEDDING_MODEL: "${RADAR_QWEN_EMBEDDING_MODEL:-text-embedding-v4}"
       QWEN_BASE_URL: "${RADAR_QWEN_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}"
       PERPLEXITY_MODE: "${RADAR_PERPLEXITY_MODE:-search}"
       PERPLEXITY_EFFORT: "${RADAR_PERPLEXITY_EFFORT:-fast}"
