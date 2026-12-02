@@ -1,11 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { canResearch, currentUser, demoMode, isAdmin } from './api/client'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
   routes: [
+    { path: '/login', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
+    { path: '/register', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
+    { path: '/admin/login', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
+    { path: '/account', component: () => import('./views/account/AccountView.vue') },
+    { path: '/admin/users', component: () => import('./views/account/UsersView.vue'), meta: { admin: true } },
     { path: '/', component: () => import('./views/monitoring/HomeView.vue') },
-    { path: '/search', component: () => import('./views/monitoring/SearchView.vue') },
+    { path: '/search', meta: { researcher: true }, component: () => import('./views/monitoring/SearchView.vue') },
     { path: '/runs', redirect: '/' },
     { path: '/runs/:runId', component: () => import('./views/monitoring/RunView.vue') },
     { path: '/runs/:runId/results', component: () => import('./views/monitoring/ResultsView.vue') },
@@ -19,4 +25,16 @@ export const router = createRouter({
     { path: '/settings/sources', component: () => import('./views/analysis/SourcesView.vue') },
     { path: '/:pathMatch(.*)*', component: () => import('./views/NotFoundView.vue') },
   ],
+})
+
+router.beforeEach(to => {
+  if (demoMode) {
+    if (to.meta.public || to.meta.admin || to.path === '/account') return '/'
+    return true
+  }
+  if (to.meta.public) return currentUser.value ? '/account' : true
+  if (!currentUser.value) return to.meta.admin ? '/admin/login' : '/login'
+  if (to.meta.admin && !isAdmin.value) return '/account'
+  if (to.meta.researcher && !canResearch.value) return '/account'
+  return true
 })

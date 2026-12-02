@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, api, download, type Page } from '../../api/client'
@@ -39,6 +40,7 @@ const latest = reactive<Partial<Record<Kind, Scenario>>>({})
 const selected = ref<Scenario>()
 const outcome = ref<Outcome>()
 const dossier = ref<Dossier>()
+const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const sourceRecords = ref<Schema<'SourceRecordSummary'>[]>([])
 const loading = ref(false)
 const pending = ref(false)
@@ -48,7 +50,6 @@ const issues = ref<ReturnType<typeof fieldIssues>>([])
 const comparisonError = ref('')
 const conflict = ref(false)
 const draftChanged = ref(false)
-const actor = ref('')
 const reason = ref('')
 const submitMode = ref<'calculate' | 'save'>('calculate')
 const histories = usePage<Scenario>(() => '/market/scenarios', () => ({ dossier_id: dossierId.value, kind: kind.value }))
@@ -203,6 +204,7 @@ watch(dossierId, () => void load(), { immediate: true })
 watch(() => route.query.scenario, value => { if (typeof value === 'string' && !loading.value) void loadVersion(value) })
 
 async function submit() {
+  if (!canWrite.value) return
   const mode = submitMode.value
   pending.value = true
   error.value = ''
@@ -216,7 +218,7 @@ async function submit() {
       draftChanged.value = false
     } else {
       const current = selected.value
-      const body = current ? { inputs, actor: actor.value.trim(), reason: reason.value.trim() }
+      const body = current ? { inputs, reason: reason.value.trim() }
         : { dossier_id: dossierId.value, kind: kind.value, inputs }
       const result = await api<Scenario>(current ? `/market/scenarios/${current.id}` : '/market/scenarios', {
         method: current ? 'PATCH' : 'POST', body,
@@ -326,7 +328,8 @@ const charts = computed(() => {
       </section>
       <section class="panel">
         <h2>Параметры расчёта</h2>
-        <form @submit.prevent="submit" @input="draftChanged = true">
+        <p v-if="!canWrite" class="notice">Доступ только для чтения. Изменять и пересчитывать сценарии может владелец исследования.</p>
+        <form v-if="canWrite" @submit.prevent="submit" @input="draftChanged = true">
           <div class="fields">
             <label v-for="param in parameters" :key="param.key">
               {{ param.label }}<span v-if="param.share" class="muted">, % от 0 до 100</span>
@@ -356,14 +359,13 @@ const charts = computed(() => {
             </div>
           </details>
           <div v-if="selected && !activeVersionIsOld" class="fields revision-fields">
-            <label>Автор новой версии<input v-model="actor"></label>
             <label>Причина изменения<input v-model="reason"></label>
           </div>
           <p v-if="activeVersionIsOld" class="muted">Для сохранения новой версии откройте последнюю версию сценария.</p>
           <div v-if="error" class="notice error" role="alert">{{ error }}</div>
           <div class="toolbar market-actions">
             <button class="primary" type="submit" :disabled="pending || !dossier.cohort_id" @click="submitMode = 'calculate'">{{ pending ? 'Обрабатываем…' : 'Пересчитать' }}</button>
-            <button type="submit" :disabled="pending || !dossier.cohort_id || activeVersionIsOld || (selected && (!actor.trim() || !reason.trim()))"
+            <button type="submit" :disabled="pending || !dossier.cohort_id || activeVersionIsOld || (selected && !reason.trim())"
               @click="submitMode = 'save'">{{ selected ? 'Сохранить новую версию' : 'Сохранить сценарий' }}</button>
           </div>
         </form>

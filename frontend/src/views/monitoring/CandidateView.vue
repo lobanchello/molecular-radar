@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ownsRun, demoMode } from '../../api/client'
+import AnalysisImportPanel from '../analysis/AnalysisImportPanel.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, type Page } from '../../api/client'
@@ -169,7 +171,7 @@ function select(section: keyof typeof tabs) {
   tab.value = section
 }
 async function createDossier() {
-  if (!run.value || !candidate.value) return
+  if (!run.value || !candidate.value || !ownsRun(run.value.owner_id)) return
   creating.value = true
   dossierError.value = ''
   try {
@@ -192,9 +194,10 @@ async function createDossier() {
       <h1>{{ candidate?.name || 'Карточка молекулы' }}</h1>
       <p v-if="run" class="muted">Данные выпуска на {{ displayDate(run.as_of) }}</p>
     </div>
-    <button v-if="candidate" class="primary" type="button" :disabled="creating || !run" @click="createDossier">{{ creating ? 'Создаём…' : 'Создать досье' }}</button>
+    <button v-if="candidate && run && ownsRun(run.owner_id)" class="primary" type="button" :disabled="creating || !run" @click="createDossier">{{ creating ? 'Создаём…' : 'Создать досье' }}</button>
   </header>
   <p v-if="loading" class="notice" aria-live="polite">Загружаем карточку…</p>
+  <AnalysisImportPanel v-if="candidate && run && !demoMode && ownsRun(run.owner_id)" :run-id="run.id" :candidate-id="candidate.id" />
   <p v-if="error" class="notice" role="alert">{{ error }} <button type="button" @click="retry++">Повторить</button></p>
   <p v-if="dossierError" class="notice" role="alert">Досье: {{ dossierError }}</p>
   <section v-if="candidate" class="panel">

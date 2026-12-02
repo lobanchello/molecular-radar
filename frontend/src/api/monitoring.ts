@@ -82,6 +82,7 @@ export interface RunCreate {
 
 export interface RunSummary {
   id: string
+  owner_id?: string
   disease_id: string
   snapshot_id: string | null
   period_start: string

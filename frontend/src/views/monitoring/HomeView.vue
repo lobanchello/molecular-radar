@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canResearch } from '../../api/client'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, type Page } from '../../api/client'
@@ -20,7 +21,7 @@ const request = new AbortController()
 
 async function load() {
   const signal = request.signal
-  const health = api<{ status: string; database: string }>('/health/', { signal })
+  const health = api<{ status: string; database: string }>('/health', { signal })
     .then((result) => { backend.value = result.status === 'ok' && result.database === 'ok' ? 'ok' : 'unavailable' })
     .catch(() => { if (!signal.aborted) backend.value = 'unavailable' })
   await Promise.all([
@@ -56,9 +57,9 @@ onMounted(load)
 onUnmounted(() => request.abort())
 
 const metrics = [
-  { key: 'candidates_count', label: 'Кандидаты' },
-  { key: 'events_count', label: 'События' },
-  { key: 'records_after', label: 'Обработанные записи' },
+  { key: 'candidate_count', label: 'Кандидаты' },
+  { key: 'event_count', label: 'События' },
+  { key: 'eligible_record_count', label: 'Обработанные записи' },
 ]
 function count(key: string) {
   const figure = detail.value?.statistics[key]
@@ -72,7 +73,7 @@ function count(key: string) {
       <h1>Радар перспективных лекарственных молекул</h1>
       <p class="muted">Клинические и регуляторные события по информационным срезам.</p>
     </div>
-    <RouterLink class="primary" to="/search">Новый запуск</RouterLink>
+    <RouterLink v-if="canResearch" class="primary" to="/search">Новый запуск</RouterLink>
   </header>
 
   <section class="panel" aria-labelledby="dashboard-overview">

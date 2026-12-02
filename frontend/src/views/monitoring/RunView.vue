@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { canResearch, demoMode, ownsRun } from '../../api/client'
+import SharePanel from '../account/SharePanel.vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api, ApiError } from '../../api/client'
@@ -87,9 +89,10 @@ watch([runId, retry], ([id], _prior, clean) => {
       <p v-if="diseaseName" class="muted">{{ diseaseName }}</p>
     </div>
     <RouterLink v-if="ready(run?.status)" class="primary" :to="runPath(runId, '/results')">Открыть выпуск</RouterLink>
-    <RouterLink v-else-if="run?.status === 'failed'" class="primary" :to="{ path: '/search', query: { retry: runId } }">Повторить с теми же параметрами</RouterLink>
+    <RouterLink v-else-if="run?.status === 'failed' && canResearch" class="primary" :to="{ path: '/search', query: { retry: runId } }">Повторить с теми же параметрами</RouterLink>
   </header>
   <p v-if="loading" class="notice" aria-live="polite">Загружаем состояние запуска…</p>
+  <SharePanel v-if="run && !demoMode && ownsRun(run.owner_id)" :run-id="run.id" />
   <div v-if="error" class="notice" role="alert">{{ error }} <button type="button" @click="retry++">Обновить</button></div>
   <template v-if="run">
     <section class="panel">

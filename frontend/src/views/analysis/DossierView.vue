@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, download, type Page } from '../../api/client'
@@ -21,6 +22,7 @@ const blockLabels = {
 } as const
 type BlockKey = keyof typeof blockLabels
 const dossier = ref<Dossier>()
+const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const pending = ref(false)
 const error = ref('')
 const editMode = ref<'content' | 'status' | 'revision' | ''>('')
@@ -29,7 +31,6 @@ const limitations = ref('')
 const targetCohort = ref('')
 const cohorts = ref<Schema<'CohortRead'>[]>([])
 const cohortError = ref('')
-const actor = ref('')
 const reason = ref('')
 const saving = ref(false)
 const saveError = ref('')
@@ -88,14 +89,14 @@ function open(mode: typeof editMode.value) {
 }
 
 async function save() {
-  if (!dossier.value || !editMode.value) return
+  if (!dossier.value || !editMode.value || !canWrite.value) return
   const current = id.value
   const mode = editMode.value
   saving.value = true
   saveError.value = ''
   issues.value = []
   try {
-    const body: Record<string, unknown> = { actor: actor.value.trim(), reason: reason.value.trim() }
+    const body: Record<string, unknown> = { reason: reason.value.trim() }
     if (mode === 'content') {
       const updates = {} as Record<BlockKey, Record<string, unknown> | null>
       for (const key of Object.keys(blockLabels) as BlockKey[]) {
@@ -147,16 +148,16 @@ async function exportFile(format: 'json' | 'xlsx') {
           <RouterLink :to="{ path: '/dossiers', query: { candidate_id: dossier.candidate_id, disease_id: dossier.disease_id, snapshot_id: dossier.snapshot_id } }">Версии досье</RouterLink>
         </div>
         <div class="toolbar">
-          <button v-if="dossier.status !== 'published'" type="button" @click="open('content')">Редактировать</button>
-          <button v-if="dossier.status !== 'published'" type="button" @click="open('status')">{{ nextStatus === 'reviewed' ? 'Отметить проверенным' : 'Опубликовать' }}</button>
-          <button v-else type="button" @click="open('revision')">Создать новую редакцию</button>
+          <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('content')">Редактировать</button>
+          <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('status')">{{ nextStatus === 'reviewed' ? 'Отметить проверенным' : 'Опубликовать' }}</button>
+          <button v-if="canWrite && dossier.status === 'published'" type="button" @click="open('revision')">Создать новую редакцию</button>
           <button :disabled="downloadBusy" type="button" @click="exportFile('json')">Скачать JSON</button>
           <button :disabled="downloadBusy" type="button" @click="exportFile('xlsx')">Скачать Excel</button>
         </div>
         <p v-if="dossier.reviewed_by" class="muted">Проверил {{ dossier.reviewed_by }} · {{ dateLabel(dossier.reviewed_at) }}</p>
         <p v-if="downloadError" class="error" role="alert">{{ downloadError }}</p>
 
-        <form v-if="editMode" class="dossier-edit" @submit.prevent="save">
+        <form v-if="editMode && canWrite" class="dossier-edit" @submit.prevent="save">
           <h2>{{ editMode === 'content' ? 'Редактирование досье' : editMode === 'revision' ? 'Новая редакция' : 'Изменение статуса' }}</h2>
           <template v-if="editMode === 'content'">
             <p class="muted">Обновление проверенного досье возвращает его в черновик. Чтобы очистить блок, введите null.</p>
@@ -171,7 +172,6 @@ async function exportFile(format: 'json' | 'xlsx') {
           </template>
           <p v-else-if="editMode === 'status'">Новый статус: {{ dossierStatuses[nextStatus] }}.</p>
           <div class="fields">
-            <label>Автор изменения<input v-model="actor" required><FieldIssue :issues="issues" path="actor" /></label>
             <label>Причина<input v-model="reason" required><FieldIssue :issues="issues" path="reason" /></label>
           </div>
           <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
@@ -220,7 +220,7 @@ async function exportFile(format: 'json' | 'xlsx') {
         </table></div>
         <PageNav :offset="alternativeOffset" :limit="alternativeLimit" :total="alternativeTotal" :pending="alternativeLoading" @turn="alternatives.turn" />
       </section>
-      <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" />
+      <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
     </template>
   </div>
 </template>
