@@ -1005,7 +1005,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
 
         action = (analysis or {}).get("proposed_action") or "monitor"
         # Conditional prioritization from an explicit negative event, not absence of evidence.
-        if negative and action == "monitor":
+        if result.get("pipeline_version") == VERSION and negative and action == "monitor":
             action = "deprioritize"
         # Citation matching is insufficient for an actionable investment conclusion.
         if action in {"develop", "license", "manufacture"} and (
