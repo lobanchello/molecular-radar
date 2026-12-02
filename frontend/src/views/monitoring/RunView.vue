@@ -120,8 +120,11 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
         <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
-        <div><dt>Ответов ИИ сохранено</dt><dd>{{ aiResponses ?? "Нет сведений" }}</dd></div>
+        <div><dt>Ответов AI Service сохранено</dt><dd>{{ aiResponses ?? "Нет сведений" }}</dd></div>
         <div><dt>Завершённых ответов ИИ</dt><dd>{{ aiCompleted ?? "Нет сведений" }}</dd></div>
+        <div><dt>Запросов к модели (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_requests ?? "Нет сведений" }}</dd></div>
+        <div><dt>Входные / выходные токены (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_input_tokens ?? "—" }} / {{ run.statistics.ai_reported_output_tokens ?? "—" }}</dd></div>
+        <div v-if="run.stage === 'analyzing' && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Ожидание квоты ИИ</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
       <p v-if="!updating" class="notice">ИИ: {{ aiState }}</p>
