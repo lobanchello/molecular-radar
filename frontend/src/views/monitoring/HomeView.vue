@@ -149,6 +149,6 @@ function count(key: string) {
 .monitor-dashboard-grid { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
 .monitor-stat { display:grid; gap:.3rem; padding:1rem; border:1px solid var(--line,#dce1e8); border-radius:.65rem; }
 .monitor-stat strong { font-size:1.8rem; }
-@media(max-width:820px) { .monitor-dashboard-grid { grid-template-columns:1fr; } }
-@media(max-width:520px) { .monitor-stats { grid-template-columns:1fr; } }
+@media(max-width:820px) { .monitor-dashboard-grid { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:520px) { .monitor-stats { grid-template-columns:minmax(0,1fr); } }
 </style>

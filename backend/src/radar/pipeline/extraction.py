@@ -123,8 +123,9 @@ async def extract_rows(
     deadline=float("inf"),
     request_timeout=135,
 ):
+    from radar.clients.ai import AIResponseError
     from radar.clients.ai_tools import EXTERNAL, AIToolExecutor
-    from radar.core.exceptions.tasks import PermanentError, TemporaryError
+    from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
     from radar.pipeline.durable_ai import BudgetExhausted
 
     events, outputs, notes = [], [], []
@@ -134,11 +135,36 @@ async def extract_rows(
         key=lambda r: (r.updated_at or r.published_at or r.fetched_at, str(r.id)),
         reverse=True,
     )
-    if len(rows) > limit:
-        notes.append(f"AI document limit: {limit}/{len(rows)}")
-    for row in rows[:limit]:
+    # Filter before allocating scarce AI calls. Preserve review warnings.
+    relevant = []
+    for row in rows:
+        if not disease_match(
+            [row.content], attempt.run.parameters["disease_dictionary"]
+        ):
+            notes.append(f"Unstructured indication needs review: {row.external_id}")
+            continue
+        if fragments(row):
+            relevant.append(row)
+    rows = relevant
+    await attempt.update_progress({"stage": "analyzing", "ai_relevant_documents": len(rows)})
+    if not rows:
+        notes.append("AI extraction skipped: no relevant text fragments")
+    selected = rows if limit == -1 else rows[:limit]
+    if len(selected) < len(rows):
+        notes.append(f"AI document limit: {len(selected)}/{len(rows)}")
+    halted = False
+    agent_row = None
+    failed_documents = 0
+    consecutive_failures = 0
+    for index, row in enumerate(selected, 1):
+        await attempt.update_progress({
+            "stage": "analyzing",
+            "ai_document_index": index,
+            "ai_document_total": len(selected),
+        })
         if time.monotonic() + request_timeout >= deadline:
             notes.append("AI soft time budget reached")
+            halted = True
             break
         corpus = fragments(row)
         if not corpus:
@@ -150,28 +176,91 @@ async def extract_rows(
             notes.append(f"Unstructured indication needs review: {row.external_id}")
             continue
         ctx = ai_context(attempt)
-        try:
-            answer = await ai.analyze(
-                "extract",
-                ctx,
-                corpus,
-                "Extract investigational candidates for the selected disease and dated events. Do not assign success from study status. Distinguish country/site and national approval. Keep evidence exact; unknowns remain unknown.",
-            )
-        except BudgetExhausted:
-            notes.append("AI run budget exhausted")
+        answer = None
+        stop = False
+        document_failed = False
+        for retry in range(3):
+            if time.monotonic() + request_timeout >= deadline:
+                notes.append("AI soft time budget reached")
+                stop = True
+                break
+            try:
+                answer = await ai.analyze(
+                    "extract", ctx, corpus,
+                    "Extract investigational candidates for the selected disease and dated events. Do not assign success from study status. Distinguish country/site and national approval. Keep evidence exact; unknowns remain unknown.",
+                )
+                limits = answer.get("limitations", [])
+                if not answer.get("result") and any(
+                    x in limits for x in ("CONTEXT_TOO_LARGE", "CONTEXT_BUDGET_EXCEEDED")
+                ) and len(corpus) > 1 and retry < 2:
+                    outputs.append({"record_id": str(row.id), "response": answer})
+                    corpus = corpus[:1]
+                    answer = None
+                    notes.append("AI context reduced to first source fragment")
+                    continue
+                break
+            except RateLimitError as exc:
+                delay = max(1.0, exc.retry_after or 60.0)
+                if retry == 2 or delay > 90 or time.monotonic() + delay + request_timeout >= deadline:
+                    notes.append("AI rate limit: retry budget or time exhausted")
+                    stop = True
+                    break
+                await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": round(delay)})
+                await asyncio.sleep(delay)
+                await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": 0})
+            except AIResponseError as exc:
+                if exc.status != 502:
+                    notes.append(f"AI extraction unavailable: {exc}")
+                    stop = True
+                    break
+                notes.append(f"AI document failure {row.external_id}: {exc.code}")
+                if retry < 2 and len(corpus) > 1:
+                    corpus = corpus[:1]
+                    continue
+                if retry < 2 and exc.code == "MODEL_OUTPUT_INVALID":
+                    continue
+                document_failed = True
+                break
+            except BudgetExhausted:
+                notes.append("AI run budget exhausted")
+                stop = True
+                break
+            except (TemporaryError, PermanentError) as exc:
+                notes.append("AI extraction unavailable: " + type(exc).__name__ + " (" + str(exc) + ")")
+                stop = True
+                break
+        if stop:
+            halted = True
             break
-        except (TemporaryError, PermanentError) as exc:
-            notes.append("AI extraction unavailable: " + type(exc).__name__)
-            break
-        outputs.append({"record_id": str(row.id), "response": answer})
-        if answer.get("status") != "completed" or not answer.get("result"):
-            notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
+        if document_failed:
+            failed_documents += 1
+            notes.append(f"AI extraction incomplete: document {row.external_id} skipped after errors")
+            consecutive_failures += 1
+            await attempt.update_progress({"stage": "analyzing", "ai_failed_documents": failed_documents})
+            if consecutive_failures >= 5:
+                notes.append("AI extraction incomplete: five consecutive document failures; circuit breaker activated")
+                halted = True
+                break
             continue
-        events.extend(ai_events(answer["result"], row, corpus))
+        if answer is None:
+            continue
+        consecutive_failures = 0
+        outputs.append({"record_id": str(row.id), "response": answer})
+        if answer.get("status") != "completed":
+            notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
+        if answer.get("status") in {"completed", "partial"} and answer.get("result"):
+            # Partial results are not automatically true: apply the same evidence checks.
+            grounded = ai_events(answer["result"], row, corpus)
+            events.extend(grounded)
+            if grounded and agent_row is None:
+                agent_row = row
+        if "RUN_BUDGET_EXHAUSTED" in answer.get("limitations", []):
+            halted = True
+            break
     # One bounded agent search, then deterministic/structured extraction of any new records in executor.
     if (
-        events
-        and not notes
+        agent_row is not None
+        and not halted
         and attempt.run.as_of == datetime.now(UTC).date()
         and time.monotonic() + request_timeout * 2 < deadline
     ):
@@ -183,7 +272,7 @@ async def extract_rows(
             async with asyncio.timeout(max(1, deadline - time.monotonic())):
                 response, _ = await ai.agent(
                     ai_context(attempt, tools),
-                    fragments(rows[0])[:1],
+                    fragments(agent_row)[:1],
                     "Find additional public evidence for relevant candidate regulatory status or clinical outcomes using allowed tools. Search results are evidence, not final conclusions.",
                     executor,
                     max_steps=2,

@@ -7,6 +7,14 @@ import httpx
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
 
 
+class AIResponseError(PermanentError):
+    """Sanitized AI-service error; do not retain raw provider responses."""
+    def __init__(self, status, code):
+        self.status = status
+        self.code = code
+        super().__init__(f"AI request rejected (HTTP {status}, {code})")
+
+
 class AIClient:
     def __init__(self, base_url, token, *, timeout=135, used=None, transport=None):
         self.used = dict(
@@ -43,7 +51,14 @@ class AIClient:
         if r.status_code in {503, 504}:
             raise TemporaryError("AI unavailable")
         if r.status_code != 200:
-            raise PermanentError("AI request rejected")
+            code = "UNKNOWN_AI_ERROR"
+            try:
+                value = r.json().get("code")
+                if isinstance(value, str) and len(value) <= 80 and value.isascii() and all(c.isupper() or c.isdigit() or c == "_" for c in value):
+                    code = value
+            except (ValueError, AttributeError):
+                pass
+            raise AIResponseError(r.status_code, code)
         try:
             data = r.json()
             usage = data["usage"]

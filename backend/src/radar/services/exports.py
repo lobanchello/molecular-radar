@@ -55,7 +55,16 @@ class ExportService:
             sources = await RunService(self.session).get_sources(
                 run.id, current_user=current_user
             )
+            from sqlalchemy import select
+            from radar.db.models import Dossier
+
+            dossiers = (await self.session.scalars(select(Dossier).where(Dossier.run_id == run.id).order_by(Dossier.candidate_id, Dossier.version.desc()))).all()
+            latest = {}
+            for dossier in dossiers:
+                latest.setdefault(dossier.candidate_id, dossier)
+            analytics = [await DossierService(self.session).get_by_id(d.id, current_user=current_user) for d in latest.values()]
             return {
+                "dossiers": [d.model_dump(mode="json") for d in analytics],
                 "run": RunDetail.model_validate(run).model_dump(mode="json"),
                 "sources": [x.model_dump(mode="json") for x in sources],
                 "result": result,
@@ -135,6 +144,9 @@ class ExportService:
         ws.column_dimensions["A"].width = 55
         ws.column_dimensions["B"].width = 10
         ws.column_dimensions["C"].width = 80
+        if metadata["resource_type"] == "run":
+            self._run_sheets(wb, data)
+            wb.active = wb.sheetnames.index("Резюме")
         if metadata["resource_type"] == "market_scenario":
             self._market_sheet(wb, data)
         for sheet in wb:
@@ -225,3 +237,57 @@ class ExportService:
             ws.column_dimensions[col].width = 18
         for row in ws.iter_rows(min_row=16, max_row=28, min_col=9, max_col=9):
             row[0].number_format = "0.00"
+
+    def _run_sheets(self, wb, data):
+        from openpyxl.styles import Alignment, Font, PatternFill
+        from openpyxl.utils import get_column_letter
+
+        def sheet(name, headers, rows, widths):
+            ws = wb.create_sheet(name)
+            ws.append(headers)
+            for row in rows:
+                ws.append([_cell(v) for v in row])
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = ws.dimensions
+            for i, width in enumerate(widths, 1):
+                ws.column_dimensions[get_column_letter(i)].width = width
+            for row in ws:
+                for cell in row:
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+            for cell in ws[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="182B3A")
+            return ws
+
+        run = data["run"]
+        result = data["result"]
+        candidates = result.get("candidates", [])
+        names = {str(c["id"]): c["name"] for c in candidates}
+        dossiers = data.get("dossiers", [])
+        sheet("Резюме", ["Показатель", "Значение"], [
+            ("Период", f'{run.get("period_start")} — {run.get("period_end")}'),
+            ("Дата среза", run.get("as_of")),
+            ("Статус", run.get("status")),
+            ("Кандидаты", len(candidates)),
+            ("События", len(result.get("events", []))),
+            ("Досье", len(dossiers)),
+            ("Рекомендации", sum(len(d.get("recommendations", [])) for d in dossiers)),
+            ("Примечание", "Черновые аналитические материалы; требуется экспертная проверка."),
+        ], [32, 90])
+        sheet("Кандидаты", ["Название", "Тип", "Фазы", "События"], [
+            (c["name"], c.get("product_type"), ", ".join(c.get("phases") or []), c.get("event_count"))
+            for c in candidates
+        ], [38, 24, 25, 16])
+        sheet("События", ["Молекула", "Дата", "Страна", "Тип", "Описание", "Источник"], [
+            (names.get(str(e.get("candidate_id")), "Неизвестно"), e.get("event_date"), e.get("country"),
+             e.get("kind"), e.get("summary"), "; ".join(x.get("url") or "" for x in e.get("evidence", [])))
+            for e in result.get("events", [])
+        ], [32, 16, 12, 27, 85, 75])
+        sheet("Рекомендации", ["Молекула", "Действие", "Условная", "Клиника", "Спрос", "Право", "Технология", "Риск", "Условия пересмотра"], [
+            (names.get(str(d["candidate_id"]), "Неизвестно"),
+             {"monitor": "Мониторинг", "develop": "Разработка", "license": "Лицензирование", "manufacture": "Производство", "deprioritize": "Снижение приоритета"}.get(r["action"], r["action"]),
+             "Да" if r.get("conditional") else "Нет", r["rationale"].get("clinical"), r["rationale"].get("russian_demand"),
+             r["rationale"].get("legal"), r["rationale"].get("technology"), r.get("main_risk"), r.get("reconsider_if"))
+            for d in dossiers for r in d.get("recommendations", [])
+        ], [32, 24, 14, 65, 45, 45, 45, 60, 65])
+        sheet("Ограничения", ["Ограничение"], [(x,) for x in result.get("limitations", [])], [120])

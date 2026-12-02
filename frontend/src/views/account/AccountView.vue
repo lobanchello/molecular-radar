@@ -26,7 +26,7 @@ onMounted(load)
   <section v-if="currentUser" class="panel account-profile">
     <div class="account-avatar" aria-hidden="true">{{ currentUser.username.slice(0, 2).toUpperCase() }}</div>
     <div><h2>{{ currentUser.username }}</h2><span class="badge">{{ roleNames[currentUser.role] }}</span><p class="muted">Аккаунт создан: {{ displayTimestamp(currentUser.created_at) }}</p></div>
-    <div><p><strong>Аккаунт активен</strong></p><p class="muted">Профиль получен из /auth/me. Чужие кабинеты недоступны.</p></div>
+    <div><p><strong>Аккаунт активен</strong></p></div>
   </section>
   <p v-if="error" class="error" role="alert">{{ error }} <button @click="load">Повторить</button></p>
   <p v-if="loading" class="notice" role="status">Загружаем исследования…</p>

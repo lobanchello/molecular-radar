@@ -6,10 +6,12 @@ import { canResearch, currentUser, demoMode, isAdmin, roleNames, signOut } from 
 const route = useRoute()
 const router = useRouter()
 const leaving = ref(false)
+const mobileNavOpen = ref(false)
+watch(() => route.fullPath, () => { mobileNavOpen.value = false })
 const logoutError = ref('')
 watch(currentUser, user => {
   if (!demoMode && !user && !route.meta.public) void router.replace('/login')
-  else if (user && route.meta.admin && !isAdmin.value) void router.replace('/account')
+  else if (user && route.meta.admin && !isAdmin.value) void router.replace('/forbidden')
   else if (user && route.meta.researcher && !canResearch.value) void router.replace('/account')
 })
 async function logout() {
@@ -19,13 +21,12 @@ async function logout() {
   try { await signOut() } catch { logoutError.value = 'Не удалось полностью завершить сеанс. Попробуйте позже.' }
   finally { leaving.value = false; await router.replace(target) }
 }
-const runId = computed(() => typeof route.params.runId === 'string' ? route.params.runId : '')
 const dossierId = computed(() => typeof route.params.dossierId === 'string' ? route.params.dossierId : '')
 const dossierSection = computed(() => route.path === '/dossiers' ? route.query.section : undefined)
 const sections = computed(() => [
   { label: 'Главная', to: '/', icon: 'home', active: route.path === '/' },
   { label: 'Поиск', to: '/search', icon: 'search', active: route.path === '/search' },
-  { label: 'Выпуски радара', to: runId.value ? `/runs/${runId.value}/results` : '/?section=runs', icon: 'list', active: route.path.startsWith('/runs/') },
+  { label: 'Выпуски радара', to: '/runs', icon: 'list', active: route.path === '/runs' || route.path.startsWith('/runs/') },
   { label: 'Сравнение срезов', to: '/snapshots/compare', icon: 'compare', active: route.path.startsWith('/snapshots') },
   { label: 'Досье', to: '/dossiers', icon: 'file', active: /^\/dossiers(?:\/[^/]+)?$/.test(route.path) && !['market', 'review'].includes(String(dossierSection.value)) },
   { label: 'Экономическая модель', to: dossierId.value ? `/dossiers/${dossierId.value}/market` : '/dossiers?section=market', icon: 'chart', active: route.path.endsWith('/market') || dossierSection.value === 'market' },
@@ -47,15 +48,18 @@ const icons: Record<string, string> = {
   <a class="skip-link" href="#main-content">К основному содержимому</a>
   <template v-if="!demoMode && (route.meta.public || !currentUser)">
     <p v-if="logoutError" class="notice auth-notice" role="alert">{{ logoutError }}</p>
-    <RouterView v-if="route.meta.public" :key="route.path === '/admin/login' ? 'admin' : 'auth'" />
+    <RouterView v-if="route.meta.public || route.meta.errorPage === 404" :key="route.path === '/admin/login' ? 'admin' : 'auth'" />
   </template>
   <div v-else class="app-shell">
     <aside class="sidebar">
+      <div class="sidebar-header">
       <RouterLink class="brand" to="/">
         <span class="brand-symbol" aria-hidden="true">◎</span>
         <span>Радар молекул<small>HippoThalamus.team</small></span>
       </RouterLink>
-      <nav aria-label="Разделы приложения">
+        <button type="button" class="mobile-nav-toggle" aria-controls="app-navigation" :aria-expanded="mobileNavOpen" @click="mobileNavOpen = !mobileNavOpen">{{ mobileNavOpen ? 'Закрыть' : 'Меню' }}</button>
+      </div>
+      <nav id="app-navigation" :class="{ 'is-open': mobileNavOpen }" aria-label="Разделы приложения">
         <RouterLink v-for="item in sections" :key="item.label" :to="item.to" :class="{ current: item.active }" :aria-current="item.active ? 'page' : undefined">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path :d="icons[item.icon]" /></svg>
           <span>{{ item.label }}</span>

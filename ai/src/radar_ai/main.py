@@ -1,4 +1,5 @@
 import hmac
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -49,6 +50,10 @@ def create_app(settings=None, provider=None):
 
     @app.exception_handler(AIError)
     async def ai_error(request, exc):
+        logging.getLogger("radar_ai").warning(
+            "ai_request_failed path=%s status=%s code=%s",
+            request.url.path, exc.status, exc.code,
+        )
         headers = {}
         if exc.status == 401:
             headers["WWW-Authenticate"] = "Bearer"

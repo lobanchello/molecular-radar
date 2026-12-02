@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { canResearch } from '../../api/client'
 import { useRunWrite } from '../../api/ownership'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client'
+import { listAll, ready as runReady, displayDate, displayTimestamp, type RunSummary, type CandidateSummary, type DiseaseOption } from '../../api/monitoring'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, dossierStatuses, fieldIssues, message, shortId, usePage, type Dossier, type DossierStatus, type Schema } from './data'
+import { dateLabel, dossierStatuses, fieldIssues, message, usePage, type Dossier, type DossierStatus, type Schema } from './data'
 
 const router = useRouter()
 const route = useRoute()
@@ -17,11 +18,22 @@ const section = computed(() => {
 })
 const heading = computed(() => section.value === 'market' ? 'Экономическая модель' : section.value === 'review' ? 'Экспертная проверка' : 'Досье')
 const dossierPath = (id: string) => `/dossiers/${id}${section.value ? `/${section.value}` : ''}`
+const filterRun = ref(routeValue('run_id'))
 const run = ref(routeValue('run_id'))
+const runs = ref<RunSummary[]>([])
+const diseaseNames = ref<Record<string,string>>({})
+const choices = ref<CandidateSummary[]>([])
+const cohortChoices = ref<Schema<'CohortRead'>[]>([])
+const names = ref<Record<string,string>>({})
+const selectionError = ref('')
+const selectionBusy = ref(false)
+const selectedRun = computed(() => runs.value.find(r => r.id === run.value))
+const runLabel = (r: RunSummary) => `${diseaseNames.value[r.disease_id] || 'Исследование'} · ${displayDate(r.as_of)} · создан ${displayTimestamp(r.created_at)}`
+const runById = computed(() => Object.fromEntries(runs.value.map(r => [r.id,r])))
 const canWrite = useRunWrite(() => run.value.trim())
 const candidate = ref(routeValue('candidate_id'))
+const filterCandidate = ref(routeValue('candidate_id'))
 const disease = ref(routeValue('disease_id'))
-const snapshot = ref(routeValue('snapshot_id'))
 const cohort = ref('')
 const status = ref<DossierStatus | ''>('')
 const showCreate = ref(Boolean(run.value && candidate.value && disease.value))
@@ -29,8 +41,8 @@ const saving = ref(false)
 const saveError = ref('')
 const issues = ref<ReturnType<typeof fieldIssues>>([])
 const page = usePage<Schema<'DossierSummary'>>(() => '/dossiers', () => ({
-  candidate_id: candidate.value || undefined, disease_id: disease.value || undefined,
-  snapshot_id: snapshot.value || undefined, status: status.value || undefined,
+  run_id: filterRun.value || undefined, candidate_id: filterCandidate.value || undefined,
+  status: status.value || undefined,
 }))
 const { items, pending, error, total, offset, limit } = page
 const ready = computed(() => Boolean(run.value.trim() && candidate.value.trim() && disease.value.trim()))
@@ -54,7 +66,44 @@ async function create() {
   }
 }
 
-onMounted(() => void page.load())
+watch(run, async (id, _old, clean) => {
+  const controller = new AbortController()
+  clean(() => controller.abort())
+  candidate.value = ''; cohort.value = ''; choices.value = []; cohortChoices.value = []
+  disease.value = selectedRun.value?.disease_id || ''
+  selectionError.value = ''
+  if (!id) { selectionBusy.value = false; return }
+  selectionBusy.value = true
+  try {
+    const [c,co] = await Promise.all([
+      listAll<CandidateSummary>('/candidates', { run_id: id }, controller.signal),
+      listAll<Schema<'CohortRead'>>('/cohorts', { run_id: id, kind: 'russian_target' }, controller.signal),
+    ])
+    if (!controller.signal.aborted) { choices.value = c; cohortChoices.value = co }
+  } catch (e) { if (!controller.signal.aborted) selectionError.value = message(e) }
+  finally { if (!controller.signal.aborted) selectionBusy.value = false }
+})
+watch(items, async (rows, _old, clean) => {
+  const controller = new AbortController()
+  clean(() => controller.abort())
+  await Promise.allSettled(rows.map(async d => {
+    const c = await api<CandidateSummary>('/candidates/' + encodeURIComponent(d.candidate_id), {query:{run_id:d.run_id},signal:controller.signal})
+    if (!controller.signal.aborted) names.value = {...names.value,[d.id]:c.name}
+  }))
+}, { immediate:true })
+onMounted(async () => {
+  void page.load()
+  try {
+    const [r,d] = await Promise.all([listAll<RunSummary>('/runs'),listAll<DiseaseOption>('/diseases')])
+    runs.value = r.filter(x=>runReady(x.status))
+    diseaseNames.value = Object.fromEntries(d.map(x=>[x.id,x.name]))
+    disease.value = selectedRun.value?.disease_id || disease.value
+    if (run.value) {
+      choices.value = await listAll<CandidateSummary>('/candidates',{run_id:run.value})
+      cohortChoices.value = await listAll<Schema<'CohortRead'>>('/cohorts',{run_id:run.value,kind:'russian_target'})
+    }
+  } catch(e) { selectionError.value = message(e) }
+})
 </script>
 
 <template>
@@ -71,11 +120,12 @@ onMounted(() => void page.load())
       <h2>Новое досье из выпуска</h2>
       <form @submit.prevent="create">
         <div class="fields">
-          <label>Запуск (ID)<input v-model="run" required><FieldIssue :issues="issues" path="run_id" /></label>
-          <label>Кандидат (ID)<input v-model="candidate" required><FieldIssue :issues="issues" path="candidate_id" /></label>
-          <label>Заболевание (ID)<input v-model="disease" required><FieldIssue :issues="issues" path="disease_id" /></label>
-          <label>Целевая когорта (ID, если есть)<input v-model="cohort"><FieldIssue :issues="issues" path="cohort_id" /></label>
+          <label>Выпуск<select v-model="run" required><option value="">Выберите выпуск</option><option v-for="r in runs" :key="r.id" :value="r.id">{{ runLabel(r) }}</option></select><FieldIssue :issues="issues" path="run_id" /></label>
+          <label>Молекула<select v-model="candidate" required :disabled="!run || selectionBusy"><option value="">Выберите молекулу</option><option v-for="c in choices" :key="c.id" :value="c.id">{{ c.name }}</option></select><FieldIssue :issues="issues" path="candidate_id" /></label>
+          <label>Заболевание<input :value="diseaseNames[disease] || '—'" readonly></label>
+          <label>Целевая когорта<select v-model="cohort"><option value="">Не выбрана</option><option v-for="c in cohortChoices" :key="c.id" :value="c.id">{{ c.name }}</option></select><FieldIssue :issues="issues" path="cohort_id" /></label>
         </div>
+        <p v-if="selectionError" role="alert">{{ selectionError }}</p>
         <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
         <button class="primary" :disabled="saving || !ready || !canWrite">{{ saving ? 'Создаём…' : 'Создать черновик' }}</button>
       </form>
@@ -83,9 +133,8 @@ onMounted(() => void page.load())
 
     <section class="panel">
       <form class="fields dossier-filter" @submit.prevent="page.load(true)">
-        <label>Кандидат (ID)<input v-model.trim="candidate"></label>
-        <label>Заболевание (ID)<input v-model.trim="disease"></label>
-        <label>Срез (ID)<input v-model.trim="snapshot"></label>
+        <label>Выпуск<select v-model="filterRun" @change="filterCandidate = ''"><option value="">Все выпуски</option><option v-for="r in runs" :key="r.id" :value="r.id">{{ runLabel(r) }}</option></select></label>
+        <button v-if="filterCandidate" type="button" @click="filterCandidate = ''; page.load(true)">Все молекулы</button>
         <label>Статус
           <select v-model="status">
             <option value="">Все статусы</option>
@@ -102,9 +151,9 @@ onMounted(() => void page.load())
         <table>
           <thead><tr><th>Кандидат</th><th>Версия</th><th>Статус</th><th>Срез</th><th>Создано</th><th>Проверил</th><th>Действия</th></tr></thead>
           <tbody><tr v-for="dossier in items" :key="dossier.id">
-            <td :title="dossier.candidate_id"><RouterLink :to="dossierPath(dossier.id)">Кандидат {{ shortId(dossier.candidate_id) }}</RouterLink></td>
+            <td :title="dossier.candidate_id"><RouterLink :to="dossierPath(dossier.id)">{{ names[dossier.id] || 'Молекула' }}</RouterLink></td>
             <td>v{{ dossier.version }}</td><td><span class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span></td>
-            <td :title="dossier.snapshot_id">{{ shortId(dossier.snapshot_id) }}</td><td>{{ dateLabel(dossier.created_at) }}</td>
+            <td :title="dossier.snapshot_id">{{ displayDate(runById[dossier.run_id]?.as_of) }}</td><td>{{ dateLabel(dossier.created_at) }}</td>
             <td>{{ dossier.reviewed_by || '—' }}</td>
             <td>
               <RouterLink v-if="section" :to="dossierPath(dossier.id)">{{ section === 'market' ? 'Открыть расчёт' : 'Открыть проверку' }}</RouterLink>

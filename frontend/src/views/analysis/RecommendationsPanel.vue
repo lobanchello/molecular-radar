@@ -99,16 +99,16 @@ async function create() {
     <p v-else-if="!items.length" class="notice">Рекомендаций пока нет.</p>
     <article v-for="item in items" :key="item.id" class="recommendation">
       <header class="toolbar"><h3>{{ actions[item.action] }}</h3><span v-if="item.conditional" class="badge">Условная</span></header>
-      <p class="muted">Автор: {{ item.author }} · Создано {{ dateLabel(item.created_at) }} · Проверено {{ dateLabel(item.checked_at) }}</p>
-      <div class="rationale">
+      <p class="muted">{{ item.author === 'radar-pipeline' ? 'Автоматическая предварительная оценка по правилам (не заключение ИИ)' : 'Автор: ' + item.author }} · {{ dateLabel(item.created_at) }} · {{ item.checked_at ? 'Проверено ' + dateLabel(item.checked_at) : 'Экспертная проверка не выполнена' }}</p>
+      <p><strong>Основной риск:</strong> {{ item.main_risk }}</p>
+      <p><strong>Когда пересмотреть:</strong> {{ item.reconsider_if }}</p>
+      <details><summary>Обоснование решения</summary><div class="rationale">
         <div v-for="(label, key) in rationaleKeys" :key="key"><h4>{{ label }}</h4><ValuePreview :value="item.rationale[key]" /></div>
-        <div><h4>Основной риск</h4>{{ item.main_risk }}</div>
-        <div><h4>Условия пересмотра</h4>{{ item.reconsider_if }}</div>
-      </div>
+      </div></details>
       <p v-if="item.market_scenario_id"><RouterLink :to="{ path: `/dossiers/${dossierId}/market`, query: { scenario: item.market_scenario_id } }">Связанный экономический сценарий</RouterLink></p>
-      <div v-if="item.rationale.evidence_refs.length" class="toolbar sources">
+      <details v-if="item.rationale.evidence_refs.length" class="sources"><summary>Источники ({{ item.rationale.evidence_refs.length }})</summary><div class="toolbar">
         <EvidenceRecord v-for="id in item.rationale.evidence_refs" :key="id" :id="id" />
-      </div>
+      </div></details>
     </article>
     <PageNav :offset="offset" :limit="limit" :total="total" :pending="pending" @turn="page.turn" />
   </section>
@@ -126,4 +126,7 @@ async function create() {
 .rationale {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));}
 .rationale h4 {margin:0 0 .3rem;}
 .sources {margin-top:1rem;}
+.recommendation {min-width:0;overflow-wrap:anywhere;}
+.rationale {margin-top:1rem;}
+.rationale > div {min-width:0;}
 </style>

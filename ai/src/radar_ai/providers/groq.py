@@ -1,8 +1,12 @@
 import asyncio
+import logging
+
 
 from radar_ai.core.errors import AIError
 from radar_ai.schemas.contracts import ToolCall, Usage
 from radar_ai.tools.definitions import external_toolset
+
+log = logging.getLogger("radar_ai")
 
 
 def usage_of(result):
@@ -55,8 +59,11 @@ class GroqProvider:
                 )
         except ModelHTTPError as exc:
             status = exc.status_code
+            log.warning("provider_http_error status=%s", status)
             if status == 429:
                 raise AIError("PROVIDER_RATE_LIMIT", 429, 60) from None
+            if status in {401, 403}:
+                raise AIError("PROVIDER_AUTH_FAILED", 403) from None
             if status >= 500:
                 raise AIError("PROVIDER_UNAVAILABLE", 503) from None
             raise AIError("PROVIDER_REJECTED", 502) from None
@@ -64,12 +71,14 @@ class GroqProvider:
             raise AIError("PROVIDER_TIMEOUT", 503) from None
         except APIConnectionError:
             raise AIError("PROVIDER_UNAVAILABLE", 503) from None
-        except (UnexpectedModelBehavior, UsageLimitExceeded):
+        except (UnexpectedModelBehavior, UsageLimitExceeded) as exc:
+            log.warning("provider_output_invalid exception_type=%s", type(exc).__name__)
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
         except Exception as exc:
             # Never include upstream response bodies, prompts, or API keys in errors.
             if isinstance(exc, AIError):
                 raise
+            log.warning("provider_error exception_type=%s", type(exc).__name__)
             raise AIError("PROVIDER_ERROR", 502) from None
 
     async def structured(self, model, prompt, output_type, context):

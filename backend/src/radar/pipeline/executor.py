@@ -276,6 +276,7 @@ class RadarPipelineExecutor:
                 details["queries"].append(response.query_log(query))
                 details["warnings"].extend(response.warnings)
                 if response.temporary:
+                    complete = False
                     break
             if len(names) > 8:
                 complete = False
@@ -313,7 +314,9 @@ class RadarPipelineExecutor:
                     {
                         "source_id": str(sid),
                         "code": "SOURCE_COVERAGE_INCOMPLETE",
-                        "message": "Bounded candidate enrichment.",
+                        "message": "; ".join(details["warnings"] or [
+                            q["error"] for q in details["queries"] if q.get("error")
+                        ]) or "Bounded candidate enrichment.",
                     }
                 )
                 out.limitations.append(key + ": enrichment coverage incomplete")
@@ -439,6 +442,13 @@ class RadarPipelineExecutor:
                 studies, events, unstructured = self.normalize(
                     rows, pairs, annotations, dictionary, molecules
                 )
+            ai_state = (
+                "offline" if saved else
+                "no_token" if not settings.ai_service_token or not settings.ai_service_token.get_secret_value() else
+                "no_documents" if not unstructured else
+                "time_budget"
+            )
+            ai_input_count = len(unstructured)
             if (
                 settings.ai_service_token is not None
                 and settings.ai_service_token.get_secret_value()
@@ -464,6 +474,7 @@ class RadarPipelineExecutor:
                         request_timeout=settings.pipeline_ai_timeout,
                     )
                 self.outputs = outputs
+                ai_state = "responses_saved" if outputs else "no_responses"
                 self.notes.extend(notes)
                 # Re-read additional records admitted by agent tools. No tool output by itself becomes a medical fact.
                 rows = await self.rows(collected.eligible_record_ids)
@@ -532,6 +543,10 @@ class RadarPipelineExecutor:
             await snapshots.add_records(snap.id, [r.id for r in rows])
             row = await session.get(Run, context.id)
             row.versions = {**row.versions, "pipeline": VERSION}
+            reported_usage = [
+                (item.get("response") or item.get("agent") or {}).get("usage", {})
+                for item in self.outputs
+            ]
             stats = {
                 **row.statistics,
                 "stage": "finished",
@@ -542,6 +557,17 @@ class RadarPipelineExecutor:
                 "event_count": len(result["events"]),
                 "elapsed_seconds": round(time.monotonic() - self.started, 3),
                 KEY: row.statistics.get(KEY, {}),
+                "ai_state": ai_state,
+                "ai_input_count": ai_input_count,
+                "ai_diagnostics": [n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))],
+                "ai_responses_count": len(self.outputs),
+                "ai_reported_requests": sum(u.get("requests", 0) for u in reported_usage),
+                "ai_reported_input_tokens": sum(u.get("input_tokens", 0) for u in reported_usage),
+                "ai_reported_output_tokens": sum(u.get("output_tokens", 0) for u in reported_usage),
+                "ai_completed_count": sum(
+                    item.get("response", {}).get("status") == "completed"
+                    for item in self.outputs
+                ),
             }
             incomplete = bool(
                 collected.errors
@@ -566,7 +592,68 @@ class RadarPipelineExecutor:
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output
             )
+            await create_automatic_analysis(session, context, snap.id, result)
             return output
+
+
+async def create_automatic_analysis(session, run, snapshot_id, result):
+    """Create reviewable drafts from frozen evidence, not invented clinical conclusions."""
+    from radar.db.models import Dossier, Recommendation
+    from radar.schemas.recommendations import RecommendationCreate
+    from radar.schemas.studies import CohortRead
+    from radar.services.dossiers import DossierService
+    from radar.services._common import mixed_dump
+
+    service = DossierService(session)
+    targets = [
+        c for c in result["cohorts"]
+        if c.get("kind") == "russian_target"
+        and str(c.get("disease_id")) == str(run.disease_id)
+    ]
+    cohort = CohortRead.model_validate(targets[0]) if len(targets) == 1 else None
+    for candidate in result["candidates"]:
+        cid = UUID(str(candidate["id"]))
+        if await service.dossiers.get_latest_version(run.id, cid):
+            continue
+        content = service._build_content(run.id, result, candidate, cohort)
+        dossier = await service.dossiers.add(Dossier(
+            run_id=run.id, candidate_id=cid, disease_id=run.disease_id,
+            snapshot_id=snapshot_id, cohort_id=cohort.id if cohort else None,
+            version=1, status="draft", content=content,
+        ))
+        refs = sorted({str(e["id"]) for e in candidate.get("evidence", [])
+                       if e.get("id")}, key=str)
+        candidate_events = candidate.get("events") or []
+        phases = ", ".join(candidate.get("phases") or []) or "не установлены"
+        studies_count = len(candidate.get("study_ids") or [])
+        negative = sum(e.get("signal") == "negative" for e in candidate_events)
+        stopped = sum(e.get("kind") in {"terminated", "suspended"} for e in candidate_events)
+        publications = sum(e.get("kind") in {"final_results", "interim_results"} for e in candidate_events)
+        clinical_summary = (
+            f"В срезе: {studies_count} исследований; фазы: {phases}; "
+            f"{len(candidate_events)} событий, включая {publications} публикаций результатов. "
+            f"Отрицательных сигналов: {negative}; событий остановки или приостановки: {stopped}. "
+            "Публикация результатов сама по себе не подтверждает эффективность."
+        )
+        risk = (
+            "Зафиксирован отрицательный сигнал или остановка исследования; необходимо проверить причину и сопоставимость."
+            if negative or stopped else
+            "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
+        )
+        payload = RecommendationCreate(
+            dossier_id=dossier.id, action="monitor", conditional=True,
+            rationale={
+                "clinical": clinical_summary,
+                "russian_demand": ("Целевая когорта определена; необходимо рассчитать спрос и выручку." if cohort else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."),
+                "legal": "Патентная чистота и права не подтверждены.",
+                "technology": "Производственная осуществимость требует оценки.",
+                "evidence_refs": refs,
+            },
+            main_risk=risk,
+            reconsider_if="После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
+        )
+        session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-pipeline"))
+    await session.flush()
 
 
 def factory(attempt):

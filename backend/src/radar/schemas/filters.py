@@ -118,6 +118,7 @@ class StudyResultFilters(Pagination):
 
 
 class DossierFilters(Pagination):
+    run_id: UUID | None = None
     candidate_id: UUID | None = None
     disease_id: UUID | None = None
     snapshot_id: UUID | None = None

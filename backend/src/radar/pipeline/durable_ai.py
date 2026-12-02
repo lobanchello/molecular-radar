@@ -28,6 +28,7 @@ class DurableAIClient(AIClient):
         self.attempt = attempt
 
     async def request(self, path, payload):
+        from radar.core.config import settings
         from radar.db.models import Run
 
         # No network calls under the PostgreSQL row lock. Reserve first, settle only on known response.
@@ -38,11 +39,16 @@ class DurableAIClient(AIClient):
                 **ZERO,
                 "requests": 2,
                 "input_tokens": 8000,
-                "tool_calls": max(0, 8 - prior["tool_calls"])
+                "tool_calls": max(0, settings.pipeline_ai_max_tools - prior["tool_calls"])
                 if path == "agent/step"
                 else 0,
             }
-            reserved = reserve_usage(prior, reserve)
+            reserved = reserve_usage(
+                prior, reserve,
+                max_tokens=settings.pipeline_ai_max_tokens,
+                max_requests=settings.pipeline_ai_max_requests,
+                max_tools=settings.pipeline_ai_max_tools,
+            )
             row.statistics = {**row.statistics, KEY: reserved}
         self.used = prior
         data = await super().request(path, payload)

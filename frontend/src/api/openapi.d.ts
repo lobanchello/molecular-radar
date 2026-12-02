@@ -832,6 +832,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Analysis */
+        post: operations["import_analysis_api_v1_runs__run_id__analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -863,6 +880,44 @@ export interface components {
             price_date?: string | null;
             /** Source Record Id */
             source_record_id?: string | null;
+        };
+        /** AnalysisImport */
+        AnalysisImport: {
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /**
+             * Candidate Id
+             * Format: uuid
+             */
+            candidate_id: string;
+            /** Cohort Id */
+            cohort_id?: string | null;
+            /** Claims */
+            claims?: components["schemas"]["ClaimCreate"][];
+            /** Scenarios */
+            scenarios?: {
+                [key: string]: components["schemas"]["MarketInputs-Input"];
+            };
+            decision?: components["schemas"]["DecisionInput"] | null;
+            /** Reason */
+            reason: string;
+        };
+        /** AnalysisImportResult */
+        AnalysisImportResult: {
+            dossier: components["schemas"]["DossierDetail"];
+            /** Scenarios */
+            scenarios: components["schemas"]["ScenarioRead"][];
+            recommendation?: components["schemas"]["RecommendationRead"] | null;
+            /** Missing */
+            missing: string[];
+            /**
+             * Replayed
+             * @default false
+             */
+            replayed: boolean;
         };
         /** Body_login_api_v1_auth_login_post */
         Body_login_api_v1_auth_login_post: {
@@ -1078,6 +1133,40 @@ export interface components {
             prior_therapy?: components["schemas"]["JsonValue"];
             biomarkers?: components["schemas"]["JsonValue"];
             criteria?: components["schemas"]["JsonValue"];
+        };
+        /** DecisionInput */
+        DecisionInput: {
+            /**
+             * Clinical
+             * @enum {string}
+             */
+            clinical: "positive_confirmed" | "negative" | "uncertain" | "unknown";
+            /**
+             * Rights
+             * @enum {string}
+             */
+            rights: "manufacturing_possible" | "licensing_possible" | "development_possible" | "restricted" | "unknown";
+            /**
+             * Technology
+             * @enum {string}
+             */
+            technology: "feasible" | "requires_transfer" | "infeasible" | "unknown";
+            /**
+             * Demand
+             * @enum {string}
+             */
+            demand: "supported" | "uncertain" | "unknown";
+            /** Clinical Basis */
+            clinical_basis: string;
+            russian_demand?: components["schemas"]["JsonValue"];
+            legal_basis?: components["schemas"]["JsonValue"];
+            technology_basis?: components["schemas"]["JsonValue"];
+            /** Evidence Refs */
+            evidence_refs?: string[];
+            /** Main Risk */
+            main_risk: string;
+            /** Reconsider If */
+            reconsider_if: string;
         };
         /** DiseaseAlias */
         DiseaseAlias: {
@@ -8176,6 +8265,95 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State or version conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    import_analysis_api_v1_runs__run_id__analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisImportResult"];
+                };
             };
             /** @description Authentication required */
             401: {

@@ -26,10 +26,13 @@ class DossierRepository(BaseRepository[Dossier]):
         offset: int = 0,
         *,
         user_id: UUID | None = None,
+        run_id: UUID | None = None,
     ) -> tuple[list[Dossier], int]:
         statement = select(Dossier)
         if user_id is not None:
             statement = statement.where(Dossier.run_id.in_(readable_run_ids(user_id)))
+        if run_id is not None:
+            statement = statement.where(Dossier.run_id == run_id)
         if candidate_id is not None:
             statement = statement.where(Dossier.candidate_id == candidate_id)
         if disease_id is not None:

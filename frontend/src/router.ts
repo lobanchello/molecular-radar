@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { canResearch, currentUser, demoMode, isAdmin } from './api/client'
+import { canResearch, currentUser, demoMode, isAdmin, restoreSession } from './api/client'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -12,7 +12,7 @@ export const router = createRouter({
     { path: '/admin/users', component: () => import('./views/account/UsersView.vue'), meta: { admin: true } },
     { path: '/', component: () => import('./views/monitoring/HomeView.vue') },
     { path: '/search', meta: { researcher: true }, component: () => import('./views/monitoring/SearchView.vue') },
-    { path: '/runs', redirect: '/' },
+    { path: '/runs', component: () => import('./views/monitoring/RunsView.vue') },
     { path: '/runs/:runId', component: () => import('./views/monitoring/RunView.vue') },
     { path: '/runs/:runId/results', component: () => import('./views/monitoring/ResultsView.vue') },
     { path: '/runs/:runId/candidates/:candidateId', component: () => import('./views/monitoring/CandidateView.vue') },
@@ -23,18 +23,21 @@ export const router = createRouter({
     { path: '/dossiers/:dossierId/review', component: () => import('./views/analysis/ReviewView.vue') },
     { path: '/settings/diseases', component: () => import('./views/analysis/DiseasesView.vue') },
     { path: '/settings/sources', component: () => import('./views/analysis/SourcesView.vue') },
-    { path: '/:pathMatch(.*)*', component: () => import('./views/NotFoundView.vue') },
+    { path: '/forbidden', component: () => import('./views/NotFoundView.vue'), meta: { errorPage: 403 } },
+    { path: '/:pathMatch(.*)*', meta: { errorPage: 404 }, component: () => import('./views/NotFoundView.vue') },
   ],
 })
 
-router.beforeEach(to => {
+router.beforeEach(async to => {
+  await restoreSession()
   if (demoMode) {
     if (to.meta.public || to.meta.admin || to.path === '/account') return '/'
     return true
   }
+  if (to.meta.errorPage === 404) return true
   if (to.meta.public) return currentUser.value ? '/account' : true
   if (!currentUser.value) return to.meta.admin ? '/admin/login' : '/login'
-  if (to.meta.admin && !isAdmin.value) return '/account'
-  if (to.meta.researcher && !canResearch.value) return '/account'
+  if (to.meta.admin && !isAdmin.value) return '/forbidden'
+  if (to.meta.researcher && !canResearch.value) return '/forbidden'
   return true
 })
