@@ -1,0 +1,161 @@
+"""Bounded retrieval over this run's authorized immutable source records.
+
+Lexical shortlist + multilingual embeddings + pgvector cosine ranking. Never
+search the global corpus by text or vector without an explicit authorized set.
+"""
+import json
+import logging
+import math
+import re
+from collections import defaultdict
+
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from radar.clients.ai_tools import evidence_fragment
+from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
+
+log = logging.getLogger(__name__)
+CHUNK = 1000
+STRIDE = 800
+SHORTLIST = 6
+FINAL = 3
+
+KEYWORDS = {
+    "clinical": ("endpoint", "efficacy", "results", "randomized", "placebo", "cohort", "результат", "эффективност", "有効性", "疗效"),
+    "safety": ("safety", "adverse", "tolerability", "serious", "нежелательн", "безопасност", "安全性", "副作用"),
+    "regulatory": ("approval", "approved", "regulator", "application", "label", "регистрац", "показани", "承認", "批准"),
+    "patents": ("patent", "claim", "expiry", "intellectual property", "патент", "изобретен", "特許", "专利"),
+    "technology": ("manufactur", "formulation", "synthesis", "production", "производств", "синтез", "製造", "生产"),
+    "alternatives": ("standard of care", "comparator", "guideline", "treatment", "рекомендац", "терапи", "лекарствен"),
+    "demand": ("prevalence", "incidence", "population", "price", "procurement", "пациент", "распростран", "закупк", "цена", "заболеваем"),
+}
+
+
+def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
+    name = job["name"].casefold()
+    terms = {name}
+    for molecule in molecules:
+        if molecule["name"].casefold() == name:
+            terms.update(a.casefold() for a in molecule.get("aliases", []) if a)
+    keywords = tuple(k for section in sections for k in KEYWORDS.get(section, ()))
+    preferred = set(job.get("records", [])) | set(job.get("extra", []))
+    scored = []
+    for row in rows:
+        folded = row.content.casefold()
+        identity = any(t in folded for t in terms)
+        if not identity and str(row.id) not in preferred:
+            continue
+        chunks = []
+        # Offsets refer to original text, not casefolded offsets (Unicode may expand).
+        for start in range(0, len(row.content), STRIDE):
+            fragment = row.content[start:start + CHUNK]
+            if not fragment.strip():
+                continue
+            value = fragment.casefold()
+            mentions = sum(t in value for t in terms)
+            matches = sum(k in value for k in keywords)
+            if not mentions and not matches:
+                continue
+            score = 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
+            chunks.append((score, start))
+        for score, start in sorted(chunks, key=lambda x: (-x[0], x[1]))[:2]:
+            scored.append((score, str(row.id), start, row))
+    # Prefer diversity, while retaining a second fragment from a useful source.
+    ranked = sorted(scored, key=lambda x: (-x[0], x[1], x[2]))
+    first, rest, seen = [], [], set()
+    for entry in ranked:
+        if entry[1] in seen:
+            rest.append(entry)
+        else:
+            first.append(entry)
+            seen.add(entry[1])
+    return [evidence_fragment(row, start=start, size=CHUNK)
+            for _, _, start, row in (first + rest)[:limit]]
+
+
+def key_for(fragment):
+    match = re.fullmatch(r"content\[(\d+):(\d+)\]", fragment["locator"])
+    if not match:
+        raise ValueError("Invalid fragment locator")
+    return fragment["source_record_id"], int(match[1]), int(match[2])
+
+
+def vector_literal(vector):
+    if len(vector) != 1024 or any(type(v) not in (int, float) or not math.isfinite(v) for v in vector):
+        raise ValueError("Invalid vector")
+    if not any(vector):
+        raise ValueError("Zero vector")
+    return json.dumps(vector, separators=(",", ":"), allow_nan=False)
+
+
+KEYS = """WITH selected AS (
+    SELECT * FROM jsonb_to_recordset(CAST(:keys AS jsonb))
+        AS k(source_record_id uuid, start_offset integer, end_offset integer)
+)"""
+
+
+def key_params(fragments):
+    return json.dumps([
+        dict(zip(("source_record_id", "start_offset", "end_offset"), key_for(f)))
+        for f in fragments
+    ])
+
+
+async def retrieve_corpus(attempt, ai, context, job, rows, molecules, sections):
+    from radar.core.config import settings
+
+    fragments = lexical_shortlist(job, rows, molecules, sections)
+    if not fragments or not settings.pipeline_rag_enabled:
+        return fragments[:FINAL], "lexical", None
+    model = settings.pipeline_embedding_model
+    params = {"keys": key_params(fragments), "model": model}
+    try:
+        async with attempt.transaction() as session:
+            existing = (await session.execute(text(KEYS + """
+                SELECT e.source_record_id, e.start_offset, e.end_offset
+                FROM evidence_chunks e JOIN selected k USING (source_record_id, start_offset, end_offset)
+                WHERE e.model = :model
+            """), params)).all()
+        cached = {(str(row[0]), row[1], row[2]) for row in existing}
+        missing = [f for f in fragments if key_for(f) not in cached]
+        # At most six new fragments plus one query in a single bounded request.
+        answer = await ai.analyze(
+            "embeddings", context, missing,
+            f"{context['disease']} {job['name']} {', '.join(sections)}"[:500],
+        )
+        vectors = (answer.get("result") or {}).get("vectors")
+        if answer.get("model") != model or not isinstance(vectors, list) or len(vectors) != len(missing) + 1:
+            raise ValueError("Embedding response mismatch")
+        query_vector = vector_literal(vectors[0])
+        async with attempt.transaction() as session:
+            for fragment, vector in zip(missing, vectors[1:]):
+                rid, start, end = key_for(fragment)
+                await session.execute(text("""
+                    INSERT INTO evidence_chunks
+                    (source_record_id, start_offset, end_offset, model, embedding)
+                    VALUES (CAST(:rid AS uuid), :start, :end, :model, CAST(:vector AS vector))
+                    ON CONFLICT DO NOTHING
+                """), {"rid": rid, "start": start, "end": end, "model": model,
+                       "vector": vector_literal(vector)})
+            ranked = (await session.execute(text(KEYS + """
+                SELECT e.source_record_id, e.start_offset, e.end_offset
+                FROM evidence_chunks e JOIN selected k USING (source_record_id, start_offset, end_offset)
+                WHERE e.model = :model
+                ORDER BY e.embedding <=> CAST(:query AS vector),
+                         e.source_record_id, e.start_offset
+            """), {**params, "query": query_vector})).all()
+        vector_rank = {(str(r[0]), r[1], r[2]): i for i, r in enumerate(ranked)}
+        # Reciprocal rank fusion, only over exact authorized shortlist keys.
+        order = sorted(enumerate(fragments), key=lambda x: (
+            -(1 / (10 + x[0]) + 1 / (10 + vector_rank.get(key_for(x[1]), 20))), x[0]
+        ))
+        return [f for _, f in order[:FINAL]], "hybrid", {
+            "role": "embedding", "candidate": job["name"], "sections": list(sections),
+            "response": {k: v for k, v in answer.items() if k != "result"},
+        }
+    except (SQLAlchemyError, ValueError, PermanentError, RateLimitError, TemporaryError) as exc:
+        # Keep the independent analyst stage usable if the optional embedding endpoint
+        # fails. DurableAIClient has already recorded a dispatched request if applicable.
+        log.warning("retrieval_fallback type=%s", type(exc).__name__)
+        return fragments[:FINAL], "lexical_fallback", None
