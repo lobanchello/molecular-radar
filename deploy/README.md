@@ -16,11 +16,11 @@ docker.exe compose ps -a
 docker.exe compose logs migrate
 ```
 
-Both Qwen and Perplexity keys are entered hidden. The script generates five random secrets,
+The Groq and Tavily keys are entered hidden. The script generates five random secrets,
 protects their directory with NTFS permissions and never overwrites existing
 files. For POSIX hosts, use a private directory (mode 0700), generate each of
 postgres_admin_password, postgres_password, jwt_secret_key, redis_password,
-ai_service_token with openssl rand -hex 32, enter qwen_api_key and perplexity_api_key without echo,
+ai_service_token with openssl rand -hex 32, enter groq_api_key and tavily_api_key without echo,
 and set files to mode 0444 inside the private directory so non-root containers
 can read their mounts. Compose secrets here are local file mounts, not an
 encrypted vault; Docker administrators can access them. Keep them out of Git.
@@ -37,7 +37,7 @@ curl.exe --noproxy "*" --fail http://127.0.0.1:8080/api/v1/health
 Open http://127.0.0.1:8080/admin/login. Ordinary accounts use /register and
 /login. The SPA uses the same-origin /api/v1 path. API docs and metrics are
 not published. AI health probes check its authenticated HTTP endpoint, not
-Qwen or Perplexity availability or quota.
+Groq or Tavily availability or quota.
 
 ## Topology
 
@@ -45,7 +45,7 @@ Qwen or Perplexity availability or quota.
 - backend: internal proxy_net and data_net.
 - worker: data_net, internal ai_net, egress_net for public data sources.
 - reconciler, db, redis, migrate: internal data_net.
-- ai: ai_net and egress_net for Qwen and Perplexity.
+- ai: ai_net and egress_net for Groq and Tavily.
 - edge_net is a dedicated non-internal bridge for the published port.
   egress_net is Compose-managed (not an externally provisioned network).
 - backend/worker/reconciler/migrate share one Python image.
@@ -100,4 +100,4 @@ and record image digests on the deployment machine.
 
 ## Hybrid research deployment
 
-See [research-v2.md](research-v2.md) for provider registration, database backup, migration and real-provider smoke tests. MAESTRO is not required.
+See [research-v2.md](research-v2.md) for free-tier provider registration, database backup, migration and real-provider smoke tests. MAESTRO is not required.
