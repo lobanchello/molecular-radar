@@ -568,8 +568,8 @@ class RadarPipelineExecutor:
                 discovery = state.get("discovery")
                 stopped = (
                     context.statistics.get("control") == "stop_requested"
-                    or (datetime.now(UTC) - context.created_at).total_seconds() + 180
-                    >= settings.job_retry_window_seconds
+                    or (datetime.now(UTC) - context.created_at).total_seconds() + 15
+                    >= min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds)
                 )
                 if stopped:
                     state["notes"].append(
@@ -609,13 +609,19 @@ class RadarPipelineExecutor:
                         # without waiting for the reconciler after every successful call.
                         from radar.db.models import Run as ActiveRun
 
-                        batch_deadline = time.monotonic() + 15
-                        for _ in range(6):
+                        batch_deadline = time.monotonic() + 30
+                        for _ in range(12):
                             async with self.attempt.transaction() as session:
                                 active = await session.get(ActiveRun, context.id)
                                 stop_requested = active.statistics.get("control") in {"stop_requested", "pause_requested", "paused"}
                             if stop_requested:
                                 raise StageDeferred(0)
+                            if (datetime.now(UTC) - context.created_at).total_seconds() + 15 >= settings.pipeline_live_budget_seconds:
+                                state["notes"].append("Live analysis time budget exhausted; remaining sections not evaluated")
+                                for job in state["jobs"]:
+                                    job["step"] = "done"
+                                await checkpoint(self.attempt, state, collected, stage="analyzing")
+                                break
                             try:
                                 await agent_step(
                                     self.attempt, ai, state, collected, pairs,
