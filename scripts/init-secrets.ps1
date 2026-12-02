@@ -1,4 +1,5 @@
 # Generate local Compose secrets once, never overwrite existing files.
+param([switch]$Replay)
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Use this script on Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -14,7 +15,11 @@ foreach ($id in @($identity.User.Value, 'S-1-5-18', 'S-1-5-32-544')) {
     $acl.AddAccessRule($rule)
 }
 # Apply DACL only; do not request the SACL/SeSecurityPrivilege.
-[System.IO.Directory]::SetAccessControl($directory, $acl)
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.DirectoryInfo]::new($directory), $acl)
+} else {
+    [System.IO.Directory]::SetAccessControl($directory, $acl)
+}
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-NewSecret([string]$name, [string]$value) {
     $path = Join-Path $directory $name
@@ -41,7 +46,8 @@ try {
     }
 }
 finally { $rng.Dispose() }
-foreach ($provider in @('groq', 'tavily')) {
+$providers = if ($Replay) { @() } else { @('groq', 'tavily') }
+foreach ($provider in $providers) {
     $name = $provider + '_api_key'
     if (Test-Path -LiteralPath (Join-Path $directory $name)) { continue }
     $secure = Read-Host "$provider API key (input hidden)" -AsSecureString
@@ -57,7 +63,9 @@ foreach ($provider in @('groq', 'tavily')) {
         Remove-Variable value -ErrorAction SilentlyContinue
     }
 }
-foreach ($name in @('postgres_admin_password','postgres_password','jwt_secret_key','redis_password','ai_service_token','groq_api_key','tavily_api_key')) {
+$required = @('postgres_admin_password','postgres_password','jwt_secret_key','redis_password','ai_service_token')
+$required += @($providers | ForEach-Object { $_ + '_api_key' })
+foreach ($name in $required) {
     $path = Join-Path $directory $name
     if ((Get-Item -LiteralPath $path).Length -eq 0) { throw "Empty secret: $name" }
 }
