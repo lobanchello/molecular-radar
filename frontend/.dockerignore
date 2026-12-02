@@ -15,3 +15,4 @@
 **/.env.*
 **/*.pem
 **/*.key
+!pnpm-workspace.yaml
