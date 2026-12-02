@@ -157,6 +157,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <strong>Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
         <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
         <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Получено заключений с проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
+        <p v-if="typeof run.statistics.agent_candidates_analyzed_russia === 'number'" class="muted">Заключения по России: {{ run.statistics.agent_candidates_analyzed_russia }}</p>
         <p v-if="run.statistics.agent_candidate && updating" class="muted">Текущий кандидат: {{ run.statistics.agent_candidate }}</p>
       </div>
       <dl class="monitor-details">
