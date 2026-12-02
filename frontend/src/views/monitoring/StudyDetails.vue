@@ -119,7 +119,7 @@ const cohortNames = computed(() => Object.fromEntries(props.cohorts.map((item) =
 </template>
 
 <style scoped>
-.monitor-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.9rem; }
+.monitor-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 9rem), 1fr)); gap:.9rem; }
 .monitor-facts dt { color:var(--muted,#657187); }
 .monitor-facts dd { margin:.25rem 0 0; }
 small { display:block; }
