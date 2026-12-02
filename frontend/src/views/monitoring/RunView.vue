@@ -130,7 +130,7 @@ watch([runId, retry], ([id], _prior, clean) => {
 </template>
 
 <style scoped>
-.monitor-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(11rem,1fr)); gap:1rem; }
+.monitor-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 11rem), 1fr)); gap:1rem; }
 .monitor-details dt { color:var(--muted,#657187); }
 .monitor-details dd { margin:.25rem 0 0; font-weight:650; }
 </style>
