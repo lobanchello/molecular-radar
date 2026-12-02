@@ -96,6 +96,8 @@ class AIClient:
     async def analyze(self, path, context, evidence, task):
         if path not in {
             "candidate-analysis",
+            "candidate-section",
+            "embeddings",
             "relevance",
             "extract",
             "resolve",
