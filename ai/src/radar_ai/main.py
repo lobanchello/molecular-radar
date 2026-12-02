@@ -14,6 +14,7 @@ from radar_ai.core.errors import AIError
 from radar_ai.providers.hybrid import HybridProvider
 from radar_ai.schemas.contracts import (
     OUTPUTS,
+    EmbeddingRequest,
     Reply,
     Request,
     ResearchRequest,
@@ -133,6 +134,7 @@ def create_app(settings=None, provider=None):
 
     for path, op in [
         ("candidate-analysis", "candidate_analysis"),
+        ("candidate-section", "candidate_section"),
         ("relevance", "relevance"),
         ("extract", "extract"),
         ("resolve", "resolve"),
@@ -157,6 +159,10 @@ def create_app(settings=None, provider=None):
     @app.post("/internal/v1/research/search", response_model=Reply, dependencies=auth)
     async def research(payload: ResearchRequest):
         return await engine.research(payload)
+
+    @app.post("/internal/v1/embeddings", response_model=Reply, dependencies=auth)
+    async def embeddings(payload: EmbeddingRequest):
+        return await engine.embeddings(payload)
 
     @app.post("/internal/v1/agent/step", response_model=Reply, dependencies=auth)
     async def step(payload: StepRequest):
