@@ -613,7 +613,7 @@ class RadarPipelineExecutor:
                         for _ in range(6):
                             async with self.attempt.transaction() as session:
                                 active = await session.get(ActiveRun, context.id)
-                                stop_requested = active.statistics.get("control") == "stop_requested"
+                                stop_requested = active.statistics.get("control") in {"stop_requested", "pause_requested", "paused"}
                             if stop_requested:
                                 raise StageDeferred(0)
                             try:
