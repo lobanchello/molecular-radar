@@ -65,7 +65,7 @@ const aiCompleted = computed(() => run.value?.statistics.ai_completed_count)
 const coverage = computed(() => ({ full: sources.value.filter(s=>s.status==='completed').length, partial: sources.value.filter(s=>s.status==='partial').length, unavailable: sources.value.filter(s=>s.status==='unavailable'||s.status==='failed').length }))
 const aiState = computed(() => {
   const value = run.value?.statistics.ai_state
-  const labels: Record<string,string> = { no_token:'Токен AI Service не настроен', offline:'Исторический или автономный запуск', no_documents:'Нет документов для семантического извлечения', time_budget:'Недостаточно времени для анализа', no_responses:'Анализ начат, но ответы не сохранены', responses_saved:'Ответы сохранены' }
+  const labels: Record<string,string> = { no_token:'Токен AI Service не настроен', offline:'Исторический или автономный запуск', no_documents:'Нет документов для семантического извлечения', time_budget:'Недостаточно времени для анализа', no_responses:'Анализ начат, но ответы не сохранены', responses_saved:'Ответы сохранены', replayed:'Воспроизведён сохранённый срез без новых запросов к ИИ' }
   return typeof value === 'string' ? labels[value] || value : aiResponses.value === 0 ? 'Ответы ИИ отсутствуют; причина требует диагностики' : 'Нет сведений'
 })
 const aiDiagnostics = computed(() => {
@@ -161,6 +161,7 @@ watch([runId, retry], ([id], _prior, clean) => {
       <div v-if="typeof run.statistics.agent_candidates_total === 'number'" class="agent-progress">
         <strong>Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
         <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
+        <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Получено заключений с проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
         <p v-if="run.statistics.agent_candidate && updating" class="muted">Текущий кандидат: {{ run.statistics.agent_candidate }}</p>
       </div>
       <dl class="monitor-details">
