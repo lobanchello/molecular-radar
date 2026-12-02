@@ -114,6 +114,7 @@ class RadarPipelineExecutor:
 
             if previous.statistics.get("test_only") or previous_version not in {
                 "radar-release-1",
+                "radar-release-1.1",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -431,7 +432,6 @@ class RadarPipelineExecutor:
             and ai_token
             and settings.pipeline_browser_search
             and context.as_of == datetime.now(UTC).date()
-            and bool(domains_for(pairs))
         )
         if state:
             # Only the checkpoint's exact corpus is reused; no live collection on resumption.
@@ -554,9 +554,7 @@ class RadarPipelineExecutor:
                             for k, v in annotations.items()
                         },
                     }
-                    if browser_ready and (
-                        not jobs or discovery_domains(pairs, collected.coverage)
-                    ):
+                    if browser_ready:
                         state["discovery"] = {"step": "search"}
                     elif not jobs:
                         state["notes"].append(
@@ -617,7 +615,7 @@ class RadarPipelineExecutor:
                             registry=registry,
                         )
                 self.outputs = state["outputs"]
-                self.notes.extend(state["notes"])
+                self.notes = list(dict.fromkeys([*self.notes, *state["notes"]]))
                 ai_state = "responses_saved" if self.outputs else "no_responses"
             elif (
                 settings.ai_service_token is not None
@@ -757,11 +755,9 @@ class RadarPipelineExecutor:
                 ),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
-                "ai_diagnostics": [
-                    n
-                    for n in self.notes
-                    if n.startswith(("AI ", "Agent ", "Unstructured records were not"))
-                ],
+                "ai_diagnostics": list(dict.fromkeys(
+                    n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))
+                )),
                 "ai_responses_count": len(self.outputs),
                 "ai_reported_requests": sum(
                     u.get("requests", 0) for u in reported_usage
