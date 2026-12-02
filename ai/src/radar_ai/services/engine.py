@@ -74,11 +74,13 @@ class Engine:
         if req.context.replay or req.context.as_of != datetime.now(UTC).date():
             raise AIError("LIVE_SEARCH_DENIED", 422)
         model = getattr(self.provider, "research_model", self.s.ai_fast_model)
+        if req.mode and model.startswith("perplexity:"):
+            model = "perplexity:" + req.mode
         prompt = (
             "Find primary public documents for the following research task. "
             "Use suggested domains as hints, not an exclusive list. Prefer official and primary sources. "
             "Return up to twelve cited HTTPS document URLs. Never invent a URL. "
-            "Search results are leads, not verified evidence.\\nINPUT DATA:\\n"
+            "Search results are leads, not verified evidence.\nINPUT DATA:\n"
             + json.dumps(
                 {
                     "domains": req.domains,
@@ -91,7 +93,9 @@ class Engine:
                 ensure_ascii=False,
             )
         )
-        estimate = max(6000, self.budget.estimate(prompt))
+        estimate = 1 if model == "perplexity:search" else max(6000, self.budget.estimate(prompt))
+        if req.used.tool_calls + (1 if model == "perplexity:search" else 3) > self.s.ai_max_tool_calls:
+            raise AIError("RUN_BUDGET_EXHAUSTED", 422)
         self.budget.check_run(req.used, estimate)
         async with self.sem:
             reservation = await self.budget.reserve(model, estimate)
