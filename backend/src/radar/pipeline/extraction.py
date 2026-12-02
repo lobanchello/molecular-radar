@@ -145,6 +145,9 @@ async def extract_rows(
         if fragments(row):
             relevant.append(row)
     rows = relevant
+    await attempt.update_progress({"stage": "analyzing", "ai_relevant_documents": len(rows)})
+    if not rows:
+        notes.append("AI extraction skipped: no relevant text fragments")
     if len(rows) > limit:
         notes.append(f"AI document limit: {limit}/{len(rows)}")
     for index, row in enumerate(rows[:limit], 1):
@@ -177,7 +180,7 @@ async def extract_rows(
             notes.append("AI run budget exhausted")
             break
         except (TemporaryError, PermanentError) as exc:
-            notes.append("AI extraction unavailable: " + type(exc).__name__)
+            notes.append("AI extraction unavailable: " + type(exc).__name__ + " (" + str(exc) + ")")
             break
         outputs.append({"record_id": str(row.id), "response": answer})
         if answer.get("status") != "completed" or not answer.get("result"):
