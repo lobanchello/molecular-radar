@@ -12,4 +12,4 @@ See [deploy/README.md](deploy/README.md) for deployment, secrets, migration and 
 - В интерфейсе доступен экспорт только в XLSX. XLSX досье содержит тематические листы, ссылки на источники и редактируемые параметры расчёта. Сравнение выпусков одного заболевания также можно выгрузить.
 - Перед обновлением рабочей базы проверьте [логины и профили заболеваний](docs/login-preflight.md).
 
-- Новый исследовательский контур: Perplexity (поиск), Qwen (анализ и эмбеддинги), PostgreSQL + pgvector. См. [инструкцию запуска](deploy/research-v2.md).
+- Новый исследовательский контур: Tavily (поиск), Groq (Qwen Analyst и GPT-OSS Researcher), PostgreSQL + pgvector с опциональными локальными эмбеддингами. См. [инструкцию запуска](deploy/research-v2.md).
