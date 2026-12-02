@@ -368,3 +368,51 @@ def test_extract_unlimited_and_partial_results(monkeypatch):
         extraction.extract_rows(Attempt(), AI(), rows, None, None, limit=0)
     )
     assert not events and not outputs
+
+
+def test_extract_continues_after_document_502(monkeypatch):
+    import asyncio
+    from radar.clients.ai import AIResponseError
+    from radar.pipeline import extraction
+
+    class Attempt:
+        run = SimpleNamespace(
+            id=uuid4(), period_start=date(2024, 1, 1),
+            period_end=date(2024, 12, 31), as_of=date(2024, 12, 31),
+            parameters={"disease_dictionary": DICT, "countries": ["US"]},
+        )
+        attempt_id = uuid4()
+        trace_id = uuid4()
+
+        async def update_progress(self, progress):
+            pass
+
+    class AI:
+        def __init__(self, always_fail=False):
+            self.calls = 0
+            self.always_fail = always_fail
+
+        async def analyze(self, path, context, evidence, task):
+            self.calls += 1
+            if self.calls == 1 or self.always_fail:
+                raise AIResponseError(502, "PROVIDER_REJECTED")
+            return {"status": "partial", "result": {"events": []}, "limitations": ["Incomplete evidence"]}
+
+    rows = [fixture_record() for _ in range(7)]
+    for row in rows:
+        row.content += " Congenital adrenal hyperplasia"
+    monkeypatch.setattr(extraction, "ai_events", lambda result, row, corpus: [])
+    ai = AI()
+    _, outputs, notes = asyncio.run(
+        extraction.extract_rows(Attempt(), ai, rows, None, None, limit=-1)
+    )
+    assert ai.calls == 7
+    assert len(outputs) == 6
+    assert any("PROVIDER_REJECTED" in n for n in notes)
+    ai = AI(always_fail=True)
+    _, outputs, notes = asyncio.run(
+        extraction.extract_rows(Attempt(), ai, rows, None, None, limit=-1)
+    )
+    assert ai.calls == 5
+    assert not outputs
+    assert any("circuit breaker" in n for n in notes)
