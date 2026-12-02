@@ -60,11 +60,11 @@ class DurableAIClient(AIClient):
             reserve = {
                 **ZERO,
                 "requests": 1,
-                "input_tokens": 8000,
+                "input_tokens": 1 if path == "research/search" and payload.get("mode") == "search" else 8000,
                 "tool_calls": (
                     max(0, settings.pipeline_ai_max_tools - prior["tool_calls"])
                     if path == "agent/step"
-                    else 1
+                    else (1 if payload.get("mode") == "search" else 3)
                     if path == "research/search"
                     else 0
                 ),
