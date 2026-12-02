@@ -12,6 +12,7 @@ class BudgetManager:
         self.s = settings
         self.events = defaultdict(deque)
         self.lock = asyncio.Lock()
+        self.blocked_until = {}
 
     def estimate(self, prompt, overhead=0):
         # Conservative heuristic, NOT a tokenizer. Actual usage reconciled below.
@@ -33,6 +34,8 @@ class BudgetManager:
             raise AIError("CONTEXT_BUDGET_EXCEEDED", 422)
         async with self.lock:
             now = time.monotonic()
+            if self.blocked_until.get(model, 0) > now:
+                raise AIError("LOCAL_RATE_LIMIT", 429, self.blocked_until[model] - now)
             q = self.events[model]
             while q and now - q[0][0] >= 86400:
                 q.popleft()
@@ -58,6 +61,25 @@ class BudgetManager:
             reservation = [now, estimate]
             q.append(reservation)
             return reservation
+
+    async def reserve_any(self, models, estimate):
+        errors = []
+        for model in dict.fromkeys(m for m in models if m):
+            try:
+                return model, await self.reserve(model, estimate)
+            except AIError as exc:
+                if exc.status != 429:
+                    raise
+                errors.append(exc)
+        if errors:
+            raise min(errors, key=lambda e: e.retry_after or 60)
+        raise AIError("NO_MODEL_CONFIGURED", 422)
+
+    async def block(self, model, delay):
+        async with self.lock:
+            self.blocked_until[model] = max(
+                self.blocked_until.get(model, 0), time.monotonic() + max(1, delay)
+            )
 
     async def reserve_search(self):
         # Process-local safety cap, not a persistent monthly provider balance.
