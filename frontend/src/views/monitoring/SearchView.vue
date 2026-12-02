@@ -203,5 +203,5 @@ function fieldError(field: keyof RunCreate) {
 .monitor-filters label { display:flex; align-items:center; gap:.5rem; font-weight:400; }
 .monitor-filters input { width:auto; min-height:0; }
 .monitor-error { color:#9a2438; }
-@media(max-width:760px) { .monitor-filters { grid-template-columns:1fr; } }
+@media(max-width:760px) { .monitor-filters { grid-template-columns:minmax(0,1fr); } }
 </style>
