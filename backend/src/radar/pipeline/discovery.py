@@ -18,8 +18,8 @@ from radar.pipeline.research_web import BROWSER_DOMAIN_LIMIT, domains_for, retri
 DOCUMENT_LIMIT = 2
 REGION_HINTS = {
     "US": ["clinicaltrials.gov", "fda.gov", "pubmed.ncbi.nlm.nih.gov"],
-    "JP": ["pmda.go.jp", "jrct.mhlw.go.jp"],
-    "CN": ["nmpa.gov.cn", "chictr.org.cn"],
+    "JP": ["pmda.go.jp", "jrct.mhlw.go.jp", "jrct.niph.go.jp", "mhlw.go.jp", "umin.ac.jp", "jstage.jst.go.jp"],
+    "CN": ["cde.org.cn", "chinadrugtrials.org.cn", "nmpa.gov.cn", "chictr.org.cn"],
 }
 
 
@@ -158,6 +158,19 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows):
                 "JP": "Japan clinical trials PMDA investigational drugs 治験 臨床試験",
                 "CN": "China clinical trials investigational drugs NMPA 临床试验 新药",
             }[region] + " " + str(dictionary.get("name", ""))[:100]
+            # Saved terminology, not a predetermined candidate list.
+            localized = {
+                "JP": ("先天性副腎過形成症 21-水酸化酵素欠損症", "副甲状腺機能低下症"),
+                "CN": ("先天性肾上腺皮质增生症 21-羟化酶缺乏症", "甲状旁腺功能减退症"),
+            }
+            folded = " ".join(disease_terms(dictionary)).casefold()
+            if region in localized:
+                if any(t in folded for t in ("гипопаратиреоз", "hypoparathyroidism")):
+                    task += " " + localized[region][1]
+                elif any(t in folded for t in ("вдкн", "congenital adrenal hyperplasia", "21-hydroxylase")):
+                    task += " " + localized[region][0]
+                else:
+                    task += " " + " ".join(t for t in disease_terms(dictionary) if any("\u3400" <= c <= "\u9fff" or "\u3040" <= c <= "\u30ff" for c in t))[:140]
             answer = await ai.request(
                 "research/search",
                 {"context": context, "domains": domains, "task": task, "mode": "search"},
