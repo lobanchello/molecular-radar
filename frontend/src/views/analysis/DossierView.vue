@@ -2,13 +2,14 @@
 import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, download, type Page } from '../../api/client'
+import { api, demoMode, download, isAdmin, type Page } from '../../api/client'
 import DossierClinical from './DossierClinical.vue'
 import EvidenceRecord from './EvidenceRecord.vue'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
 import RecommendationsPanel from './RecommendationsPanel.vue'
 import ValuePreview from './ValuePreview.vue'
+import TargetCohortForm from './TargetCohortForm.vue'
 import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, parseObject, toJson, usePage,
   type Dossier, type DossierStatus, type Schema } from './data'
 
@@ -32,6 +33,7 @@ const limitations = ref('')
 const targetCohort = ref('')
 const cohorts = ref<Schema<'CohortRead'>[]>([])
 const cohortError = ref('')
+const showCohort = ref(false)
 const reason = ref('')
 const saving = ref(false)
 const saveError = ref('')
@@ -66,6 +68,7 @@ async function load() {
 watch(id, () => {
   dossier.value = undefined
   editMode.value = ''
+  showCohort.value = false
   downloadError.value = ''
   void load()
   void alternatives.load(true)
@@ -158,19 +161,32 @@ async function exportFile(format: 'json' | 'xlsx') {
           <button :disabled="downloadBusy" type="button" @click="exportFile('json')">Скачать JSON</button>
           <button :disabled="downloadBusy" type="button" @click="exportFile('xlsx')">Скачать Excel</button>
         </div>
+        <button v-if="canWrite && !demoMode && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">
+          {{ showCohort ? 'Скрыть форму когорты' : 'Подготовить российскую когорту' }}
+        </button>
         <p v-if="dossier.reviewed_by" class="muted">Проверил {{ dossier.reviewed_by }} · {{ dateLabel(dossier.reviewed_at) }}</p>
         <p v-if="downloadError" class="error" role="alert">{{ downloadError }}</p>
 
         <form v-if="editMode && canWrite" class="dossier-edit" @submit.prevent="save">
           <h2>{{ editMode === 'content' ? 'Редактирование досье' : editMode === 'revision' ? 'Новая редакция' : 'Изменение статуса' }}</h2>
           <template v-if="editMode === 'content'">
-            <p class="muted">Обновление проверенного досье возвращает его в черновик. Чтобы очистить блок, введите null.</p>
-            <label>Целевая когорта<input v-model="targetCohort" list="dossier-target-cohorts"><FieldIssue :issues="issues" path="cohort_id" /></label>
-            <datalist id="dossier-target-cohorts"><option v-for="cohort in cohorts" :key="cohort.id" :value="cohort.id">{{ cohort.name }}</option></datalist>
+            <p class="muted">Обновление проверенного досье возвращает его в черновик.</p>
+            <label>Целевая когорта
+              <select v-model="targetCohort">
+                <option value="">Не выбрана</option>
+                <option v-if="dossier.cohort_id && !cohorts.some(item => item.id === dossier?.cohort_id)" :value="dossier.cohort_id">Текущая когорта</option>
+                <option v-for="cohort in cohorts" :key="cohort.id" :value="cohort.id">{{ cohort.name }}</option>
+              </select>
+              <FieldIssue :issues="issues" path="cohort_id" />
+            </label>
             <p v-if="cohortError" class="muted">Список когорт недоступен: {{ cohortError }}</p>
-            <details v-for="(label, key) in blockLabels" :key="key" class="edit-block">
-              <summary>{{ label }}</summary>
-              <label>Данные блока (JSON)<textarea v-model="blocks[key]" rows="6" spellcheck="false"></textarea></label>
+            <details v-if="isAdmin" class="edit-block">
+              <summary>Техническое редактирование</summary>
+              <p class="muted">Чтобы очистить блок, введите null.</p>
+              <details v-for="(label, key) in blockLabels" :key="key">
+                <summary>{{ label }}</summary>
+                <label>Данные блока (JSON)<textarea v-model="blocks[key]" rows="6" spellcheck="false"></textarea></label>
+              </details>
             </details>
             <label>Ограничения, по одному на строку<textarea v-model="limitations" rows="4"></textarea></label>
           </template>
@@ -185,6 +201,9 @@ async function exportFile(format: 'json' | 'xlsx') {
           </div>
         </form>
       </section>
+
+      <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier"
+        @saved="value => { dossier = value; showCohort = false }" />
 
       <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
       <section v-if="agentClaims.length" class="panel agent-analysis">
@@ -211,7 +230,9 @@ async function exportFile(format: 'json' | 'xlsx') {
         </section>
         <section class="panel">
           <h2>Ограничения доказательств</h2>
-          <details><summary>Показать ограничения ({{ dossier.content.limitations.length }})</summary><ul class="bounded-list"><li v-for="(item,index) in dossier.content.limitations" :key="index">{{ item }}</li></ul></details>
+          <p v-if="dossier.content.limitations.length" class="notice">Часть выводов ограничена доступными доказательствами. Проверьте источники и неподтверждённые утверждения перед принятием решения.</p>
+          <p v-else class="muted">Ограничения в досье не зафиксированы.</p>
+          <details v-if="isAdmin && dossier.content.limitations.length"><summary>Подробности ({{ dossier.content.limitations.length }})</summary><ul class="bounded-list"><li v-for="(item,index) in dossier.content.limitations" :key="index">{{ item }}</li></ul></details>
         </section>
         <section class="panel">
           <h2>Подтверждение утверждений</h2>

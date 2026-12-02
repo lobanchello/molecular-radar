@@ -57,20 +57,15 @@ async function removeRun() {
 const diseaseName = computed(() => {
   const dictionary = run.value?.parameters.disease_dictionary
   if (dictionary && typeof dictionary === 'object' && 'name' in dictionary && typeof dictionary.name === 'string') return dictionary.name
-  return run.value?.disease_id
+  return run.value ? "Название не указано" : undefined
 })
 const stageNames: Record<string, string> = { running:'Подготовка этапа', queued_stage:'Следующий этап в очереди', retry_wait:'Ожидание квоты или повторной попытки', paused:'На паузе', cancelled:'Отменён', researching:'Исследователь: поиск доказательств', collecting: 'Сбор источников', normalizing: 'Нормализация данных', enriching: 'Обогащение сведений', analyzing: 'Анализ ИИ', finalizing: 'Формирование выпуска', finished: 'Обработка завершена' }
-const aiResponses = computed(() => run.value?.statistics.ai_responses_count)
-const aiCompleted = computed(() => run.value?.statistics.ai_completed_count)
 const coverage = computed(() => ({ full: sources.value.filter(s=>s.status==='completed').length, partial: sources.value.filter(s=>s.status==='partial').length, unavailable: sources.value.filter(s=>s.status==='unavailable'||s.status==='failed').length }))
-const aiState = computed(() => {
-  const value = run.value?.statistics.ai_state
-  const labels: Record<string,string> = { no_token:'Токен AI Service не настроен', offline:'Исторический или автономный запуск', no_documents:'Нет документов для семантического извлечения', time_budget:'Недостаточно времени для анализа', no_responses:'Анализ начат, но ответы не сохранены', responses_saved:'Ответы сохранены', replayed:'Воспроизведён сохранённый срез без новых запросов к ИИ' }
-  return typeof value === 'string' ? labels[value] || value : aiResponses.value === 0 ? 'Ответы ИИ отсутствуют; причина требует диагностики' : 'Нет сведений'
-})
-const aiDiagnostics = computed(() => {
-  const value = run.value?.statistics.ai_diagnostics
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
+const elapsed = computed(() => {
+  const current = run.value
+  if (!current?.started_at || !current.finished_at) return '—'
+  const seconds = Math.max(0, Math.floor((Date.parse(current.finished_at) - Date.parse(current.started_at)) / 1000))
+  return Number.isFinite(seconds) ? `${Math.floor(seconds / 60)} мин ${seconds % 60} с` : '—'
 })
 const records = computed(() => {
   const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
@@ -167,35 +162,18 @@ watch([runId, retry], ([id], _prior, clean) => {
       <dl class="monitor-details">
         <div><dt>Период</dt><dd>{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }}</dd></div>
         <div><dt>Дата среза</dt><dd>{{ displayDate(run.as_of) }}<span v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</span></dd></div>
-        <div><dt>Текущий этап</dt><dd>{{ stageNames[run.stage || ''] || run.stage || '—' }}<template v-if="run.stage === 'analyzing' && typeof run.statistics.ai_document_index === 'number'"> · {{ run.statistics.ai_document_index }}/{{ run.statistics.ai_document_total }}</template></dd></div>
+        <div><dt>Текущий этап</dt><dd>{{ stageNames[run.stage || ''] || '—' }}</dd></div>
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
         <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
-        <div><dt>Ответов AI Service сохранено</dt><dd>{{ aiResponses ?? "Нет сведений" }}</dd></div>
-        <div><dt>Завершённых ответов ИИ</dt><dd>{{ aiCompleted ?? "Нет сведений" }}</dd></div>
-        <div><dt>Документов с ошибкой ИИ</dt><dd>{{ run.statistics.ai_failed_documents ?? "Нет сведений" }}</dd></div>
-        <div><dt>Запросов к модели (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_requests ?? "Нет сведений" }}</dd></div>
-        <div><dt>Входные / выходные токены (по сохранённым ответам)</dt><dd>{{ run.statistics.ai_reported_input_tokens ?? "—" }} / {{ run.statistics.ai_reported_output_tokens ?? "—" }}</dd></div>
+        <div><dt>Длительность обработки</dt><dd>{{ elapsed }}</dd></div>
         <div v-if="updating && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Пауза до повторной попытки</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
-      <p v-if="!updating" class="notice">ИИ: {{ aiState }}</p>
-      <details v-if="aiDiagnostics.length"><summary>Диагностика ИИ</summary><ul class="limitations-list"><li v-for="(note,index) in aiDiagnostics" :key="index">{{ note }}</li></ul></details>
-      <p v-if="run.status === 'partial'" class="notice">Выпуск доступен, но часть источников или этапов осталась недоступна.</p>
-      <p v-if="run.status === 'failed' && !run.errors.length" class="notice" role="alert">Пригодного выпуска нет. Причина недоступна в ответе сервера.</p>
-      <template v-if="run.errors.length">
-        <details><summary>Диагностика ошибок ({{ run.errors.length }})</summary>
-        <ul class="limitations-list">
-          <li v-for="(item, index) in run.errors" :key="index">{{ item.source_id ? (sourceNames[item.source_id] || item.source_id) + ' · ' : '' }}{{ item.message }} <small>({{ item.code }})</small></li>
-        </ul></details>
-      </template>
-      <template v-if="snapshot?.limitations?.length">
-        <h3>Ограничения среза</h3>
-        <details>
-          <summary>Показать ограничения ({{ snapshot.limitations.length }})</summary>
-          <ul class="limitations-list"><li v-for="(item, index) in snapshot.limitations" :key="index">{{ item }}</li></ul>
-        </details>
-      </template>
+      <p v-if="run.status === 'partial'" class="notice">Доступен частичный выпуск. Некоторые источники или этапы не удалось обработать полностью.</p>
+      <p v-if="run.status === 'failed'" class="notice" role="alert">Пригодного выпуска нет. Проверьте состояние источников или повторите запуск.</p>
+      <p v-if="snapshot?.kind === 'reconstructed'" class="notice">Исторический срез восстановлен по доступным версиям источников. Покрытие на выбранную дату может быть неполным.</p>
+      <p v-else-if="snapshot?.limitations?.length" class="notice">У среза есть ограничения доказательств. Учитывайте покрытие источников при чтении выпуска.</p>
     </section>
     <section class="panel">
       <h2>Источники</h2>

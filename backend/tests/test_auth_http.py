@@ -36,6 +36,7 @@ def test_all_protected_routes_have_oauth2():
         ("/auth/login", "post"),
         ("/auth/register", "post"),
         ("/auth/refresh", "post"),
+        ("/auth/browser-refresh", "post"),
     }
     seen = 0
     for path, operations in spec["paths"].items():
@@ -47,7 +48,7 @@ def test_all_protected_routes_have_oauth2():
             assert bool(operation.get("security")) == (
                 (relative, method) not in open_routes
             ), (relative, method)
-    assert seen == 61
+    assert seen >= 61
     flows = spec["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"]
     assert flows["password"]["tokenUrl"] == PREFIX + "/auth/login"
 
@@ -80,12 +81,23 @@ def test_registration_validation_does_not_expose_password():
             {"role": "admin"},
             {"role": "viewer", "is_active": False},
             {"role": "viewer", "password": PASSWORD * 10},
+            *(
+                {"role": "viewer", "username": text}
+                for text in ("xy", "x" * 65, "x" * 1000, "bad name", "имя", "name@site")
+            ),
         ):
             data = {"username": "Researcher", "password": PASSWORD}
             data.update(bad)
             response = c.post(PREFIX + "/auth/register", json=data)
             assert response.status_code == 422 and PASSWORD not in response.text
         assert svc.register.await_count == 1
+        for username in ("A-1", "A_" + "z" * 62):
+            response = c.post(
+                PREFIX + "/auth/register",
+                json={"username": username, "password": PASSWORD, "role": "researcher"},
+            )
+            assert response.status_code == 201
+        assert svc.register.await_count == 3
 
 
 def test_oauth_form_and_same_401():

@@ -12,7 +12,14 @@ from pydantic import create_model
 from radar_ai.core.config import Settings
 from radar_ai.core.errors import AIError
 from radar_ai.providers.groq import GroqProvider
-from radar_ai.schemas.contracts import OUTPUTS, Reply, Request, ResearchRequest, StepRequest
+from radar_ai.schemas.contracts import (
+    OUTPUTS,
+    Reply,
+    Request,
+    ResearchRequest,
+    StepRequest,
+)
+from radar_ai.services.disease_planner import PlannerRequest, plan_disease
 from radar_ai.services.engine import Engine
 
 
@@ -150,5 +157,9 @@ def create_app(settings=None, provider=None):
     @app.post("/internal/v1/agent/step", response_model=Reply, dependencies=auth)
     async def step(payload: StepRequest):
         return await engine.step(payload)
+
+    @app.post("/internal/v1/diseases/prepare", response_model=Reply, dependencies=auth)
+    async def disease_prepare(payload: PlannerRequest):
+        return await plan_disease(engine, payload)
 
     return app

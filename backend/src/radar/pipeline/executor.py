@@ -15,10 +15,19 @@ from radar.adapters.registry import build_registry
 from radar.core.config import settings
 from radar.core.exceptions.tasks import PermanentError, StageDeferred, TemporaryError
 from radar.core.http import SourceHTTP
+from radar.pipeline.agent_workflow import (
+    KEY as AGENT_KEY,
+)
+from radar.pipeline.agent_workflow import (
+    agent_step,
+    checkpoint,
+    rank_candidates,
+    unpack_collection,
+)
 from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
-from radar.pipeline.agent_workflow import (KEY as AGENT_KEY, agent_step, checkpoint, rank_candidates, unpack_collection)
 from radar.pipeline.collector import collect_query
-from radar.pipeline.durable_ai import KEY, DurableAIClient
+from radar.pipeline.discovery import discovery_domains, discovery_step, saved_events
+from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
 from radar.pipeline.logic import (
     VERSION,
@@ -28,6 +37,7 @@ from radar.pipeline.logic import (
 )
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
+from radar.pipeline.research_web import domains_for
 from radar.pipeline.search_planner import plan_queries
 from radar.repositories.source_records import SourceRecordRepository
 from radar.services.runs import RunOutput, RunService
@@ -134,7 +144,11 @@ class RadarPipelineExecutor:
                 }
             await session.flush()
             stats = {
-                **{k: v for k, v in previous.statistics.items() if k not in {AGENT_KEY, KEY, "control", "archived"}},
+                **{
+                    k: v
+                    for k, v in previous.statistics.items()
+                    if k not in {AGENT_KEY, KEY, ACCOUNTING_KEY, "control", "archived"}
+                },
                 "ai_state": "replayed",
                 "ai_reported_requests": 0,
                 "ai_reported_input_tokens": 0,
@@ -143,6 +157,7 @@ class RadarPipelineExecutor:
                 "pipeline_version": previous_version,
                 "replay_of_run_id": str(previous.id),
                 "ai_requests_this_run": 0,
+                ACCOUNTING_KEY: {"dispatched": 0, "responses": 0, "failed": 0},
             }
             output = RunOutput(
                 context.snapshot_id,
@@ -154,7 +169,9 @@ class RadarPipelineExecutor:
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output
             )
-            await create_automatic_analysis(session, context, context.snapshot_id, result)
+            await create_automatic_analysis(
+                session, context, context.snapshot_id, result
+            )
             return output
 
     async def saved_collection(self, pairs, manual_ids, archive):
@@ -320,9 +337,13 @@ class RadarPipelineExecutor:
                     {
                         "source_id": str(sid),
                         "code": "SOURCE_COVERAGE_INCOMPLETE",
-                        "message": "; ".join(details["warnings"] or [
-                            q["error"] for q in details["queries"] if q.get("error")
-                        ]) or "Bounded candidate enrichment.",
+                        "message": "; ".join(
+                            details["warnings"]
+                            or [
+                                q["error"] for q in details["queries"] if q.get("error")
+                            ]
+                        )
+                        or "Bounded candidate enrichment.",
                     }
                 )
                 out.limitations.append(key + ": enrichment coverage incomplete")
@@ -402,9 +423,21 @@ class RadarPipelineExecutor:
         source_map = {key: v[1] for key, v in pairs.items() if v[2]}
         state = context.statistics.get(AGENT_KEY)
         agent_mode = bool(state) or settings.pipeline_agent_mode
+        ai_token = (
+            settings.ai_service_token and settings.ai_service_token.get_secret_value()
+        )
+        browser_ready = (
+            agent_mode
+            and ai_token
+            and settings.pipeline_browser_search
+            and context.as_of == datetime.now(UTC).date()
+            and bool(domains_for(pairs))
+        )
         if state:
             # Only the checkpoint's exact corpus is reused; no live collection on resumption.
-            manual_ids = {k: {UUID(x) for x in v} for k, v in state["manual_ids"].items()}
+            manual_ids = {
+                k: {UUID(x) for x in v} for k, v in state["manual_ids"].items()
+            }
             archive = {UUID(k): v for k, v in state["archive"].items()}
             annotations = {UUID(k): v for k, v in state["annotations"].items()}
             manifest = state["manifest"]
@@ -417,7 +450,9 @@ class RadarPipelineExecutor:
             manual_ids, archive, annotations = await import_manifest(
                 self.attempt, manifest, source_map
             )
-            saved = settings.pipeline_offline or context.as_of < datetime.now(UTC).date()
+            saved = (
+                settings.pipeline_offline or context.as_of < datetime.now(UTC).date()
+            )
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(30, connect=5), trust_env=False
         ) as http:
@@ -438,6 +473,7 @@ class RadarPipelineExecutor:
                             registry,
                             limit_per_query=settings.pipeline_record_limit,
                             manual_record_ids=manual_ids,
+                            allow_empty=bool(browser_ready),
                         )
                 except (TemporaryError, TimeoutError):
                     if not manual_ids:
@@ -454,6 +490,8 @@ class RadarPipelineExecutor:
             studies, events, unstructured = self.normalize(
                 rows, pairs, annotations, dictionary, molecules
             )
+            if state and state.get("discovery"):
+                events.extend(saved_events(state, rows))
             if not saved and not state:
                 names = sorted(
                     {x.candidate for x in [*studies, *events]}, key=canonical_text
@@ -464,33 +502,120 @@ class RadarPipelineExecutor:
                     rows, pairs, annotations, dictionary, molecules
                 )
             ai_state = (
-                "offline" if saved else
-                "no_token" if not settings.ai_service_token or not settings.ai_service_token.get_secret_value() else
-                "no_documents" if not unstructured else
-                "time_budget"
+                "offline"
+                if saved
+                else "no_token"
+                if not settings.ai_service_token
+                or not settings.ai_service_token.get_secret_value()
+                else "no_documents"
+                if not unstructured
+                else "time_budget"
             )
             ai_input_count = len(unstructured)
-            if agent_mode and not saved and settings.ai_service_token and settings.ai_service_token.get_secret_value():
+            if agent_mode and not saved and ai_token:
+                public_rows = [
+                    r
+                    for r in rows
+                    if r.id not in annotations
+                    or annotations[r.id].get("public_for_ai") is True
+                ]
+                public_ids = {str(r.id) for r in public_rows}
+
+                def ranked_jobs():
+                    return rank_candidates(
+                        context,
+                        [s for s in studies if str(s.record_id) in public_ids],
+                        [e for e in events if str(e.record_id) in public_ids],
+                        molecules,
+                        settings.pipeline_agent_candidates,
+                    )
+
                 if state is None:
-                    public_ids = {str(r.id) for r in rows if r.id not in annotations or annotations[r.id].get("public_for_ai") is True}
-                    jobs = rank_candidates(context, [s for s in studies if str(s.record_id) in public_ids], [e for e in events if str(e.record_id) in public_ids], molecules, settings.pipeline_agent_candidates)
-                    state = {"jobs": jobs, "outputs": [], "notes": list(self.notes),
-                             "saved": saved, "molecules": molecules, "manifest": {"cohorts": [c for c in manifest.get("cohorts", []) if c.get("disease") == dictionary["name_en"]]},
-                             "manual_ids": {k: sorted(map(str, v)) for k, v in manual_ids.items()},
-                             "archive": {str(k): v for k,v in archive.items()},
-                             "annotations": {str(k): {a:b for a,b in v.items() if a != "record"} for k,v in annotations.items()}}
-                    if not jobs:
-                        state["notes"].append("AI analysis incomplete: no ranked candidate with eligible events")
-                    await checkpoint(self.attempt, state, collected, stage="researching")
+                    jobs = ranked_jobs()
+                    state = {
+                        "jobs": jobs,
+                        "outputs": [],
+                        "notes": list(self.notes),
+                        "saved": saved,
+                        "molecules": molecules,
+                        "manifest": {
+                            "cohorts": [
+                                c
+                                for c in manifest.get("cohorts", [])
+                                if c.get("disease") == dictionary["name_en"]
+                            ]
+                        },
+                        "manual_ids": {
+                            k: sorted(map(str, v)) for k, v in manual_ids.items()
+                        },
+                        "archive": {str(k): v for k, v in archive.items()},
+                        "annotations": {
+                            str(k): {a: b for a, b in v.items() if a != "record"}
+                            for k, v in annotations.items()
+                        },
+                    }
+                    if browser_ready and (
+                        not jobs or discovery_domains(pairs, collected.coverage)
+                    ):
+                        state["discovery"] = {"step": "search"}
+                    elif not jobs:
+                        state["notes"].append(
+                            "No ranked candidate with eligible, attributable events"
+                        )
+                    await checkpoint(
+                        self.attempt, state, collected, stage="researching"
+                    )
                     raise StageDeferred(0)
-                if context.statistics.get("control") == "stop_requested" or (datetime.now(UTC) - context.created_at).total_seconds() + 180 >= settings.job_retry_window_seconds:
-                    state["notes"].append("AI analysis incomplete: stopped by owner or remaining time budget exhausted")
+                discovery = state.get("discovery")
+                stopped = (
+                    context.statistics.get("control") == "stop_requested"
+                    or (datetime.now(UTC) - context.created_at).total_seconds() + 180
+                    >= settings.job_retry_window_seconds
+                )
+                if stopped:
+                    state["notes"].append(
+                        "AI analysis incomplete: stopped by owner or remaining time budget exhausted"
+                    )
                     for job in state["jobs"]:
                         job["step"] = "done"
+                elif discovery and discovery["step"] != "done" and browser_ready:
+                    async with DurableAIClient(
+                        self.attempt,
+                        settings.ai_service_url,
+                        ai_token,
+                        timeout=settings.pipeline_ai_timeout,
+                    ) as ai:
+                        await discovery_step(
+                            self.attempt, ai, state, collected, pairs, public_rows
+                        )
+                if discovery and not discovery.get("ranked") and not stopped:
+                    state["jobs"] = ranked_jobs()
+                    discovery["ranked"] = True
+                    if not state["jobs"]:
+                        state["notes"].append(
+                            "No ranked candidate after official document discovery; unsupported candidates were excluded"
+                        )
+                    await checkpoint(
+                        self.attempt, state, collected, stage="researching"
+                    )
+                    raise StageDeferred(0)
                 if any(j["step"] != "done" for j in state["jobs"]):
-                    async with DurableAIClient(self.attempt, settings.ai_service_url,
-                        settings.ai_service_token.get_secret_value(), timeout=settings.pipeline_ai_timeout) as ai:
-                        await agent_step(self.attempt, ai, state, collected, pairs, [r for r in rows if r.id not in annotations or annotations[r.id].get("public_for_ai") is True], molecules, registry=registry)
+                    async with DurableAIClient(
+                        self.attempt,
+                        settings.ai_service_url,
+                        ai_token,
+                        timeout=settings.pipeline_ai_timeout,
+                    ) as ai:
+                        await agent_step(
+                            self.attempt,
+                            ai,
+                            state,
+                            collected,
+                            pairs,
+                            public_rows,
+                            molecules,
+                            registry=registry,
+                        )
                 self.outputs = state["outputs"]
                 self.notes.extend(state["notes"])
                 ai_state = "responses_saved" if self.outputs else "no_responses"
@@ -570,8 +695,20 @@ class RadarPipelineExecutor:
                 limitations=sorted(set(self.notes)),
                 pipeline_version=VERSION,
                 ai_outputs=self.outputs,
-                candidate_priorities=[{"name": j["name"], "score": j["score"]} for j in (state or {}).get("jobs", [])],
-                candidate_analyses={j["name"]: j["analysis"] for j in (state or {}).get("jobs", []) if j.get("analysis")},
+                candidate_priorities=[
+                    {"name": j["name"], "score": j["score"]}
+                    for j in (state or {}).get("jobs", [])
+                ],
+                candidate_analyses={
+                    j["name"]: j["analysis"]
+                    for j in (state or {}).get("jobs", [])
+                    if j.get("analysis")
+                },
+                russia_analyses={
+                    j["name"]: j["russia"]
+                    for j in (state or {}).get("jobs", [])
+                    if j.get("russia")
+                },
                 archive_proofs=[
                     {"source_record_id": str(k), **v}
                     for k, v in sorted(archive.items(), key=lambda x: str(x[0]))
@@ -595,24 +732,46 @@ class RadarPipelineExecutor:
                 for item in self.outputs
             ]
             stats = {
-                **{k:v for k,v in row.statistics.items() if k != AGENT_KEY},
+                **{k: v for k, v in row.statistics.items() if k != AGENT_KEY},
                 "stage": "finished",
                 "pipeline_version": VERSION,
                 "raw_record_count": len(collected.all_record_ids),
                 "eligible_record_count": len(rows),
                 "candidate_count": len(result["candidates"]),
                 "event_count": len(result["events"]),
-                "elapsed_seconds": round((datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds(), 3),
-                "agent_candidates_done": sum(j["step"] == "done" for j in (state or {}).get("jobs", [])),
-                "agent_candidates_analyzed": sum(bool(j.get("analysis")) for j in (state or {}).get("jobs", [])),
+                "elapsed_seconds": round(
+                    (
+                        datetime.now(UTC) - (context.started_at or context.created_at)
+                    ).total_seconds(),
+                    3,
+                ),
+                "agent_candidates_done": sum(
+                    j["step"] == "done" for j in (state or {}).get("jobs", [])
+                ),
+                "agent_candidates_analyzed": sum(
+                    bool(j.get("analysis")) for j in (state or {}).get("jobs", [])
+                ),
                 KEY: row.statistics.get(KEY, {}),
+                "agent_candidates_analyzed_russia": sum(
+                    bool(j.get("russia")) for j in (state or {}).get("jobs", [])
+                ),
                 "ai_state": ai_state,
                 "ai_input_count": ai_input_count,
-                "ai_diagnostics": [n for n in self.notes if n.startswith(("AI ", "Agent ", "Unstructured records were not"))],
+                "ai_diagnostics": [
+                    n
+                    for n in self.notes
+                    if n.startswith(("AI ", "Agent ", "Unstructured records were not"))
+                ],
                 "ai_responses_count": len(self.outputs),
-                "ai_reported_requests": sum(u.get("requests", 0) for u in reported_usage),
-                "ai_reported_input_tokens": sum(u.get("input_tokens", 0) for u in reported_usage),
-                "ai_reported_output_tokens": sum(u.get("output_tokens", 0) for u in reported_usage),
+                "ai_reported_requests": sum(
+                    u.get("requests", 0) for u in reported_usage
+                ),
+                "ai_reported_input_tokens": sum(
+                    u.get("input_tokens", 0) for u in reported_usage
+                ),
+                "ai_reported_output_tokens": sum(
+                    u.get("output_tokens", 0) for u in reported_usage
+                ),
                 "ai_completed_count": sum(
                     item.get("response", {}).get("status") == "completed"
                     for item in self.outputs
@@ -645,17 +804,26 @@ class RadarPipelineExecutor:
             return output
 
 
+def assessment_statements(assessment, *sections):
+    return "\n".join(
+        claim["statement"]
+        for section in sections
+        for claim in (assessment or {}).get(section, [])
+    )
+
+
 async def create_automatic_analysis(session, run, snapshot_id, result):
     """Create reviewable drafts from frozen evidence, not invented clinical conclusions."""
     from radar.db.models import Claim, Dossier, Recommendation
     from radar.schemas.recommendations import RecommendationCreate
     from radar.schemas.studies import CohortRead
-    from radar.services.dossiers import DossierService
     from radar.services._common import mixed_dump
+    from radar.services.dossiers import DossierService
 
     service = DossierService(session)
     targets = [
-        c for c in result["cohorts"]
+        c
+        for c in result["cohorts"]
         if c.get("kind") == "russian_target"
         and str(c.get("disease_id")) == str(run.disease_id)
     ]
@@ -665,43 +833,106 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         if await service.dossiers.get_latest_version(run.id, cid):
             continue
         content = service._build_content(run.id, result, candidate, cohort)
-        names = {canonical_text(candidate["name"]), *(canonical_text(a["alias"]) for a in candidate.get("aliases", []))}
+        names = {
+            canonical_text(candidate["name"]),
+            *(canonical_text(a["alias"]) for a in candidate.get("aliases", [])),
+        }
         priorities = result.get("candidate_priorities", [])
-        if priorities and not any(canonical_text(p["name"]) in names for p in priorities):
+        if priorities and not any(
+            canonical_text(p["name"]) in names for p in priorities
+        ):
             continue
-        analysis = next((v for k,v in result.get("candidate_analyses", {}).items()
-                         if canonical_text(k) in names), None)
-        sections = ("clinical", "safety", "regulatory", "patents", "technology", "alternatives", "demand")
-        if analysis:
-            content["world_context"] = {"ai_analysis": {
-                key: {f"item_{i+1}": claim["statement"] for i,claim in enumerate(analysis.get(key, []))}
-                for key in sections
-            }}
-            content["limitations"] = list(dict.fromkeys(content["limitations"] + analysis.get("limitations", [])))
-        dossier = await service.dossiers.add(Dossier(
-            run_id=run.id, candidate_id=cid, disease_id=run.disease_id,
-            snapshot_id=snapshot_id, cohort_id=cohort.id if cohort else None,
-            version=1, status="draft", content=content,
-        ))
-        refs = sorted({str(e["id"]) for e in candidate.get("evidence", [])
-                       if e.get("id")}, key=str)
-        if analysis:
-            refs = sorted({str(ref["source_record_id"]) for key in sections
-                           for claim in analysis.get(key, []) for ref in claim["evidence"]})
+        analysis = next(
+            (
+                v
+                for k, v in result.get("candidate_analyses", {}).items()
+                if canonical_text(k) in names
+            ),
+            None,
+        )
+        russian = next(
+            (
+                value
+                for key, value in result.get("russia_analyses", {}).items()
+                if canonical_text(key) in names
+            ),
+            None,
+        )
+        sections = (
+            "clinical",
+            "safety",
+            "regulatory",
+            "patents",
+            "technology",
+            "alternatives",
+            "demand",
+        )
+        dossier_analyses = (
+            ("world_context", "radar-global-analyst", analysis),
+            ("russian_alternatives", "radar-russia-analyst", russian),
+        )
+        for block, _, assessment in dossier_analyses:
+            if assessment:
+                content[block] = {
+                    **(content.get(block) or {}),
+                    "ai_analysis": {
+                        key: {
+                            f"item_{i + 1}": claim["statement"]
+                            for i, claim in enumerate(assessment.get(key, []))
+                        }
+                        for key in sections
+                        if assessment.get(key)
+                    },
+                }
+                content["limitations"] = list(
+                    dict.fromkeys(
+                        content["limitations"] + assessment.get("limitations", [])
+                    )
+                )
+        if not russian:
+            content["limitations"].append(
+                "Недостаточно сверенных российских источников для оценки регистрации, терапии и спроса."
+            )
+        dossier = await service.dossiers.add(
+            Dossier(
+                run_id=run.id,
+                candidate_id=cid,
+                disease_id=run.disease_id,
+                snapshot_id=snapshot_id,
+                cohort_id=cohort.id if cohort else None,
+                version=1,
+                status="draft",
+                content=content,
+            )
+        )
+        refs = {str(e["id"]) for e in candidate.get("evidence", []) if e.get("id")}
+        for block, origin, assessment in dossier_analyses:
             for key in sections:
-                for i,claim in enumerate(analysis.get(key, [])):
-                    ref = claim["evidence"][0]
-                    session.add(Claim(dossier_id=dossier.id,
-                        field_path=f"world_context.ai_analysis.{key}.item_{i+1}",
-                        value=claim["statement"], source_record_id=UUID(ref["source_record_id"]),
-                        excerpt=ref["quote"], status="unverified",
-                        extraction_meta={"origin": "radar-analyst", "evidence": claim["evidence"]}))
+                for i, claim in enumerate((assessment or {}).get(key, [])):
+                    evidence = claim["evidence"]
+                    refs.update(str(ref["source_record_id"]) for ref in evidence)
+                    session.add(
+                        Claim(
+                            dossier_id=dossier.id,
+                            field_path=f"{block}.ai_analysis.{key}.item_{i + 1}",
+                            value=claim["statement"],
+                            source_record_id=UUID(evidence[0]["source_record_id"]),
+                            excerpt=evidence[0]["quote"],
+                            status="unverified",
+                            extraction_meta={"origin": origin, "evidence": evidence},
+                        )
+                    )
         candidate_events = candidate.get("events") or []
         phases = ", ".join(candidate.get("phases") or []) or "не установлены"
         studies_count = len(candidate.get("study_ids") or [])
         negative = sum(e.get("signal") == "negative" for e in candidate_events)
-        stopped = sum(e.get("kind") in {"terminated", "suspended"} for e in candidate_events)
-        publications = sum(e.get("kind") in {"final_results", "interim_results"} for e in candidate_events)
+        stopped = sum(
+            e.get("kind") in {"terminated", "suspended"} for e in candidate_events
+        )
+        publications = sum(
+            e.get("kind") in {"final_results", "interim_results"}
+            for e in candidate_events
+        )
         clinical_summary = (
             f"В срезе: {studies_count} исследований; фазы: {phases}; "
             f"{len(candidate_events)} событий, включая {publications} публикаций результатов. "
@@ -710,34 +941,56 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         risk = (
             "Зафиксирован отрицательный сигнал или остановка исследования; необходимо проверить причину и сопоставимость."
-            if negative or stopped else
-            "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
+            if negative or stopped
+            else "Нет экспертно подтверждённого сравнительного преимущества и оценки реализуемости в России."
         )
-        def statements(*keys):
-            return "\n".join(claim["statement"] for key in keys
-                              for claim in (analysis or {}).get(key, []))
 
         action = (analysis or {}).get("proposed_action") or "monitor"
-        # An operational investment decision requires independently confirmed market/IP/technology.
+        # Citation matching is insufficient for an actionable investment conclusion.
         if action in {"develop", "license", "manufacture"} and (
-            not cohort or not all((analysis or {}).get(key) for key in ("clinical", "patents", "technology", "demand"))
+            not cohort
+            or not assessment_statements(analysis, "clinical")
+            or not all(
+                (russian or {}).get(key)
+                for key in ("regulatory", "patents", "technology", "demand")
+            )
         ):
             action = "monitor"
-        if action == "deprioritize" and not statements("clinical", "safety"):
+        if action == "deprioritize" and not (negative or stopped):
             action = "monitor"
         payload = RecommendationCreate(
-            dossier_id=dossier.id, action=action, conditional=True,
+            dossier_id=dossier.id,
+            action=action,
+            conditional=True,
             rationale={
-                "clinical": statements("clinical", "safety", "regulatory") or clinical_summary,
-                "russian_demand": statements("demand", "alternatives") or ("Целевая когорта определена; необходимо рассчитать спрос и выручку." if cohort else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."),
-                "legal": statements("patents") or "Патентная чистота и права не подтверждены.",
-                "technology": statements("technology") or "Производственная осуществимость требует оценки.",
-                "evidence_refs": refs,
+                "clinical": assessment_statements(
+                    analysis, "clinical", "safety", "regulatory"
+                )
+                or clinical_summary,
+                "russian_demand": assessment_statements(
+                    russian, "demand", "alternatives", "regulatory", "clinical"
+                )
+                or (
+                    "Целевая когорта определена; необходимо рассчитать спрос и выручку."
+                    if cohort
+                    else "Целевая когорта в России не подтверждена; оценка спроса пока невозможна."
+                ),
+                "legal": assessment_statements(russian, "patents")
+                or "Патентная чистота и права не подтверждены.",
+                "technology": assessment_statements(russian, "technology")
+                or "Производственная осуществимость требует оценки.",
+                "evidence_refs": sorted(refs),
             },
-            main_risk=(analysis or {}).get("main_risk") or risk,
-            reconsider_if="; ".join((analysis or {}).get("conditions", [])) or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
+            main_risk=risk,
+            reconsider_if="; ".join((analysis or {}).get("conditions", []))
+            or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
-        session.add(Recommendation(**mixed_dump(payload, ("rationale",)), author="radar-analyst" if analysis else "radar-pipeline"))
+        session.add(
+            Recommendation(
+                **mixed_dump(payload, ("rationale",)),
+                author="radar-analyst" if analysis or russian else "radar-pipeline",
+            )
+        )
     await session.flush()
 
 

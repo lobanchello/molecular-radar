@@ -25,13 +25,32 @@ class DiseaseRepository(BaseRepository[Disease]):
     def __init__(self, session: AsyncSession) -> None:
         super().__init__(session, Disease)
 
+    @staticmethod
+    def visible_to(user_id: UUID):
+        return or_(Disease.owner_id.is_(None), Disease.owner_id == user_id)
+
+    async def get_visible(self, disease_id: UUID, user_id: UUID) -> Disease | None:
+        return await self.session.scalar(
+            select(Disease).where(Disease.id == disease_id, self.visible_to(user_id))
+        )
+
+    async def lock_catalog(self) -> None:
+        # Serialize cross-scope checks, including publishing into the shared catalog.
+        await self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext("radar.disease_catalog")))
+        )
+
     async def list(
         self,
         q: str | None = None,
         limit: int = 20,
         offset: int = 0,
+        *,
+        user_id: UUID | None = None,
     ) -> tuple[list[Disease], int]:
         statement = select(Disease)
+        if user_id is not None:
+            statement = statement.where(self.visible_to(user_id))
 
         if q and q.strip():
             escaped = (
@@ -77,14 +96,28 @@ class DiseaseRepository(BaseRepository[Disease]):
         self,
         name_en: str,
         subtype: str | None,
+        *,
+        owner_id: UUID | None = None,
+        exclude_id: UUID | None = None,
     ) -> Disease | None:
-        statement = select(Disease).where(
-            Disease.name_en == name_en,
-            Disease.subtype == subtype,
-        )
+        def normalize(value):
+            return func.lower(
+                func.btrim(func.regexp_replace(value, "[[:space:]]+", " ", "g"))
+            )
 
-        result = await self.session.execute(statement)
-        return result.scalar_one_or_none()
+        statement = select(Disease).where(
+            normalize(Disease.name_en) == normalize(name_en),
+            normalize(Disease.subtype) == normalize(subtype)
+            if subtype is not None
+            else Disease.subtype.is_(None),
+            self.visible_to(owner_id)
+            if owner_id is not None
+            else Disease.owner_id.is_(None),
+        )
+        if exclude_id is not None:
+            statement = statement.where(Disease.id != exclude_id)
+
+        return await self.session.scalar(statement.limit(1))
 
     async def update(
         self,

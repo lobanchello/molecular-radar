@@ -43,7 +43,13 @@ async def _store(attempt, source_id, rows):
 
 
 async def collect_run(
-    attempt, registry, *, molecule_terms=(), limit_per_query=500, manual_record_ids=None
+    attempt,
+    registry,
+    *,
+    molecule_terms=(),
+    limit_per_query=500,
+    manual_record_ids=None,
+    allow_empty=False,
 ):
     run = attempt.run
     molecule_terms = tuple(molecule_terms)
@@ -262,7 +268,8 @@ async def collect_run(
                     "message": "; ".join(
                         details["warnings"]
                         + [q["error"] for q in details["queries"] if q.get("error")]
-                    ) or "Source coverage is incomplete.",
+                    )
+                    or "Source coverage is incomplete.",
                 }
             )
             out.limitations.append(f"{key}: source coverage incomplete")
@@ -280,14 +287,16 @@ async def collect_run(
         out.all_record_ids.update(ids)
         out.eligible_record_ids.update(eligible)
         out.coverage.append({"source_id": str(sid), "status": status, **details})
-        await attempt.update_progress({
-            "stage": "collecting",
-            "raw_record_count": len(out.all_record_ids),
-            "eligible_record_count": len(out.eligible_record_ids),
-        })
+        await attempt.update_progress(
+            {
+                "stage": "collecting",
+                "raw_record_count": len(out.all_record_ids),
+                "eligible_record_count": len(out.eligible_record_ids),
+            }
+        )
     # Retry whole job only when no source produced any useful search outcome.
     # A partial report can be produced otherwise, with the missing source explicit.
-    if not any_checked and transient:
+    if not any_checked and transient and not allow_empty:
         delays = [r.retry_after for r in transient if r.retry_after is not None]
         if delays:
             raise RateLimitError(max(delays))

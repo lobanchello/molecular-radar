@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { canResearch, currentUser, demoMode, isAdmin, restoreSession } from './api/client'
+import { canResearch, currentUser, demoMode, isAdmin, restoreSession, setResourceNotFoundHandler } from './api/client'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -24,6 +24,7 @@ export const router = createRouter({
     { path: '/settings/diseases', component: () => import('./views/analysis/DiseasesView.vue') },
     { path: '/settings/sources', component: () => import('./views/analysis/SourcesView.vue') },
     { path: '/forbidden', component: () => import('./views/NotFoundView.vue'), meta: { errorPage: 403 } },
+    { path: '/not-found', name: 'not-found', component: () => import('./views/NotFoundView.vue'), meta: { errorPage: 404 } },
     { path: '/:pathMatch(.*)*', meta: { errorPage: 404 }, component: () => import('./views/NotFoundView.vue') },
   ],
 })
@@ -37,7 +38,19 @@ router.beforeEach(async to => {
   if (to.meta.errorPage === 404) return true
   if (to.meta.public) return currentUser.value ? '/account' : true
   if (!currentUser.value) return to.meta.admin ? '/admin/login' : '/login'
-  if (to.meta.admin && !isAdmin.value) return '/forbidden'
+  if (to.meta.admin && !isAdmin.value) return { name: 'not-found' }
   if (to.meta.researcher && !canResearch.value) return '/forbidden'
   return true
+})
+
+setResourceNotFoundHandler((path, query) => {
+  const { params, path: currentPath } = router.currentRoute.value
+  const { runId, candidateId, dossierId } = params
+  const deniedRun = typeof runId === 'string' && path === '/runs/' + encodeURIComponent(runId)
+  const deniedCandidate = typeof candidateId === 'string' && query?.run_id === runId
+    && path === '/candidates/' + encodeURIComponent(candidateId)
+  const deniedDossier = typeof dossierId === 'string' && path === '/dossiers/' + encodeURIComponent(dossierId)
+  if (deniedRun || deniedCandidate || deniedDossier || (path === '/users' && currentPath === '/admin/users')) {
+    void router.replace({ name: 'not-found' })
+  }
 })

@@ -1,12 +1,39 @@
 import asyncio
 import logging
+import math
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
+import httpx
 
 from radar_ai.core.errors import AIError
 from radar_ai.schemas.contracts import ToolCall, Usage
 from radar_ai.tools.definitions import external_toolset
 
 log = logging.getLogger("radar_ai")
+retry_after_header = ContextVar[str | None]("groq_retry_after", default=None)
+
+
+def retry_delay(value):
+    if value:
+        try:
+            delay = float(value)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(value)
+                now = datetime.now(UTC)
+                delay = (retry_at.astimezone(UTC) - now).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                return 60
+        if math.isfinite(delay):
+            return max(1, delay)
+    return 60
+
+
+async def record_retry_header(response):
+    if response.status_code == 429:
+        retry_after_header.set(response.headers.get("Retry-After"))
 
 
 def usage_of(result):
@@ -33,7 +60,11 @@ class GroqProvider:
 
         if self.client is None:
             self.client = AsyncGroq(
-                api_key=self.s.groq_api_key.get_secret_value(), max_retries=0
+                api_key=self.s.groq_api_key.get_secret_value(),
+                max_retries=0,
+                http_client=httpx.AsyncClient(
+                    trust_env=False, event_hooks={"response": [record_retry_header]}
+                ),
             )
         return GroqModel(name, provider=SDKProvider(groq_client=self.client))
 
@@ -46,6 +77,7 @@ class GroqProvider:
             UsageLimitExceeded,
         )
 
+        header_token = retry_after_header.set(None)
         try:
             async with asyncio.timeout(self.s.ai_timeout_seconds):
                 return await agent.run(
@@ -61,7 +93,9 @@ class GroqProvider:
             status = exc.status_code
             log.warning("provider_http_error status=%s", status)
             if status == 429:
-                raise AIError("PROVIDER_RATE_LIMIT", 429, 60) from None
+                raise AIError(
+                    "PROVIDER_RATE_LIMIT", 429, retry_delay(retry_after_header.get())
+                ) from None
             if status in {401, 403}:
                 raise AIError("PROVIDER_AUTH_FAILED", 403) from None
             if status >= 500:
@@ -80,52 +114,75 @@ class GroqProvider:
                 raise
             log.warning("provider_error exception_type=%s", type(exc).__name__)
             raise AIError("PROVIDER_ERROR", 502) from None
+        finally:
+            retry_after_header.reset(header_token)
 
     async def research(self, model, prompt):
         import re
-        import httpx
 
         # Separate call: browser_search cannot be combined with structured output.
         try:
-            async with httpx.AsyncClient(timeout=self.s.ai_timeout_seconds, trust_env=False) as client:
+            async with httpx.AsyncClient(
+                timeout=self.s.ai_timeout_seconds, trust_env=False
+            ) as client:
                 response = await client.post(
                     "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": "Bearer " + self.s.groq_api_key.get_secret_value()},
-                    json={"model": model, "messages": [{"role": "user", "content": prompt}],
-                          "tools": [{"type": "browser_search"}], "tool_choice": "required",
-                          "reasoning_effort": "low", "max_completion_tokens": self.s.ai_max_output_tokens},
+                    headers={
+                        "Authorization": "Bearer "
+                        + self.s.groq_api_key.get_secret_value()
+                    },
+                    json={
+                        "model": model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "tools": [{"type": "browser_search"}],
+                        "tool_choice": "required",
+                        "reasoning_effort": "low",
+                        "max_completion_tokens": self.s.ai_max_output_tokens,
+                    },
                 )
         except httpx.HTTPError:
             raise AIError("PROVIDER_UNAVAILABLE", 503) from None
         if response.status_code == 429:
-            raise AIError("PROVIDER_RATE_LIMIT", 429, 60)
+            raise AIError(
+                "PROVIDER_RATE_LIMIT",
+                429,
+                retry_delay(response.headers.get("Retry-After")),
+            )
         if response.status_code in {401, 403}:
             raise AIError("PROVIDER_AUTH_FAILED", 403)
+        if response.status_code >= 500:
+            raise AIError("PROVIDER_UNAVAILABLE", 503)
         if response.status_code != 200:
             raise AIError("PROVIDER_REJECTED", 502)
         try:
             data = response.json()
-            content = data["choices"][0]["message"]["content"] or ""
+            message = data["choices"][0]["message"]
+            content = message["content"] or ""
             usage = data["usage"]
+            tools = message.get("executed_tools")
             urls = list(
                 dict.fromkeys(
                     u.rstrip(".,;:")
                     for u in re.findall(r'https://[^\s<>\]")]+', content)
                 )
             )[:6]
-            return urls, Usage(requests=1, input_tokens=usage["prompt_tokens"],
-                               output_tokens=usage["completion_tokens"])
+            return urls, Usage(
+                requests=1,
+                input_tokens=usage["prompt_tokens"],
+                output_tokens=usage["completion_tokens"],
+                tool_calls=len(tools) if isinstance(tools, list) else 0,
+            )
         except (KeyError, TypeError, ValueError, IndexError):
             raise AIError("MODEL_OUTPUT_INVALID", 502) from None
 
     async def structured(self, model, prompt, output_type, context):
         from pydantic_ai import Agent, NativeOutput
 
-        from radar_ai.prompts.manager import SYSTEM
+        from radar_ai.prompts.manager import DISEASE_PLANNER_SYSTEM, SYSTEM
 
         agent = Agent(
             self.model(model),
-            instructions=SYSTEM,
+            instructions=DISEASE_PLANNER_SYSTEM if context is None else SYSTEM,
             output_type=NativeOutput(output_type, strict=False),
             retries=0,
         )

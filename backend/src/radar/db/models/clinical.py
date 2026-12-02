@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         Alternative,
         Dossier,
     )
+    from .auth import User
     from .links import (
         CandidateDisease,
         CandidatePatent,
@@ -40,6 +41,14 @@ if TYPE_CHECKING:
         Source,
         SourceRecord,
     )
+
+
+DISEASE_NAME_NORMALIZED = (
+    "lower(btrim(regexp_replace(name_en, '[[:space:]]+', ' ', 'g')))"
+)
+DISEASE_SUBTYPE_NORMALIZED = (
+    "lower(btrim(regexp_replace(subtype, '[[:space:]]+', ' ', 'g')))"
+)
 
 
 class Disease(Base):
@@ -65,11 +74,13 @@ class Disease(Base):
             "version > 0",
             name="version_positive",
         ),
-        UniqueConstraint(
-            "name_en",
-            "subtype",
+        Index(
+            "uq_diseases_owner_normalized_name_subtype",
+            "owner_id",
+            text(DISEASE_NAME_NORMALIZED),
+            text(DISEASE_SUBTYPE_NORMALIZED),
+            unique=True,
             postgresql_nulls_not_distinct=True,
-            name="uq_diseases_name_en_subtype",
         ),
     )
 
@@ -80,6 +91,9 @@ class Disease(Base):
     )
     name: Mapped[str] = mapped_column(Text)
     name_en: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID, ForeignKey("users.id", ondelete="RESTRICT")
+    )
     aliases: Mapped[Any] = mapped_column(
         JSONB(none_as_null=True),
         server_default=text("'[]'::jsonb"),
@@ -96,6 +110,14 @@ class Disease(Base):
     )
     version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def visibility(self) -> str:
+        return "private" if self.owner_id is not None else "shared"
+
+    owner: Mapped[User | None] = relationship(
+        back_populates="disease_profiles", lazy="raise"
+    )
 
     cohorts: Mapped[list[Cohort]] = relationship(
         back_populates="disease",

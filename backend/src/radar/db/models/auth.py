@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from radar.db.base import Base
 
 if TYPE_CHECKING:
+    from .clinical import Disease
     from .monitoring import Run
 
 
@@ -55,6 +56,9 @@ class User(Base):
         passive_deletes=True,
     )
     owned_runs: Mapped[list[Run]] = relationship(
+        back_populates="owner", lazy="raise", passive_deletes="all"
+    )
+    disease_profiles: Mapped[list[Disease]] = relationship(
         back_populates="owner", lazy="raise", passive_deletes="all"
     )
     run_permissions: Mapped[list[RunPermission]] = relationship(

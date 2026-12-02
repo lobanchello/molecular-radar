@@ -81,7 +81,14 @@ def test_foreign_keys_are_indexed():
 def test_disease_constraints():
     table = Base.metadata.tables["diseases"]
     ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
-    assert "UNIQUE NULLS NOT DISTINCT (name_en, subtype)" in ddl
+    index = next(
+        item
+        for item in table.indexes
+        if item.name == "uq_diseases_owner_normalized_name_subtype"
+    )
+    index_ddl = str(CreateIndex(index).compile(dialect=postgresql.dialect()))
+    assert "UNIQUE INDEX" in index_ddl and "NULLS NOT DISTINCT" in index_ddl
+    assert "owner_id" in index_ddl and "regexp_replace" in index_ddl
     assert "UUID DEFAULT gen_random_uuid() NOT NULL" in ddl
     assert "JSONB DEFAULT '[]'::jsonb NOT NULL" in ddl
     assert "jsonb_typeof(aliases) = 'array'" in ddl

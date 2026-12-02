@@ -112,10 +112,17 @@ def phases(raw):
     return raw, tags
 
 
+def disease_terms(dictionary):
+    return [
+        dictionary["name_en"],
+        dictionary.get("name", ""),
+        *[alias["name"] for alias in dictionary.get("aliases", [])],
+    ]
+
+
 def disease_match(conditions, dictionary):
-    # Do not match CAH abbreviation inside unrelated words or descriptions.
-    terms = [dictionary["name_en"], dictionary.get("name", "")]
-    terms += [a["name"] for a in dictionary.get("aliases", [])]
+    # Do not match short abbreviations inside unrelated words or descriptions.
+    terms = disease_terms(dictionary)
     for condition in conditions:
         c = canonical_text(condition)
         for term in terms:

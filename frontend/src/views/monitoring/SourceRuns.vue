@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { displayLabel, displayTimestamp, queryStatuses, sourceStatuses, type SourceRun } from '../../api/monitoring'
+import { displayLabel, sourceStatuses, type SourceRun } from '../../api/monitoring'
 
 const props = defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
 const sourceTitle = (s: SourceRun) => {
@@ -8,6 +8,9 @@ const sourceTitle = (s: SourceRun) => {
 }
 function reason(s: SourceRun) {
   const text = [...(s.details?.warnings || []), s.error || ''].join('; ')
+  if (s.status === 'partial' && s.records_count > 0) {
+    return `Сохранено записей: ${s.records_count}. Покрытие источника неполное.`
+  }
   if (text.includes('No approved import') || text.includes('Manual batch')) return 'Требуется импорт подтверждённых документов'
   if (text.includes('SourceProtocolError')) return 'Ошибка ответа внешнего источника'
   if (text.includes('budget') || text.includes('budget exhausted')) return 'Достигнут лимит сбора'
@@ -32,33 +35,5 @@ function reason(s: SourceRun) {
         </tbody>
       </table>
     </div>
-    <details class="source-diagnostics"><summary>Техническая диагностика источников</summary>
-    <template v-for="source in sources" :key="source.id">
-      <details v-if="source.details?.queries?.length">
-        <summary>Запросы · {{ names[source.source_id] || source.source_id }}</summary>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Запрос</th><th>Страна</th><th>Статус</th><th>Записи</th><th>Время проверки</th><th>Сообщение</th></tr></thead>
-            <tbody>
-              <tr v-for="(query, index) in source.details.queries" :key="index">
-                <td>{{ query.query }}</td>
-                <td>{{ query.country || 'Глобальный' }}</td>
-                <td>{{ queryStatuses[query.status] }}</td>
-                <td>{{ query.records_count ?? '—' }}</td>
-                <td>{{ displayTimestamp(query.checked_at) }}</td>
-                <td>{{ query.error || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </details>
-    </template>
-    </details>
   </template>
 </template>
-
-<style scoped>
-.source-diagnostics {margin-top:1rem;overflow-wrap:anywhere;}
-.source-diagnostics details {padding:.6rem 0;}
-.source-diagnostics td {max-width:28rem;white-space:normal;overflow-wrap:anywhere;}
-</style>

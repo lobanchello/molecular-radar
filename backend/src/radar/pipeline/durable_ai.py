@@ -1,9 +1,31 @@
 """Conservative, fenced per-run ledger. PostgreSQL is the authoritative ledger."""
 
-from radar.clients.ai import AIClient
-from radar.core.exceptions.tasks import PermanentError, RateLimitError
+from radar.clients.ai import AIClient, AIResponseError
+from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
 
 KEY = "pipeline_ai_ledger"
+ACCOUNTING_KEY = "pipeline_ai_accounting"
+
+
+def account(statistics, *, estimate=None, usage=None, failure=None, preflight=False):
+    metrics = dict(statistics.get(ACCOUNTING_KEY, {}))
+    if estimate is not None:
+        metrics["dispatched"] = metrics.get("dispatched", 0) + 1
+        counters = metrics.get("reserved", {})
+        metrics["reserved"] = {k: counters.get(k, 0) + estimate.get(k, 0) for k in ZERO}
+    elif usage is not None:
+        metrics["responses"] = metrics.get("responses", 0) + 1
+        counters = metrics.get("reported", {})
+        metrics["reported"] = {k: counters.get(k, 0) + usage.get(k, 0) for k in ZERO}
+    elif failure is not None:
+        metrics["failed"] = metrics.get("failed", 0) + 1
+        field = "preflight_rejections" if preflight else "unreported_failures"
+        metrics[field] = metrics.get(field, 0) + 1
+        reasons = metrics.get("failure_codes", {})
+        metrics["failure_codes"] = {**reasons, failure: reasons.get(failure, 0) + 1}
+    return {**statistics, ACCOUNTING_KEY: metrics}
+
+
 ZERO = {"requests": 0, "input_tokens": 0, "output_tokens": 0, "tool_calls": 0}
 
 
@@ -37,34 +59,55 @@ class DurableAIClient(AIClient):
             prior = {**ZERO, **row.statistics.get(KEY, {})}
             reserve = {
                 **ZERO,
-                "requests": 2,
+                "requests": 1,
                 "input_tokens": 8000,
-                "tool_calls": max(0, settings.pipeline_ai_max_tools - prior["tool_calls"])
-                if path == "agent/step"
-                else 0,
+                "tool_calls": (
+                    max(0, settings.pipeline_ai_max_tools - prior["tool_calls"])
+                    if path == "agent/step"
+                    else 1
+                    if path == "research/search"
+                    else 0
+                ),
             }
             reserved = reserve_usage(
-                prior, reserve,
+                prior,
+                reserve,
                 max_tokens=settings.pipeline_ai_max_tokens,
                 max_requests=settings.pipeline_ai_max_requests,
                 max_tools=settings.pipeline_ai_max_tools,
             )
-            row.statistics = {**row.statistics, KEY: reserved}
+            row.statistics = {
+                **account(row.statistics, estimate=reserve),
+                KEY: reserved,
+            }
         self.used = prior
         try:
             data = await super().request(path, payload)
-        except RateLimitError as exc:
-            # A local rejection happened before any provider request; release only that reservation.
-            if getattr(exc, "local", False):
-                async with self.attempt.transaction() as session:
-                    row = await session.get(Run, self.attempt.run.id)
-                    if row.statistics.get(KEY) == reserved:
-                        row.statistics = {**row.statistics, KEY: prior}
+        except (RateLimitError, TemporaryError, PermanentError) as exc:
+            code = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
+            preflight = getattr(exc, "local", False) or code in {
+                "CONTEXT_TOO_LARGE",
+                "CONTEXT_BUDGET_EXCEEDED",
+                "RUN_BUDGET_EXHAUSTED",
+                "LIVE_SEARCH_DENIED",
+                "INVALID_REQUEST",
+            }
+            async with self.attempt.transaction() as session:
+                row = await session.get(Run, self.attempt.run.id)
+                if row.statistics.get(KEY) != reserved:
+                    raise PermanentError("AI reservation was replaced") from exc
+                row.statistics = {
+                    **account(row.statistics, failure=code, preflight=preflight),
+                    KEY: prior if preflight else reserved,
+                }
             raise
         actual = self.used.copy()
         async with self.attempt.transaction() as session:
             row = await session.get(Run, self.attempt.run.id)
             if row.statistics.get(KEY) != reserved:
                 raise PermanentError("AI reservation was replaced")
-            row.statistics = {**row.statistics, KEY: actual}
+            row.statistics = {
+                **account(row.statistics, usage=data["usage"]),
+                KEY: actual,
+            }
         return data

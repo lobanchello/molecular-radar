@@ -1,6 +1,5 @@
 from uuid import NAMESPACE_URL, uuid5
 
-from radar.core.exceptions.auth import ForbiddenError
 from radar.core.exceptions.base import NotFoundError
 from radar.core.exceptions.reviews import (
     DuplicateResolutionConflictError,
@@ -22,7 +21,7 @@ from ._common import (
     require,
     require_valid,
 )
-from .access import AccessService
+from .access import AccessService, hide_resource
 
 
 class ReviewService:
@@ -71,7 +70,7 @@ class ReviewService:
     async def get_by_id(self, review_id, *, current_user: CurrentUser):
         row = require(await self.reviews.get_by_id(review_id), NotFoundError)
         if row.dossier_id is None:
-            raise ForbiddenError()
+            hide_resource(current_user, "review", "unscoped")
         await AccessService(self.session).require_dossier_read(
             row.dossier_id, current_user
         )
@@ -115,7 +114,7 @@ class ReviewService:
                 await AccessService(self.session).require_dossier_read(
                     row.dossier_id, current_user
                 )
-            except ForbiddenError:
+            except NotFoundError:
                 continue
             visible.append(ReviewEntry.model_validate(row))
         return visible

@@ -134,6 +134,21 @@ function fill(scenario?: Scenario) {
       denominator: item.denominator ?? '', range: typeof item.range === 'string' ? item.range : toJson(item.range),
     })
   }
+  const criteria = dossier.value?.content.target_cohort?.criteria
+  if (!input && criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
+    const { population, population_min, population_max, source_record_id, assumption, assessment_date, responsible } = (criteria as Record<string, unknown>)
+    if (typeof population === 'number' && typeof population_min === 'number' && typeof population_max === 'number') {
+      values.population = String(population)
+      Object.assign(evidence.population, {
+        source_record_id: typeof source_record_id === 'string' ? source_record_id : '',
+        assumption: typeof assumption === 'string' ? assumption : '',
+        date: typeof assessment_date === 'string' ? assessment_date : '',
+        responsible: typeof responsible === 'string' ? responsible : '',
+        unit: 'чел.',
+        range: JSON.stringify([population_min, population_max]),
+      })
+    }
+  }
   error.value = ''
   issues.value = []
   draftChanged.value = false
@@ -185,8 +200,8 @@ async function load() {
     const result = await api<Dossier>(`/dossiers/${current}`)
     if (current !== dossierId.value) return
     dossier.value = result
-    void api<Page<Schema<'SourceRecordSummary'>>>('/source-records', {
-      query: { run_id: result.content.run_id, limit: 100 },
+    void api<Page<Schema<'SourceRecordSummary'>>>(`/snapshots/${result.snapshot_id}/records`, {
+      query: { limit: 100 },
     }).then(
       result => { if (dossierId.value === current) sourceRecords.value = result.items },
       () => undefined,

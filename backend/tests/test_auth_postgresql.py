@@ -8,15 +8,20 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from radar.api.exception_handlers import register_exception_handlers
+from radar.api.router import api_router
 from radar.core.exceptions.auth import (
     AuthenticationError,
     ForbiddenError,
     UsernameConflictError,
 )
+from radar.core.exceptions.base import NotFoundError
 from radar.core.security.principal import CurrentUser
 from radar.core.security.tokens import TokenCodec
 from radar.db.models import (
@@ -30,8 +35,10 @@ from radar.db.models import (
     SourceRecord,
     User,
 )
+from radar.dependencies import get_current_user, get_session
 from radar.repositories.users import UserRepository
 from radar.schemas.auth import UserRegister
+from radar.schemas.dossiers import TargetCohortCreate
 from radar.schemas.exports import ExportRequest
 from radar.schemas.users import UserPatch
 from radar.services.access import AccessService
@@ -57,7 +64,7 @@ def run(coro):
 def url():
     value = os.getenv("RADAR_CLINICAL_TEST_DATABASE_URL")
     if not value:
-        pytest.skip("Configure a separate PostgreSQL database migrated to 0003.")
+        pytest.skip("Configure a separate PostgreSQL database migrated to head.")
     if not value.startswith(("postgresql://", "postgresql+psycopg://")):
         pytest.fail("A separate PostgreSQL/psycopg test database is required.")
     return value.replace("postgresql://", "postgresql+psycopg://", 1)
@@ -279,23 +286,38 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
                 candidate_id=candidate.id,
                 disease_id=disease.id,
                 snapshot_id=snap.id,
-                content={"run_id": str(report.id)},
+                content={
+                    "run_id": str(report.id),
+                    "limitations": [],
+                    **dict.fromkeys(
+                        (
+                            "passport",
+                            "target_cohort",
+                            "clinical_evidence",
+                            "comparability",
+                            "russian_alternatives",
+                            "patent_assessment",
+                            "technology",
+                            "world_context",
+                        )
+                    ),
+                },
             )
             db.add(dossier)
             await db.flush()
             access = AccessService(db)
             for user in (viewer, outsider, admin):
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await access.require_run_read(report.id, user)
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await access.grant(report.id, user.username, user)
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await access.revoke(report.id, user.id, user)
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await SourceService(db).get_record(record.id, current_user=user)
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await DossierService(db).get_by_id(dossier.id, current_user=user)
-                with pytest.raises(ForbiddenError):
+                with pytest.raises(NotFoundError):
                     await ExportService(db).export(
                         ExportRequest(
                             resource_type="run",
@@ -304,6 +326,26 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
                         ),
                         current_user=user,
                     )
+            app = FastAPI()
+            register_exception_handlers(app)
+            app.include_router(api_router, prefix="/api/v1")
+            app.dependency_overrides[get_current_user] = lambda: viewer
+            app.dependency_overrides[get_session] = lambda: db
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                for resource, resource_id in (
+                    ("runs", report.id),
+                    ("dossiers", dossier.id),
+                    ("snapshots", snap.id),
+                    ("source-records", record.id),
+                ):
+                    hidden = await client.get(f"/api/v1/{resource}/{resource_id}")
+                    missing = await client.get(f"/api/v1/{resource}/{uuid4()}")
+                    assert hidden.status_code == missing.status_code == 404
+                    assert hidden.json() == missing.json()
+                admin_route = await client.get("/api/v1/users")
+                assert admin_route.status_code == 404
             assert (
                 await RunService(db).list(disease_id=disease.id, current_user=owner)
             ).total == 1
@@ -345,13 +387,162 @@ def test_acl_owner_sharing_lists_and_nested_resources(url):
                 await access.grant(report.id, outsider.username, viewer)
             with pytest.raises(ForbiddenError):
                 await access.revoke(report.id, viewer.id, viewer)
+            cohort_input = TargetCohortCreate(
+                reason="Проверка формирования когорты",
+                expected_cohort_id=None,
+                name="Российская тестовая когорта",
+                assessment_date=today,
+                source_record_id=record.id,
+                population=100,
+                population_min=80,
+                population_max=130,
+            )
+            with pytest.raises(ForbiddenError):
+                await DossierService(db).create_target_cohort(
+                    dossier.id, cohort_input, current_user=viewer
+                )
+            updated = await DossierService(db).create_target_cohort(
+                dossier.id, cohort_input, current_user=owner
+            )
+            assert updated.cohort_id is not None
+            assert updated.snapshot_id == snap.id
+            assert updated.content.target_cohort["criteria"]["population"] == 100
             did, rid = disease.id, report.id
             await access.revoke(rid, viewer.id, owner)
             visible = await RunService(db).list(disease_id=did, current_user=viewer)
-            with pytest.raises(ForbiddenError):
+            with pytest.raises(NotFoundError):
                 await access.require_run_read(rid, viewer)
+            with pytest.raises(NotFoundError):
+                await ExportService(db).export(
+                    ExportRequest(resource_type="run", resource_id=rid, format="json"),
+                    current_user=viewer,
+                )
             assert visible.total == 0
             await db.rollback()
         await engine.dispose()
+
+    run(work())
+
+
+def test_private_disease_profiles_visibility_version_and_publication(url):
+    from radar.core.exceptions.diseases import (
+        DiseaseAlreadyExistsError,
+        DiseaseNotFoundError,
+    )
+    from radar.schemas.diseases import (
+        DiseaseCreate,
+        DiseasePrepare,
+        DiseasePublish,
+        DiseaseUpdate,
+    )
+    from radar.schemas.runs import RunCreate
+    from radar.services.disease_planner import DiseasePlanner
+    from radar.services.diseases import DiseaseService
+
+    async def work():
+        engine = create_async_engine(url, hide_parameters=True)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as db, db.begin():
+                principals = []
+                for role in ("researcher", "researcher", "viewer", "admin"):
+                    account = User(
+                        id=uuid4(),
+                        username="profile_" + uuid4().hex,
+                        password_hash="fixture-only",
+                        role=role,
+                    )
+                    db.add(account)
+                    principals.append(
+                        CurrentUser(account.id, account.username, role, uuid4())
+                    )
+                await db.flush()
+                owner, outsider, viewer, admin = principals
+                disease_service = DiseaseService(db)
+                unique = "Fixture condition " + uuid4().hex
+                payload = DiseaseCreate(
+                    name="Тестовый профиль",
+                    name_en=unique,
+                    aliases=[{"name": unique + " alias", "language": "en"}],
+                )
+                profile = await disease_service.create(payload, current_user=owner)
+                assert profile.visibility == "private"
+                assert (
+                    await disease_service.list(q=unique, current_user=owner)
+                ).total == 1
+                assert (
+                    await disease_service.list(q=unique, current_user=outsider)
+                ).total == 0
+                for user in (outsider, viewer, admin):
+                    with pytest.raises(DiseaseNotFoundError):
+                        await disease_service.get_by_id(profile.id, current_user=user)
+                with pytest.raises(ForbiddenError):
+                    await disease_service.create(payload, current_user=viewer)
+                similar = payload.model_copy(
+                    update={"name_en": unique.upper().replace(" ", "   ")}
+                )
+                with pytest.raises(DiseaseAlreadyExistsError):
+                    await disease_service.create(similar, current_user=owner)
+
+                prepared = await DiseasePlanner(db, disease_service).prepare(
+                    DiseasePrepare(query=unique + " alias", language="en"), owner
+                )
+                assert prepared.status == "existing"
+                assert [match.id for match in prepared.matches] == [profile.id]
+
+                source = Source(
+                    id=uuid4(),
+                    name=unique,
+                    base_url="https://example.test",
+                    kind="registry",
+                    access_method="import",
+                )
+                db.add(source)
+                await db.flush()
+                today = datetime.now(UTC).date()
+                run_create = RunCreate(
+                    disease_id=profile.id,
+                    period_start=today,
+                    period_end=today,
+                    as_of=today,
+                    source_ids=[source.id],
+                    countries=["US"],
+                    event_kinds=["protocol_published"],
+                )
+                with pytest.raises(DiseaseNotFoundError):
+                    await RunService(db).create(run_create, current_user=outsider)
+                accepted = await RunService(db).create(run_create, current_user=owner)
+                updated = await disease_service.update(
+                    profile.id,
+                    DiseaseUpdate(
+                        name="Уточнённый профиль", expected_version=profile.version
+                    ),
+                    current_user=owner,
+                )
+                assert updated.version == profile.version + 1
+                saved_run = await RunService(db).get_by_id(
+                    accepted.id, current_user=owner
+                )
+                assert (
+                    saved_run.parameters["disease_dictionary"]["name"] == profile.name
+                )
+                with pytest.raises(NotFoundError):
+                    await disease_service.publish(
+                        profile.id,
+                        DiseasePublish(expected_version=updated.version),
+                        current_user=owner,
+                    )
+                published = await disease_service.publish(
+                    profile.id,
+                    DiseasePublish(expected_version=updated.version),
+                    current_user=admin,
+                )
+                assert published.visibility == "shared"
+                assert (
+                    await disease_service.get_by_id(profile.id, current_user=outsider)
+                ).id == profile.id
+                await db.rollback()
+        finally:
+            await engine.dispose()
 
     run(work())

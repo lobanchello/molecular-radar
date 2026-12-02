@@ -1,5 +1,7 @@
 """Object authorization; no administrator bypass of private reports."""
 
+import logging
+
 from sqlalchemy import select
 
 from radar.core.exceptions.auth import ForbiddenError
@@ -22,10 +24,19 @@ from radar.schemas.permissions import PermissionRead
 
 from ._common import operation
 
+logger = logging.getLogger(__name__)
+
+
+def hide_resource(user: CurrentUser, resource: str, reason: str):
+    logger.info(
+        "access_denied user_id=%s resource=%s reason=%s", user.id, resource, reason
+    )
+    raise NotFoundError()
+
 
 def require_admin(user: CurrentUser):
     if user.role != "admin":
-        raise ForbiddenError()
+        hide_resource(user, "admin_route", "role")
 
 
 def require_researcher(user: CurrentUser):
@@ -48,20 +59,22 @@ class AccessService:
             run.owner_id != user.id
             and await self.session.get(RunPermission, (run_id, user.id)) is None
         ):
-            raise ForbiddenError()
+            hide_resource(user, "run", "not_shared")
         return run
 
     async def require_run_owner(self, run_id, user: CurrentUser):
-        run = await self.session.get(Run, run_id)
-        if run is None:
-            raise NotFoundError()
+        run = await self.require_run_read(run_id, user)
         if run.owner_id != user.id:
+            logger.info(
+                "access_denied user_id=%s resource=run reason=read_only", user.id
+            )
             raise ForbiddenError()
         return run
 
     async def require_run_write(self, run_id, user: CurrentUser):
+        run = await self.require_run_owner(run_id, user)
         require_researcher(user)
-        return await self.require_run_owner(run_id, user)
+        return run
 
     async def require_dossier_read(self, dossier_id, user: CurrentUser):
         dossier = await self.session.get(Dossier, dossier_id)
@@ -110,7 +123,7 @@ class AccessService:
             Snapshot.id.in_(readable_snapshot_ids(user.id, owned=owned)),
         )
         if await self.session.scalar(stmt) is None:
-            raise ForbiddenError()
+            hide_resource(user, "snapshot", "not_in_scope")
 
     async def require_record_read(self, record_id, user: CurrentUser):
         if await self.session.get(SourceRecord, record_id) is None:
@@ -124,7 +137,7 @@ class AccessService:
             )
             is None
         ):
-            raise ForbiddenError()
+            hide_resource(user, "source_record", "not_in_scope")
 
     async def require_export(self, payload, user: CurrentUser):
         if payload.resource_type == "run":

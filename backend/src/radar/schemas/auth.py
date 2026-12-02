@@ -2,8 +2,19 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
+from radar.core.security.usernames import (
+    USERNAME_MAX_LENGTH,
+    USERNAME_MIN_LENGTH,
+    USERNAME_PATTERN,
+)
+
 Username = Annotated[
-    str, Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    str,
+    Field(
+        min_length=USERNAME_MIN_LENGTH,
+        max_length=USERNAME_MAX_LENGTH,
+        pattern=USERNAME_PATTERN,
+    ),
 ]
 Password = Annotated[SecretStr, Field(min_length=12, max_length=128)]
 

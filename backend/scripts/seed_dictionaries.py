@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from radar.db.models import Disease, Source
 from radar.db.session import async_session_maker, engine
+from radar.repositories.diseases import DiseaseRepository
 from radar.schemas.diseases import DiseaseCreate
 
 ROOT = Path(__file__).resolve().parents[1] / "data" / "dictionaries"
@@ -24,6 +25,7 @@ async def seed(apply):
     parsed = [DiseaseCreate.model_validate(item) for item in diseases]
     try:
         async with async_session_maker() as session, session.begin():
+            disease_repository = DiseaseRepository(session)
             for source in sources:
                 existing = await session.scalar(
                     select(Source.id).where(Source.name == source["name"])
@@ -37,21 +39,19 @@ async def seed(apply):
                     )
                     existing = await session.scalar(stmt)
                 print(f"source {source['name']}: {existing or 'would insert'}")
+            if apply:
+                await disease_repository.lock_catalog()
             for disease in parsed:
-                existing = await session.scalar(
-                    select(Disease.id).where(
-                        Disease.name_en == disease.name_en,
-                        Disease.subtype == disease.subtype,
-                    )
+                row = await disease_repository.get_by_name_and_subtype(
+                    disease.name_en, disease.subtype
                 )
+                existing = row.id if row is not None else None
                 if existing is None and apply:
                     data = disease.model_dump(mode="json", exclude={"checked_at"})
                     stmt = (
                         insert(Disease)
                         .values(**data)
-                        .on_conflict_do_nothing(
-                            index_elements=[Disease.name_en, Disease.subtype]
-                        )
+                        .on_conflict_do_nothing()
                         .returning(Disease.id)
                     )
                     existing = await session.scalar(stmt)

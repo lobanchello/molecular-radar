@@ -1,3 +1,6 @@
+from decimal import Decimal, InvalidOperation
+from unicodedata import normalize
+
 from radar.core.exceptions.claims import EvidenceNotInSnapshotError
 from radar.core.exceptions.dossiers import DossierNotFoundError
 from radar.core.exceptions.market import (
@@ -18,9 +21,40 @@ from radar.schemas.market import (
     ScenarioRead,
 )
 
-from ._common import operation, page, require
+from ._common import operation, page, require, utcnow
 from .access import AccessService
 from .reviews import ReviewService
+
+
+def comparable_dose_unit(unit):
+    value = normalize("NFKC", unit).casefold().strip()
+    return {
+        "мг": "mg",
+        "г": "g",
+        "мкг": "μg",
+        "mcg": "μg",
+        "мл": "ml",
+        "л": "l",
+        "ме": "iu",
+    }.get(value, value)
+
+
+def parameter_range(key, evidence, value):
+    bounds = evidence.range
+    if not isinstance(bounds, dict) or not ({"min", "max"} & bounds.keys()):
+        return  # Free-text ranges remain valid evidence annotations.
+    if not isinstance(value, (int, Decimal)):
+        return  # A textual or monthly parameter has no scalar numerical range.
+    try:
+        lower, upper = Decimal(str(bounds["min"])), Decimal(str(bounds["max"]))
+        if not lower.is_finite() or not upper.is_finite() or lower > upper:
+            raise ValueError
+    except (KeyError, InvalidOperation, ValueError) as exc:
+        raise InvalidMarketInputsError(f"Invalid evidence range for {key}.") from exc
+    if not lower <= value <= upper:
+        raise InvalidMarketInputsError(
+            f"Value lies outside the evidence range for {key}."
+        )
 
 
 class MarketService:
@@ -50,6 +84,18 @@ class MarketService:
         for key, e in inputs.parameter_evidence.items():
             if key.endswith("_share") and not e.denominator:
                 raise InvalidMarketInputsError("Shares require a denominator.")
+            if e.date > utcnow().date():
+                raise InvalidMarketInputsError(
+                    "Evidence assessment date cannot be in the future."
+                )
+            if key in {"daily_dose", "package_amount"}:
+                unit = e.unit.split("/", 1)[0]
+                if comparable_dose_unit(unit) != comparable_dose_unit(inputs.dose_unit):
+                    raise InvalidMarketInputsError(
+                        f"Evidence units and dose unit differ for {key}."
+                    )
+            if key in required:
+                parameter_range(key, e, getattr(inputs, key))
             if e.source_record_id and not await self.snapshots.contains_record(
                 dossier.snapshot_id, e.source_record_id
             ):

@@ -79,10 +79,16 @@ class Engine:
             "Search only the listed domains. Return up to six direct HTTPS URLs, "
             "one per line, no commentary. Never invent a URL. "
             "Search results are leads, not verified evidence. "
-            + json.dumps({"domains": req.domains, "task": req.task,
-                          "disease": req.context.disease,
-                          "period_start": str(req.context.period_start),
-                          "period_end": str(req.context.period_end)}, ensure_ascii=False)
+            + json.dumps(
+                {
+                    "domains": req.domains,
+                    "task": req.task,
+                    "disease": req.context.disease,
+                    "period_start": str(req.context.period_start),
+                    "period_end": str(req.context.period_end),
+                },
+                ensure_ascii=False,
+            )
         )
         estimate = max(6000, self.budget.estimate(prompt))
         self.budget.check_run(req.used, estimate)
@@ -97,9 +103,16 @@ class Engine:
             except Exception:
                 CALLS.labels(model, "error").inc()
                 raise
-        return self.reply(model, usage, status="completed" if urls else "partial",
-                          result={"urls": urls},
-                          limitations=[] if urls else ["NO_SEARCH_LEADS"])
+        limitations = [] if urls else ["NO_SEARCH_LEADS"]
+        if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
+            limitations.append("RUN_BUDGET_EXHAUSTED")
+        return self.reply(
+            model,
+            usage,
+            status="partial" if limitations else "completed",
+            result={"urls": urls},
+            limitations=limitations,
+        )
 
     async def structured(self, op, req):
         model = (
