@@ -87,7 +87,7 @@ def dynamic_url(url):
         host = (p.hostname or "").encode("idna").decode("ascii").lower()
         if (
             p.scheme != "https" or p.username or p.password or p.port not in (None, 443)
-            or any(host == d or host.endswith("." + d) for d in ("patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com"))
+            or any(host == d or host.endswith("." + d) for d in ("patentscope.wipo.int", "espacenet.com", "trialsearch.who.int", "facebook.com", "scribd.com", "withpower.com", "trial.medpath.com"))
             or not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host)
             or host.endswith((".local", ".internal", ".localhost", ".test", ".invalid", ".example", ".onion"))
             or len(host) > 253
@@ -105,17 +105,31 @@ def dynamic_url(url):
         return None
 
 
+def catalog_domain(host):
+    return host.lower().removeprefix("www.")
+
+
+def disabled_host(pairs, host):
+    normalized = catalog_domain(host)
+    return any(not pair[2] and (
+        normalized in {catalog_domain(h) for h in HOSTS.get(key, ())}
+        or (key.startswith("web:") and catalog_domain(key[4:]) == normalized)
+    ) for key, pair in pairs.items())
+
+
 async def register_source(attempt, pairs, host):
-    """Catalog successful public fetches; unknown publishers remain unclassified."""
-    known = next((key for key, hosts in HOSTS.items() if host in hosts), None)
-    # Keep the actual domain as catalog name; unknown resources are never promoted to official.
-    name = "web:" + host
+    """Catalog attempted fetches, retaining unknown publishers as unclassified."""
+    normalized = catalog_domain(host)
+    known = next((key for key, hosts in HOSTS.items() if normalized in {catalog_domain(h) for h in hosts}), None)
+    name = "web:" + normalized
     async with attempt.transaction() as session:
-        candidates = [name] + ([known] if known else [])
+        candidates = [name, "web:www." + normalized] + ([known] if known else [])
         existing = (await session.scalars(select(Source).where(Source.name.in_(candidates)))).all()
         if any(not source.enabled for source in existing):
             return None
         source = next((item for item in existing if item.name == known), None)
+        source = source or next((item for item in existing if item.name == name), None)
+        source = source or next((item for item in existing if item.name == "web:www." + normalized), None)
         if source is None:
             country = "RU" if host.endswith((".ru", ".su", ".xn--p1ai")) else "JP" if host.endswith(".jp") else "CN" if host.endswith(".cn") else None
             await session.execute(insert(Source).values(
@@ -127,7 +141,7 @@ async def register_source(attempt, pairs, host):
             return None
         now = datetime.now(UTC)
         await session.execute(insert(SourceRun).values(
-            run_id=attempt.run.id, source_id=source.id, method=source.access_method,
+            run_id=attempt.run.id, source_id=source.id, method="web",
             status="partial", started_at=now, finished_at=now,
             records_count=0, error="SOURCE_COVERAGE_INCOMPLETE",
             details={"queries": [], "collection_mode": "dynamic_web"},
@@ -138,6 +152,39 @@ async def register_source(attempt, pairs, host):
         key = source.name
         pairs[key] = (sr.id, source.id, True, source.access_method)
         return key
+
+
+async def record_failed_fetch(attempt, pairs, collected, host, key, reason, *, method="web"):
+    if disabled_host(pairs, host):
+        return
+    if key is None or key not in pairs:
+        key = await register_source(attempt, pairs, host)
+    if not key:
+        return
+    srid, sid, _, _ = pairs[key]
+    coverage = next((x for x in collected.coverage if x["source_id"] == str(sid)), None)
+    if coverage is None:
+        coverage = {"source_id": str(sid), "adapter_key": key, "method": method,
+                    "raw_record_count": 0, "eligible_record_count": 0, "queries": []}
+        collected.coverage.append(coverage)
+    failures = dict(coverage.get("retrieval_failures", {}))
+    failures[reason] = failures.get(reason, 0) + 1
+    count = coverage.get("raw_record_count", 0)
+    coverage.update(
+        status="partial" if count else "unavailable",
+        retrieval_failures=failures,
+        warnings=list(dict.fromkeys([*coverage.get("warnings", []), "Targeted document retrieval failed: " + reason])),
+    )
+    coverage["methods_used"] = sorted(set(coverage.get("methods_used", [])) | {method, coverage.get("method", method)})
+    if not any(x.get("source_id") == str(sid) for x in collected.errors):
+        collected.errors.append({"source_id": str(sid), "code": "SOURCE_COVERAGE_INCOMPLETE",
+                                 "message": "Targeted document retrieval failed: " + reason})
+    await attempt.update_progress({"stage": "researching"}, srid, {
+        "status": coverage["status"], "method": coverage["method"],
+        "finished_at": datetime.now(UTC), "records_count": count,
+        "error": "SOURCE_COVERAGE_INCOMPLETE",
+        "details": {k: v for k, v in coverage.items() if k not in {"source_id", "status"}},
+    })
 
 
 class PageText(HTMLParser):
@@ -311,7 +358,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                 continue
             if url in collected.browser_cache or any(url in c.get("browser_urls", {}) for c in collected.coverage):
                 continue
-            if any(not pair[2] and (host in HOSTS.get(k, ()) or k == "web:" + host) for k, pair in pairs.items()):
+            if disabled_host(pairs, host):
                 continue
             pending[url] = host
         fetched = dict(zip(pending, await asyncio.gather(*(prefetch(host, url) for url, host in pending.items()))))
@@ -334,8 +381,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
             approved = approved_url(url, pairs)
             key = approved[0] if approved else None
             # Do not bypass an explicitly disabled catalog entry.
-            if any(not pair[2] and (host in HOSTS.get(k, ()) or k == "web:" + host)
-                   for k, pair in pairs.items()):
+            if disabled_host(pairs, host):
                 continue
             try:
                 if identity and registry is not None:
@@ -362,6 +408,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                     text, original_hash = item if item is not None else await read_document(http, url)
                 if len(text.strip()) < 100:
                     notes.append(f"{host}: no readable primary text")
+                    await record_failed_fetch(attempt, pairs, collected, host, key, "NoReadableText", method="api" if identity else "web")
                     collected.browser_cache[cache_key] = []
                     continue
                 if key is None:
@@ -397,6 +444,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
             ) as exc:
                 log.info("document_retrieval_failed host=%s reason=%s", host, type(exc).__name__)
                 notes.append(f"{host}: document retrieval failed")
+                await record_failed_fetch(attempt, pairs, collected, host, key, type(exc).__name__, method="api" if identity else "web")
                 collected.browser_cache[cache_key] = []
                 continue
             new_records = set(page.record_ids) - collected.all_record_ids
@@ -406,13 +454,18 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
             records.extend(str(r) for r in page.eligible_ids)
             collected.browser_cache[cache_key] = sorted(map(str, page.eligible_ids))
             if not page.eligible_ids:
+                await record_failed_fetch(attempt, pairs, collected, host, key, "NoEligibleRecord", method="api" if identity else "web")
                 continue
             coverage = next(
                 (x for x in collected.coverage if x["source_id"] == str(sid)), None
             )
+            actual_method = "api" if identity and registry is not None else "web"
             if coverage is None:
-                coverage = {"source_id": str(sid), "adapter_key": key, "method": method}
+                coverage = {"source_id": str(sid), "adapter_key": key, "method": actual_method}
                 collected.coverage.append(coverage)
+            coverage["methods_used"] = sorted(set(coverage.get("methods_used", [])) | {actual_method, coverage.get("method", actual_method)})
+            if not coverage.get("raw_record_count") or coverage.get("method") != "api":
+                coverage["method"] = actual_method
             coverage["browser_urls"] = {**coverage.get("browser_urls", {}), url: sorted(map(str, page.eligible_ids))}
             ids = set(coverage.get("browser_record_ids", []))
             ids.update(map(str, page.eligible_ids))
@@ -446,7 +499,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                 status=status,
                 browser_record_ids=sorted(ids),
                 collection_mode="browser_verified_fetch",
-                warnings=[warning],
+                warnings=list(dict.fromkeys([*coverage.get("warnings", []), warning])),
                 queries=queries,
                 raw_record_count=coverage.get("raw_record_count", 0) + len(new_records),
                 eligible_record_count=coverage.get("eligible_record_count", 0)
@@ -471,6 +524,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                 srid,
                 {
                     "status": status,
+                    "method": coverage["method"],
                     "finished_at": datetime.now(UTC),
                     "records_count": coverage["raw_record_count"],
                     "error": error,
