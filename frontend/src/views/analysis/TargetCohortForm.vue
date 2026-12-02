@@ -16,8 +16,17 @@ type CohortDraft = { name: string; study_label: string | null; source_record_id:
 const proposal = computed<CohortDraft | undefined>(() => {
   const value = props.dossier.content.russian_alternatives?.target_cohort_draft
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  if (typeof value.name !== 'string' || typeof value.eligibility_text !== 'string' || typeof value.source_record_id !== 'string') return undefined
-  return value as unknown as CohortDraft
+  const draft = value as Record<string, unknown>
+  const { name, eligibility_text, source_record_id, study_label, age_min, age_max } = draft
+  if (typeof name !== 'string' || typeof eligibility_text !== 'string' || typeof source_record_id !== 'string') return undefined
+  const ageText = (age: unknown): string | null =>
+    typeof age === 'string' ? age : typeof age === 'number' && Number.isFinite(age) ? String(age) : null
+  return {
+    name, eligibility_text, source_record_id,
+    study_label: typeof study_label === 'string' ? study_label : null,
+    age_min: ageText(age_min),
+    age_max: ageText(age_max),
+  }
 })
 function applyProposal() {
   const draft = proposal.value
