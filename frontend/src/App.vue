@@ -6,6 +6,8 @@ import { canResearch, currentUser, demoMode, isAdmin, roleNames, signOut } from 
 const route = useRoute()
 const router = useRouter()
 const leaving = ref(false)
+const mobileNavOpen = ref(false)
+watch(() => route.fullPath, () => { mobileNavOpen.value = false })
 const logoutError = ref('')
 watch(currentUser, user => {
   if (!demoMode && !user && !route.meta.public) void router.replace('/login')
@@ -51,11 +53,14 @@ const icons: Record<string, string> = {
   </template>
   <div v-else class="app-shell">
     <aside class="sidebar">
+      <div class="sidebar-header">
       <RouterLink class="brand" to="/">
         <span class="brand-symbol" aria-hidden="true">◎</span>
         <span>Радар молекул<small>HippoThalamus.team</small></span>
       </RouterLink>
-      <nav aria-label="Разделы приложения">
+        <button type="button" class="mobile-nav-toggle" aria-controls="app-navigation" :aria-expanded="mobileNavOpen" @click="mobileNavOpen = !mobileNavOpen">{{ mobileNavOpen ? 'Закрыть' : 'Меню' }}</button>
+      </div>
+      <nav id="app-navigation" :class="{ 'is-open': mobileNavOpen }" aria-label="Разделы приложения">
         <RouterLink v-for="item in sections" :key="item.label" :to="item.to" :class="{ current: item.active }" :aria-current="item.active ? 'page' : undefined">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path :d="icons[item.icon]" /></svg>
           <span>{{ item.label }}</span>
