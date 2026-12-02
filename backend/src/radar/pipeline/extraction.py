@@ -123,6 +123,7 @@ async def extract_rows(
     deadline=float("inf"),
     request_timeout=135,
 ):
+    from radar.clients.ai import AIResponseError
     from radar.clients.ai_tools import EXTERNAL, AIToolExecutor
     from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
     from radar.pipeline.durable_ai import BudgetExhausted
@@ -153,6 +154,8 @@ async def extract_rows(
         notes.append(f"AI document limit: {len(selected)}/{len(rows)}")
     halted = False
     agent_row = None
+    failed_documents = 0
+    consecutive_failures = 0
     for index, row in enumerate(selected, 1):
         await attempt.update_progress({
             "stage": "analyzing",
@@ -175,6 +178,7 @@ async def extract_rows(
         ctx = ai_context(attempt)
         answer = None
         stop = False
+        document_failed = False
         for retry in range(3):
             try:
                 answer = await ai.analyze(
@@ -200,6 +204,19 @@ async def extract_rows(
                 await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": round(delay)})
                 await asyncio.sleep(delay)
                 await attempt.update_progress({"stage": "analyzing", "ai_wait_seconds": 0})
+            except AIResponseError as exc:
+                if exc.status != 502:
+                    notes.append(f"AI extraction unavailable: {exc}")
+                    stop = True
+                    break
+                notes.append(f"AI document failure {row.external_id}: {exc.code}")
+                if retry < 2 and len(corpus) > 1:
+                    corpus = corpus[:1]
+                    continue
+                if retry < 2 and exc.code == "MODEL_OUTPUT_INVALID":
+                    continue
+                document_failed = True
+                break
             except BudgetExhausted:
                 notes.append("AI run budget exhausted")
                 stop = True
@@ -211,8 +228,18 @@ async def extract_rows(
         if stop:
             halted = True
             break
+        if document_failed:
+            failed_documents += 1
+            consecutive_failures += 1
+            await attempt.update_progress({"stage": "analyzing", "ai_failed_documents": failed_documents})
+            if consecutive_failures >= 5:
+                notes.append("AI extraction incomplete: five consecutive document failures; circuit breaker activated")
+                halted = True
+                break
+            continue
         if answer is None:
             continue
+        consecutive_failures = 0
         outputs.append({"record_id": str(row.id), "response": answer})
         if answer.get("status") != "completed":
             notes.extend(answer.get("limitations", []) or ["AI extraction incomplete"])
