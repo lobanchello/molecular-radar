@@ -15,7 +15,8 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from radar.db.models import Source, SourceRun
+from radar.db.models import Source, SourceRecord, SourceRun
+from radar.core.exceptions.tasks import PermanentError, TemporaryError
 
 from radar.adapters.schemas import RawSourceRecord
 from radar.pipeline.collection_stage import _store
@@ -254,7 +255,18 @@ async def read_document(http, url):
     return text.replace("\x00", "")[:120000], hashlib.sha256(data).hexdigest()
 
 
-async def retrieve(attempt, pairs, collected, urls):
+def api_identity(host, url):
+    path = urlsplit(url).path
+    if host == "pubmed.ncbi.nlm.nih.gov":
+        match = re.fullmatch(r"/(\d+)/?", path)
+        return ("pubmed", match[1]) if match else None
+    if host in {"clinicaltrials.gov", "www.clinicaltrials.gov"}:
+        match = re.fullmatch(r"/(?:study|api/v2/studies)/(NCT\d{8})/?", path, re.I)
+        return ("clinicaltrials", match[1].upper()) if match else None
+    return None
+
+
+async def retrieve(attempt, pairs, collected, urls, *, registry=None):
     """Fetch public search leads with pinned TLS, no redirects and no model-authored evidence."""
     records = []
     notes = []
@@ -273,6 +285,11 @@ async def retrieve(attempt, pairs, collected, urls):
             if not parsed:
                 continue
             host, url = parsed
+            identity = api_identity(host, url)
+            cache_key = ":".join(identity) if identity else url
+            if cache_key in collected.browser_cache:
+                records.extend(collected.browser_cache[cache_key])
+                continue
             # Reuse fetched versions within this run (never query unrelated/private records).
             cached = next((c.get("browser_urls", {}).get(url) for c in collected.coverage
                            if url in c.get("browser_urls", {})), None)
@@ -286,29 +303,49 @@ async def retrieve(attempt, pairs, collected, urls):
                    for k, pair in pairs.items()):
                 continue
             try:
-                text, original_hash = await read_document(http, url)
+                if identity and registry is not None:
+                    key, external_id = identity
+                    if key not in pairs or not pairs[key][2]:
+                        continue
+                    async with attempt.transaction() as session:
+                        existing = (await session.scalars(select(SourceRecord.id).where(
+                            SourceRecord.id.in_(collected.eligible_record_ids),
+                            SourceRecord.source_id == pairs[key][1],
+                            SourceRecord.external_id == external_id,
+                        ))).all()
+                    if existing:
+                        ids = sorted(map(str, existing))
+                        collected.browser_cache[cache_key] = ids
+                        records.extend(ids)
+                        continue
+                    raw = await registry.get(key).fetch(external_id)
+                    text, original_hash = raw.content, None
+                else:
+                    text, original_hash = await read_document(http, url)
                 if len(text.strip()) < 100:
                     notes.append(f"{host}: no readable primary text")
+                    collected.browser_cache[cache_key] = []
                     continue
                 if key is None:
                     key = await register_source(attempt, pairs, host)
                 if key is None:
                     continue
                 srid, sid, _, method = pairs[key]
-                raw = RawSourceRecord(
-                    source_key=key if len(key) <= 80 else "dynamic_web",
-                    external_id="web:" + hashlib.sha256(url.encode()).hexdigest(),
-                    url=url,
-                    content=text,
-                    publisher=host,
-                    raw_payload={
-                        "collection_mode": "browser_verified_fetch",
-                        "publisher_unverified": key.startswith("web:"),
-                        "publication_date": "unknown",
-                        "original_sha256": original_hash,
-                    },
-                    date_precision={"published_at": "unknown"},
-                )
+                if original_hash is not None:
+                    raw = RawSourceRecord(
+                        source_key=key if len(key) <= 80 else "dynamic_web",
+                        external_id="web:" + hashlib.sha256(url.encode()).hexdigest(),
+                        url=url,
+                        content=text,
+                        publisher=host,
+                        raw_payload={
+                            "collection_mode": "browser_verified_fetch",
+                            "publisher_unverified": key.startswith("web:"),
+                            "publication_date": "unknown",
+                            "original_sha256": original_hash,
+                        },
+                        date_precision={"published_at": "unknown"},
+                    )
                 page = await _store(attempt, sid, (raw,))
             except (
                 httpx.HTTPError,
@@ -317,15 +354,19 @@ async def retrieve(attempt, pairs, collected, urls):
                 LookupError,
                 TimeoutError,
                 OSError,
+                PermanentError,
+                TemporaryError,
             ) as exc:
                 log.info("document_retrieval_failed host=%s reason=%s", host, type(exc).__name__)
-                notes.append(f"{host}: web document retrieval failed")
+                notes.append(f"{host}: document retrieval failed")
+                collected.browser_cache[cache_key] = []
                 continue
             new_records = set(page.record_ids) - collected.all_record_ids
             new_eligible = set(page.eligible_ids) - collected.eligible_record_ids
             collected.all_record_ids.update(page.record_ids)
             collected.eligible_record_ids.update(page.eligible_ids)
             records.extend(str(r) for r in page.eligible_ids)
+            collected.browser_cache[cache_key] = sorted(map(str, page.eligible_ids))
             if not page.eligible_ids:
                 continue
             coverage = next(
