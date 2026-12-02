@@ -115,6 +115,7 @@ class RadarPipelineExecutor:
             if previous.statistics.get("test_only") or previous_version not in {
                 "radar-release-1",
                 "radar-release-1.1",
+                "radar-release-2",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -604,16 +605,42 @@ class RadarPipelineExecutor:
                         ai_token,
                         timeout=settings.pipeline_ai_timeout,
                     ) as ai:
-                        await agent_step(
-                            self.attempt,
-                            ai,
-                            state,
-                            collected,
-                            pairs,
-                            public_rows,
-                            molecules,
-                            registry=registry,
-                        )
+                        # Keep durable checkpoints, but execute short consecutive stages
+                        # without waiting for the reconciler after every successful call.
+                        from radar.db.models import Run as ActiveRun
+
+                        batch_deadline = time.monotonic() + 15
+                        for _ in range(6):
+                            async with self.attempt.transaction() as session:
+                                active = await session.get(ActiveRun, context.id)
+                                stop_requested = active.statistics.get("control") == "stop_requested"
+                            if stop_requested:
+                                raise StageDeferred(0)
+                            try:
+                                await agent_step(
+                                    self.attempt, ai, state, collected, pairs,
+                                    public_rows, molecules, registry=registry,
+                                )
+                            except StageDeferred as exc:
+                                if exc.delay > 0:
+                                    raise
+                            if not any(j["step"] != "done" for j in state["jobs"]):
+                                break
+                            if time.monotonic() >= batch_deadline:
+                                raise StageDeferred(0)
+                            rows = await self.rows(collected.eligible_record_ids)
+                            public_rows = [
+                                r for r in rows if r.id not in annotations
+                                or annotations[r.id].get("public_for_ai") is True
+                            ]
+                        else:
+                            raise StageDeferred(0)
+                    rows = await self.rows(collected.eligible_record_ids)
+                    studies, events, unstructured = self.normalize(
+                        rows, pairs, annotations, dictionary, molecules
+                    )
+                    if state.get("discovery"):
+                        events.extend(saved_events(state, rows))
                 self.outputs = state["outputs"]
                 self.notes = list(dict.fromkeys([*self.notes, *state["notes"]]))
                 ai_state = "responses_saved" if self.outputs else "no_responses"
