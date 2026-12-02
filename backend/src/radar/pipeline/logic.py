@@ -10,7 +10,7 @@ from uuid import UUID, uuid5
 
 from radar.normalization.identifiers import canonical_text
 
-VERSION = "radar-release-1.1"
+VERSION = "radar-release-2"
 NAMESPACE = UUID("7db00e40-22e8-44b9-9ac4-1e1dc67237e5")
 COUNTRIES = {"United States": "US", "Japan": "JP", "China": "CN"}
 CLINICAL = {
