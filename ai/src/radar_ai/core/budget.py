@@ -72,7 +72,9 @@ class BudgetManager:
                     raise
                 errors.append(exc)
         if errors:
-            raise min(errors, key=lambda e: e.retry_after or 60)
+            chosen = min(errors, key=lambda e: e.retry_after or 60)
+            delay = await self.next_available_delay(models, estimate)
+            raise AIError(chosen.code, 429, delay)
         raise AIError("NO_MODEL_CONFIGURED", 422)
 
     async def next_available_delay(self, models, estimate):
