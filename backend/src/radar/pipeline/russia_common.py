@@ -68,7 +68,7 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
                 state["notes"].append("Russian disease market: no grounded numeric observations")
             shared["step"] = "alternatives"
         elif step == "alternatives":
-            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("alternatives",), limit=2)
+            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("alternatives",), limit=3)
             if corpus:
                 answer = await ai.analyze("candidate-section", context, corpus,
                     f"Candidate: {name[:120]}. Disease-level Russian standard treatment, not candidate approval. Requested sections: alternatives. Give exact cited Russian claims; do not infer availability.")

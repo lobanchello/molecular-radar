@@ -26,14 +26,14 @@ FINAL = 3
 KEYWORDS = {
     "clinical": ("endpoint", "efficacy", "results", "randomized", "placebo", "cohort", "результат", "эффективност", "有効性", "疗效"),
     "safety": ("safety", "adverse", "tolerability", "serious", "нежелательн", "безопасност", "安全性", "副作用"),
-    "regulatory": ("approval", "approved", "regulator", "application", "label", "регистрац", "показани", "承認", "批准"),
+    "regulatory": ("approval", "approved", "regulator", "application", "label", "submission_status", "submission_status_date", "indications and usage", "регистрац", "показани", "承認", "批准"),
     "patents": ("patent", "patent application", "expiry", "intellectual property", "патент", "изобретен", "特許", "专利"),
     "technology": ("manufactur", "formulation", "synthesis", "production", "производств", "синтез", "製造", "生产"),
-    "alternatives": ("standard of care", "comparator", "guideline", "treatment", "рекомендац", "терапи", "лекарствен"),
+    "alternatives": ("standard of care", "comparator", "guideline", "treatment", "dose", "replacement", "рекомендац", "терапи", "лекарствен", "назнача", "лечени", "дозиров", "препарат", "заместительн"),
     "demand": ("prevalence", "incidence", "population", "price", "procurement", "пациент", "распростран", "закупк", "цена", "заболеваем"),
     "market_economics": ("price", "procurement", "cost", "pack size", "reimbursement", "daily dose", "mg/day", "цена", "стоимост", "закупк", "упаков", "суточная доз", "руб.", "рублей", "рубл", "мг/сут"),
     "disease_economics": ("prevalence", "incidence", "epidemiolog", "patient registry", "распростран", "заболеваем", "численност", "регистр пациент", "зарегистрировано пациент", "на 100", "на 10", "закупк", "стоимост", "цена"),
-    "dose_economics": ("daily dose", "once daily", "twice daily", "mg/day", "recommended dose", "dosage", "tablet", "capsule", "pack size", "package contains", "суточная доз", "упаков", "мг/сут"),
+    "dose_economics": ("daily dose", "once daily", "twice daily", "mg/day", "recommended dose", "dosage", "tablet", "capsule", "pack size", "package contains", "how supplied", "bottles of", "суточная доз", "упаков", "мг/сут"),
 }
 
 
@@ -43,6 +43,17 @@ def host_for(row):
 
 def authority(row, sections):
     host = host_for(row)
+    if "regulatory" in sections:
+        if any(domain_matches(host, d) for d in ("fda.gov", "pmda.go.jp", "mhlw.go.jp", "nmpa.gov.cn", "cde.org.cn", "grls.rosminzdrav.ru", "dailymed.nlm.nih.gov")):
+            return 35
+        if domain_matches(host, "clinicaltrials.gov"):
+            return 0
+    if set(sections) & {"dose_economics", "market_economics"} and any(
+        domain_matches(host, d) for d in ("fda.gov", "dailymed.nlm.nih.gov", "pmda.go.jp", "grls.rosminzdrav.ru", "zakupki.gov.ru")
+    ):
+        return 24
+    if "alternatives" in sections and any(domain_matches(host, d) for d in ("cr.minzdrav.gov.ru", "endojournals.ru", "endocrincentr.ru")):
+        return 20
     if any(domain_matches(host, d) for d in (
         "clinicaltrials.gov", "fda.gov", "pmda.go.jp", "mhlw.go.jp",
         "nmpa.gov.cn", "cde.org.cn", "grls.rosminzdrav.ru", "cr.minzdrav.gov.ru",
@@ -124,6 +135,25 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             if not legal and not explicit:
                 continue
         rank = authority(row, sections)
+        # Registry protocols are not regulatory decisions. FDA application objects
+        # use terse submission_status codes rather than the word "approved".
+        payload = getattr(row, "raw_payload", None)
+        if sections == ("regulatory",) and isinstance(payload, dict) and payload.get("protocolSection"):
+            continue
+        if "regulatory" in sections and domain_matches(host_for(row), "fda.gov") and isinstance(payload, dict):
+            for key in ("submissions", "products", "openfda"):
+                obj = payload.get(key)
+                if not obj:
+                    continue
+                entries = obj if isinstance(obj, list) else [obj]
+                for item in entries[:12]:
+                    encoded = json.dumps(item, ensure_ascii=False, sort_keys=True)
+                    at = row.content.find(encoded)
+                    if at >= 0:
+                        size = min(CHUNK, len(encoded))
+                        # Prioritize the actual disposition and date over marketing metadata.
+                        weight = 42 if key == "submissions" and isinstance(item, dict) and item.get("submission_status") == "AP" else 25
+                        scored.append((rank + weight, str(row.id), at, size, row))
         if str(row.id) in attributable:
             for score, at, size in structured_outcomes(row, sections):
                 scored.append((score + rank, str(row.id), at, size, row))

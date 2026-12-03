@@ -271,3 +271,23 @@ async def test_local_limiter():
     with pytest.raises(AIError) as exc:
         await b.reserve("test", 1000)
     assert exc.value.status == 429
+
+
+def test_grounding_repairs_only_unique_exact_same_record_locator(payload):
+    from radar_ai.schemas.contracts import CandidateSection, Request
+    from radar_ai.services.evidence import filter_grounded
+    req = Request.model_validate(payload)
+    e = req.evidence[0]
+    output = CandidateSection.model_validate({"candidate_name": "TEST", "claims": [{
+        "section": "clinical", "statement": "Test claim",
+        "evidence": [{"source_record_id": str(e.source_record_id), "locator": "wrong", "quote": e.text}],
+    }]})
+    repaired, dropped = filter_grounded(output, req)
+    assert dropped == 0
+    assert repaired.claims[0].evidence[0].locator == e.locator
+    other = output.model_copy(deep=True)
+    other.claims[0].evidence[0].source_record_id = uuid4()
+    assert filter_grounded(other, req)[1] == 1
+    other = output.model_copy(deep=True)
+    other.claims[0].evidence[0].quote = "invented"
+    assert filter_grounded(other, req)[1] == 1

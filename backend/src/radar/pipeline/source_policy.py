@@ -13,7 +13,7 @@ DISCOVERY_DOMAINS = {
 }
 LANGUAGES = {"US": "en", "JP": "ja", "CN": "zh", "RU": "ru"}
 TASKS = {
-    "US": "clinical trial registry investigational drugs results regulatory decisions",
+    "US": "FDA approval prescribing information dosage package label clinical trial results",
     "JP": "治験 臨床試験 新薬 承認 PMDA",
     "CN": "临床试验 新药 注册 审批 CDE NMPA",
     "RU": "регистрация клинические рекомендации пациенты закупки цена патенты производство",
@@ -33,7 +33,7 @@ def regional_terms(dictionary, region):
 def regional_task(dictionary, region, candidate=None):
     task = TASKS[region]
     if candidate and region == "RU":
-        task = "регистрация инструкция дозировка упаковка цена закупки патент производство"
+        task = "регистрация инструкция дозировка упаковка цена закупки лекарственные препараты"
     return " ".join(v for v in (str(candidate or "")[:100], regional_terms(dictionary, region), task) if v)[:350]
 
 

@@ -29,6 +29,7 @@ from radar.pipeline.research_web import (
 from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
 from radar.pipeline.search_budget import disable_search, search_time_available
+from radar.pipeline.regulatory_documents import fda_document_urls
 
 log = logging.getLogger(__name__)
 KEY = "agent_checkpoint_v1"
@@ -329,19 +330,27 @@ def market_observations(answer, name, corpus, *, scope="candidate"):
 def section_assessment(answer, job, corpus, sections):
     value = answer.get("result")
     if not isinstance(value, dict) or canonical_text(value.get("candidate_name", "")) != canonical_text(job["name"]):
+        log.info("section_validation candidate=%s identity_mismatch=true", job["name"])
         return None
     clean = empty_assessment(job["name"])
+    dropped = defaultdict(int)
     for claim in value.get("claims", []):
         if not isinstance(claim, dict):
+            dropped["shape"] += 1
             continue
         key = claim.get("section")
-        if key not in sections or not validate_refs(claim.get("evidence"), corpus):
+        if key not in sections:
+            dropped["section"] += 1
+            continue
+        if not validate_refs(claim.get("evidence"), corpus):
+            dropped["citation"] += 1
             continue
         if not isinstance(claim.get("statement"), str) or not supports_numbers(claim):
+            dropped["numbers"] += 1
             continue
         clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
+    log.info("section_validation candidate=%s sections=%s received=%d accepted=%d rejected=%s limitations=%s", job["name"], sections, len(value.get("claims", [])), sum(len(clean[s]) for s in sections), dict(dropped), answer.get("limitations", []))
     if not any(clean[s] for s in sections):
-        log.info("section_validation candidate=%s sections=%s received=%d limitations=%s", job["name"], sections, len(value.get("claims", [])), answer.get("limitations", []))
         return None
     clean["limitations"] = list(dict.fromkeys(value.get("limitations", [])))
     return clean
@@ -457,6 +466,15 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["extra"] = sorted(set(job["extra"]) | {rid for entry in executor.journal for rid in entry["record_ids"]})
                 state["outputs"].append({"role": "researcher_tool_plan", "candidate": job["name"],
                     "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
+            from radar.core.config import settings
+            if (settings.pipeline_browser_search and attempt.run.as_of == datetime.now(UTC).date()
+                    and "fda" in pairs and pairs["fda"][2] and search_time_available(attempt.run, state)):
+                urls = fda_document_urls(rows, [job["name"], *aliases], attempt.run.as_of)
+                if urls:
+                    ids, notes = await retrieve(attempt, pairs, collected, urls, registry=registry)
+                    job["extra"] = sorted(set(job["extra"]) | set(ids))
+                    state["notes"].extend(notes)
+                    log.info("fda_primary_documents candidate=%s requested=%d retrieved=%d", job["name"], len(urls), len(ids))
             job["step"] = "rag" if job.get("baseline_first") else "research"
         elif step == "research":
             regions = job.setdefault("search_regions", ["RU", *context["countries"]])
@@ -509,10 +527,12 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
         elif step == "section":
             label, sections, russian = ANALYSIS_TASKS[job.get("section_cursor", 0)]
             corpus = job.get("packet", [])
-            if job.get("section_retry"):
+            if job.get("section_retry") and job["section_retry"] != "grounding":
                 corpus = corpus[:1]
             task = (f"Candidate: {job['name'][:120]}. Market: {'Russia only' if russian else 'international only'}. "
                     f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence." + identity_hint)
+            if job.get("section_retry") == "grounding":
+                task += " Retry: use one short exact quote per claim. Do not add any number absent from that quote."
             if "clinical" in sections:
                 hints = normalized_result_hints(job, rows, corpus, limit=max(0, 460 - len(task)))
                 if hints:
@@ -533,6 +553,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 for code in answer.get("limitations", [])
             ) and len(corpus) > 1:
                 job["section_retry"] = True
+            elif not job.get("section_retry") and (
+                (answer.get("result") or {}).get("claims")
+                or any(str(code).startswith("UNGROUNDED_ITEMS_DROPPED:") for code in answer.get("limitations", []))
+            ):
+                job["section_retry"] = "grounding"
             else:
                 state["notes"].append(f"AI {label} incomplete for {job['name']}: no grounded claims; limitations={answer.get('limitations', [])}")
                 advance_section(job, "invalid_or_insufficient")
@@ -551,8 +576,8 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             if not job.get("market_attempted"):
                 # One bounded economic extraction, no additional model call without evidence.
                 # Preserve raw observations separately; do not silently make them MarketInputs.
-                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("market_economics",), limit=2)
-                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("dose_economics",), limit=1)
+                local = lexical_shortlist(job, region_rows(rows, pairs, True), molecules, ("market_economics",), limit=1)
+                foreign = lexical_shortlist(job, region_rows(rows, pairs, False), molecules, ("dose_economics",), limit=2 if local else 3)
                 corpus = local + foreign
                 if job.get("market_retry"):
                     corpus = corpus[:2]
