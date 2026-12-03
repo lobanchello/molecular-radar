@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import mascotUrl from '../../assets/radar-mascot.png'
 import { canResearch } from '../../api/client'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -68,12 +69,15 @@ function count(key: string) {
 </script>
 
 <template>
-  <header class="page-head">
-    <div>
+  <header class="home-hero">
+    <div class="home-hero-copy">
       <h1>Радар перспективных лекарственных молекул</h1>
       <p class="muted">Клинические и регуляторные события по информационным срезам.</p>
+      <RouterLink v-if="canResearch" class="primary" to="/search">Новый запуск</RouterLink>
     </div>
-    <RouterLink v-if="canResearch" class="primary" to="/search">Новый запуск</RouterLink>
+    <div class="home-hero-mascot">
+      <img :src="mascotUrl" alt="Маскот Molecular Radar" width="1002" height="1172">
+    </div>
   </header>
 
   <section class="panel home-guide" aria-labelledby="home-guide-title">
@@ -168,6 +172,17 @@ function count(key: string) {
 </template>
 
 <style scoped>
+.home-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(140px,26%); align-items:center; gap:clamp(14px,4vw,48px); margin-bottom:18px; padding:clamp(16px,3.2vw,36px); border:1px solid var(--line); border-radius:16px; background:linear-gradient(120deg,var(--surface) 40%,var(--soft-accent)); }
+.home-hero-copy h1 { max-width:24ch; text-wrap:balance; }
+.home-hero-copy p { margin:.65rem 0 1rem; }
+.home-hero-copy a { display:inline-block; }
+.home-hero-mascot { display:grid; place-items:center; }
+.home-hero-mascot img { display:block; width:min(100%,170px); height:auto; }
+@media(max-width:560px) {
+  .home-hero { grid-template-columns:minmax(0,1fr) minmax(68px,25%); gap:10px; }
+  .home-hero-copy h1 { font-size:clamp(1.25rem,5.2vw,1.55rem); text-wrap:initial; }
+}
+
 .home-guide ol { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem 2rem; margin:0; padding-left:1.5rem; }
 .home-guide li { padding-left:.25rem; }
 .home-guide h3 { margin:0 0 .25rem; }
