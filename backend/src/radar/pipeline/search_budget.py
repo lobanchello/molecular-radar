@@ -22,8 +22,8 @@ def disable_search(state, exc):
     return True
 
 
-def search_time_available(run, state):
-    if state.get("browser_disabled_reason"):
+def search_time_available(run, state, *, ignore_web_stop=False):
+    if state.get("browser_disabled_reason") and not ignore_web_stop:
         return False
     elapsed = (datetime.now(UTC) - (getattr(run, "started_at", None) or run.created_at)).total_seconds()
     limit = min(settings.pipeline_live_budget_seconds, settings.job_retry_window_seconds)

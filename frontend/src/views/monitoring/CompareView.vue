@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, demoMode, downloadComparison } from '../../api/client'
 import {
-  countryLabel, displayDate, displayLabel, eventKinds, formatError, listAll, listSources, runPath, runStatuses, signals,
+  countryLabel, displayDate, displayTimestamp, displayLabel, eventKinds, formatError, listAll, listSources, runPath, runStatuses, signals,
   snapshotKinds, sourceStatuses, type CandidateSummary, type DiseaseOption, type RadarEvent,
   type RunSummary, type Snapshot, type SnapshotComparison,
 } from '../../api/monitoring'
@@ -36,6 +36,7 @@ const validation = computed(() => {
   return ''
 })
 const names = ref<Record<string, string>>({})
+const differentPeriods = computed(() => !!fromRun.value && !!toRun.value && (fromRun.value.period_start !== toRun.value.period_start || fromRun.value.period_end !== toRun.value.period_end))
 
 onMounted(async () => {
   const signal = request.signal
@@ -67,7 +68,7 @@ watch([fromId, toId], () => {
 
 function title(run: RunSummary) {
   const snapshot = run.snapshot_id ? snapshots.value[run.snapshot_id] : undefined
-  return [displayDate(run.as_of), diseaseNames.value[run.disease_id] || run.disease_id, runStatuses[run.status], snapshot ? snapshotKinds[snapshot.kind] : ''].filter(Boolean).join(' · ')
+  return [`#${run.id.slice(0,8)}`, diseaseNames.value[run.disease_id] || 'Исследование', `${displayDate(run.period_start)} — ${displayDate(run.period_end)}`, displayTimestamp(run.created_at), runStatuses[run.status], snapshot ? snapshotKinds[snapshot.kind] : ''].filter(Boolean).join(' · ')
 }
 function snapshotFor(run?: RunSummary) {
   return run?.snapshot_id ? snapshots.value[run.snapshot_id] : undefined
@@ -76,6 +77,19 @@ function coverageTitle(item: Record<string, unknown>) {
   const id = typeof item.source_id === 'string' ? item.source_id : ''
   return (typeof item.source_name === 'string' && item.source_name) || (id && (sourceNames.value[id] || id)) || 'Источник'
 }
+const candidateChanges = computed(() => {
+  const groups = new Map<string, { id: string; added: number; changed: number; missing: number }>()
+  const add = (event: RadarEvent, field: 'added' | 'changed' | 'missing') => {
+    const id = event.candidate_id
+    const row = groups.get(id) ?? { id, added: 0, changed: 0, missing: 0 }
+    row[field]++
+    groups.set(id, row)
+  }
+  for (const event of result.value?.added_events ?? []) add(event, 'added')
+  for (const entry of result.value?.changed_events ?? []) add(entry.after, 'changed')
+  for (const event of result.value?.removed_events ?? []) add(event, 'missing')
+  return [...groups.values()].sort((a,b) => (names.value[a.id] || a.id).localeCompare(names.value[b.id] || b.id))
+})
 const coverageRows = computed(() => (result.value?.coverage_changes ?? []).flatMap((change) => {
   const before = change.before ?? change.from
   const after = change.after ?? change.to
@@ -104,7 +118,7 @@ function coverageText(value: unknown) {
       typeof item.records_count === 'number' ? 'Записи: ' + item.records_count : '',
       typeof item.error === 'string' ? item.error : '',
     ].filter(Boolean).join(' · ')
-    return text || JSON.stringify(value)
+    return text || 'Подробности доступны в выпуске'
   }
   return String(value)
 }
@@ -188,22 +202,28 @@ function eventLabel(event: RadarEvent) {
     </div>
     <p v-if="exportError" class="notice error" role="alert">{{ exportError }}</p>
     <section class="panel">
-      <h2>Информационные срезы</h2>
+      <h2>Что изменилось</h2>
+      <p class="muted">Сравниваются записи двух сохранённых выпусков, а не новые медицинские факты сами по себе.</p>
+      <div class="summary-grid"><div><strong>{{ result.added_candidates.length }}</strong><span>Кандидаты, появившиеся в выдаче</span></div><div><strong>{{ result.added_events.length }}</strong><span>Добавленные записи событий</span></div><div><strong>{{ result.changed_events.length }}</strong><span>Изменённые записи событий</span></div><div><strong>{{ result.removed_events.length }}</strong><span>Не найдены повторно</span></div></div>
+      <p v-if="differentPeriods" class="notice">Периоды поиска различаются. Добавленные записи могут относиться к расширенному периоду, а отсутствующие — к исключённому. Сравнение не доказывает появление или отмену событий.</p>
+      <h3>Информационные срезы</h3>
       <div class="monitor-pair">
         <article v-for="item in selected" :key="item.label">
           <h3>{{ item.label }}</h3>
           <template v-if="item.run">
-            <p><RouterLink :to="runPath(item.run.id, '/results')">{{ displayDate(item.run.as_of) }}</RouterLink> · {{ runStatuses[item.run.status] }}</p>
+            <p><RouterLink :to="runPath(item.run.id, '/results')">Выпуск #{{ item.run.id.slice(0,8) }}</RouterLink> · {{ runStatuses[item.run.status] }}</p>
+            <p>Период: {{ displayDate(item.run.period_start) }} — {{ displayDate(item.run.period_end) }}</p>
+            <p class="muted">Создан {{ displayTimestamp(item.run.created_at) }} · дата среза {{ displayDate(item.run.as_of) }}</p>
             <template v-if="snapshotFor(item.run)">
               <p>{{ displayLabel(snapshotKinds, snapshotFor(item.run)?.kind) }}</p>
-              <LimitationGroups v-if="snapshotFor(item.run)?.limitations?.length" :items="snapshotFor(item.run)?.limitations ?? []" />
+              <details v-if="snapshotFor(item.run)?.limitations?.length"><summary>Ограничения источников и анализа</summary><LimitationGroups :items="snapshotFor(item.run)?.limitations ?? []" /></details>
             </template>
           </template>
         </article>
       </div>
       <h3>Ограничения сравнения</h3>
       <p v-if="!result.limitations.length" class="muted">Сервер не указал дополнительных ограничений.</p>
-      <LimitationGroups v-else :items="result.limitations" />
+      <details v-else><summary>Подробнее об ограничениях ({{ result.limitations.length }})</summary><LimitationGroups :items="result.limitations" /></details>
       <p class="notice">Отсутствие кандидата в новом выпуске само по себе не подтверждает прекращение разработки.</p>
     </section>
 
@@ -213,7 +233,7 @@ function eventLabel(event: RadarEvent) {
         <article>
           <h3>Появились · {{ result.added_candidates.length }}</h3>
           <ul v-if="result.added_candidates.length"><li v-for="item in result.added_candidates" :key="item.id"><RouterLink :to="runPath(toId, '/candidates/' + item.id)">{{ item.name }}</RouterLink></li></ul>
-          <p v-else class="muted">Новых кандидатов нет.</p>
+          <p v-else class="muted">Дополнительных кандидатов в выдаче нет.</p>
         </article>
         <article>
           <h3>Отсутствуют в новом выпуске · {{ result.removed_candidates.length }}</h3>
@@ -225,10 +245,15 @@ function eventLabel(event: RadarEvent) {
 
     <section class="panel">
       <h2>События</h2>
+      <div v-if="candidateChanges.length" class="table-wrap">
+        <table><thead><tr><th>Молекула</th><th>Добавлены записи</th><th>Изменены записи</th><th>Не найдены повторно</th></tr></thead>
+          <tbody><tr v-for="row in candidateChanges" :key="row.id"><td>{{ names[row.id] || 'Кандидат #' + row.id.slice(0,8) }}</td><td>{{ row.added }}</td><td>{{ row.changed }}</td><td>{{ row.missing }}</td></tr></tbody>
+        </table>
+      </div>
       <details open>
-        <summary>Новые · {{ result.added_events.length }}</summary>
+        <summary>Добавлены в выдачу · {{ result.added_events.length }}</summary>
         <EventTable v-if="result.added_events.length" :entries="result.added_events" :run-id="toId" :names="names" />
-        <p v-else class="muted">Новых событий нет.</p>
+        <p v-else class="muted">Дополнительных записей событий нет.</p>
       </details>
       <details open>
         <summary>Изменившиеся · {{ result.changed_events.length }}</summary>
@@ -276,6 +301,10 @@ function eventLabel(event: RadarEvent) {
 </template>
 
 <style scoped>
+.summary-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:.8rem; margin:1rem 0; }
+.summary-grid > div { border:1px solid var(--line); padding:.75rem; border-radius:8px; display:grid; gap:.3rem; }
+.summary-grid strong { font-size:1.6rem; }
+.summary-grid span { color:var(--muted); font-size:.85rem; }
 .monitor-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
 .monitor-pair > * { border-left:2px solid var(--line); padding-left:1rem; }
 @media (max-width:650px) { .monitor-pair { grid-template-columns:minmax(0,1fr); } }

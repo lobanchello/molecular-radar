@@ -9,12 +9,11 @@ const sourceTitle = (s: SourceRun) => {
 function reason(s: SourceRun) {
   const text = [...(s.details?.warnings || []), s.error || ''].join('; ')
   if (text.includes('Targeted document retrieval failed')) return `Ошибки получения документов; сохранено записей: ${s.records_count}.`
-  if (s.status === 'partial' && s.records_count > 0) {
-    return `Сохранено записей: ${s.records_count}. Покрытие источника неполное.`
-  }
   if (text.includes('No approved import') || text.includes('Manual batch')) return 'Требуется импорт подтверждённых документов'
   if (text.includes('SourceProtocolError')) return 'Ошибка ответа внешнего источника'
-  if (text.includes('budget') || text.includes('budget exhausted')) return 'Достигнут лимит сбора'
+  if (/budget/i.test(text)) return `Достигнут лимит сбора. Сохранено записей: ${s.records_count}.`
+  if (text.includes('Approval indication must be confirmed')) return 'Показание требует подтверждения официальной инструкцией.'
+  if (s.status === 'partial' && s.records_count > 0) return `Сохранено записей: ${s.records_count}. Покрытие источника неполное.`
   return s.status === 'completed' ? '—' : s.status === 'partial' ? 'Неполное покрытие' : s.status === 'unavailable' ? 'Нет доступных данных' : '—'
 }
 </script>

@@ -1,5 +1,6 @@
 """Conservative comparison of numeric facts in statements and exact quotations."""
 
+import json
 import re
 from datetime import date
 from decimal import Decimal
@@ -119,10 +120,50 @@ def numeric_facts(text):
     return facts
 
 
+def registry_numeric_facts(quote):
+    """Recognize measurement/unit pairs in a complete verbatim registry outcome."""
+    try:
+        obj = json.loads(quote)
+    except (ValueError, TypeError):
+        return set()
+    if not isinstance(obj, dict) or not isinstance(obj.get("title"), str):
+        return set()
+    unit = obj.get("unitOfMeasure")
+    if not isinstance(unit, str) or not re.fullmatch(UNIT, unit.strip(), re.I):
+        return set()
+    def entries(value):
+        return value if isinstance(value, list) else []
+
+    groups = {g["id"] for g in entries(obj.get("groups"))
+              if isinstance(g, dict) and isinstance(g.get("id"), str) and g.get("title")}
+    facts = set()
+    for klass in entries(obj.get("classes")):
+        if not isinstance(klass, dict):
+            continue
+        for category in entries(klass.get("categories")):
+            if not isinstance(category, dict):
+                continue
+            for measurement in entries(category.get("measurements")):
+                if (not isinstance(measurement, dict) or not isinstance(measurement.get("groupId"), str)
+                    or measurement["groupId"] not in groups):
+                    continue
+                value = measurement.get("value")
+                if isinstance(value, str) and re.fullmatch(NUMBER, value.strip()):
+                    facts.add(("number", number_key(value), unit_key(unit), None))
+    return facts
+
+
 def supports_numbers(claim):
-    statement = numeric_facts(claim["statement"])
+    refs = claim.get("evidence", [])
+    text = claim["statement"]
+    # Only UUIDs already present in the claim's own structured references.
+    for ref in refs:
+        rid = str(ref.get("source_record_id") or "")
+        if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", rid):
+            text = text.replace(rid, "")
+    statement = numeric_facts(text)
     evidence = set().union(
-        *(numeric_facts(ref["quote"]) for ref in claim.get("evidence", []))
+        *((numeric_facts(ref["quote"]) | registry_numeric_facts(ref["quote"])) for ref in refs)
     )
     return statement <= evidence
 

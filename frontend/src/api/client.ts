@@ -55,11 +55,20 @@ function clearSession() {
   refreshFlight = null
 }
 async function raw(path: string, init: RequestInit = {}) {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const timeout = setTimeout(abort, path.startsWith('/auth/') ? 20000 : path.startsWith('/exports') ? 120000 : 60000)
+  if (init.signal?.aborted) abort()
+  else init.signal?.addEventListener('abort', abort, { once: true })
   try {
-    return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'same-origin' })
+    return await fetch(baseUrl + path, { ...init, signal: controller.signal, cache: 'no-store', credentials: 'same-origin' })
   } catch (error) {
     if (init.signal?.aborted) throw error
+    if (controller.signal.aborted) throw new ApiError(0, 'NETWORK_ERROR', 'Сервер не ответил вовремя. Повторите попытку.')
     throw new ApiError(0, 'NETWORK_ERROR', networkError)
+  } finally {
+    clearTimeout(timeout)
+    init.signal?.removeEventListener('abort', abort)
   }
 }
 async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
@@ -109,9 +118,14 @@ async function refreshAccess() {
       const rotate = () => authResponse<TokenPair>('/auth/browser-refresh', {
         method: 'POST', headers: { 'X-Radar-Browser': '1' },
       })
-      const pair = navigator.locks
-        ? await navigator.locks.request('radar-refresh', rotate)
-        : await rotate()
+      const lockWait = new AbortController()
+      const lockTimer = setTimeout(() => lockWait.abort(), 15000)
+      const pair = await (navigator.locks
+        ? navigator.locks.request('radar-refresh', { signal: lockWait.signal }, () => {
+            clearTimeout(lockTimer)
+            return rotate()
+          })
+        : rotate()).finally(() => clearTimeout(lockTimer))
       if (epoch !== sessionEpoch) throw new ApiError(401, 'SESSION_CHANGED', messages[401])
       tokens = pair
       const user = await authResponse<UserProfile>('/auth/me', { headers: bearer(pair.access_token) })

@@ -5,6 +5,7 @@ on:
       - feat/radar-3.2-stability
       - feat/radar-3.3-final
       - feat/radar-3.5-ux
+      - feat/radar-3.6-results
   workflow_dispatch:
 permissions:
   contents: read

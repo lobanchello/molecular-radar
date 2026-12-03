@@ -3,11 +3,11 @@
 export const runStatuses = {
   pending: 'Ожидает выполнения',
   running: 'Выполняется',
-  completed: 'Завершён',
-  partial: 'Завершён частично',
+  completed: 'Поиск завершён',
+  partial: 'Поиск завершён',
   failed: 'Ошибка выполнения',
 }
-export const sourceStatuses = { ...runStatuses, partial: 'Частично', unavailable: 'Недоступен' }
+export const sourceStatuses = { ...runStatuses, completed: 'Завершён', partial: 'Частично', unavailable: 'Недоступен' }
 export const eventKinds = {
   protocol_published: 'Протокол зарегистрирован',
   recruitment_started: 'Набор начат',

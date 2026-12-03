@@ -2,6 +2,7 @@
 import asyncio
 import os
 import sys
+from copy import deepcopy
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -76,11 +77,20 @@ async def scenario(db):
                 validate_result(result)
                 again = await build_release(session,run,rows,s,e,{},[])
                 assert result == again
+                original = deepcopy(result)
+                shorter = SimpleNamespace(**vars(run))
+                shorter.period_start = date(2024, 5, 1)
+                nested = await build_release(session, shorter, rows, s, e, {}, [])
+                assert {x["id"] for x in nested["events"]} < {
+                    x["id"] for x in original["events"]
+                }
+                assert result == original
                 snapshots = SnapshotService(session)
                 snapshot = await snapshots.create(run.as_of)
                 await snapshots.add_records(snapshot.id, first.record_ids)
                 frozen = await snapshots.freeze(snapshot.id)
                 assert frozen.frozen_at is not None
+                assert await snapshots.snapshots.record_ids(snapshot.id) == set(first.record_ids)
             finally:
                 await tx.rollback()
     finally:

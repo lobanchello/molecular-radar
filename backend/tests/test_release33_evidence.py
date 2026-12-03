@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -272,3 +273,64 @@ def test_collection_deadline_keeps_already_stored_pages():
         assert result.eligible_ids == {record_id}
 
     asyncio.run(check())
+
+
+def test_joint_retrieval_reserves_published_safety_and_clinical_outcomes():
+    measures = [
+        {"type": "PRIMARY", "title": f"Primary endpoint {i}", "classes": [{"measurements": [{"value": str(i)}]}]}
+        for i in range(1, 5)
+    ]
+    adverse = {"eventGroups": [{"title": "Arm A", "seriousNumAffected": 1, "seriousNumAtRisk": 20}]}
+    payload = {
+        "protocolSection": {"identificationModule": {"briefTitle": "Example agonist trial"}},
+        "resultsSection": {
+            "outcomeMeasuresModule": {"outcomeMeasures": measures},
+            "adverseEventsModule": adverse,
+        },
+    }
+    row = SimpleNamespace(
+        id=uuid4(), url="https://clinicaltrials.gov/study/NCT00000001",
+        raw_payload=payload, content=json.dumps(payload, ensure_ascii=False, sort_keys=True),
+        fetched_at=datetime.now(UTC), published_at=None, updated_at=None,
+    )
+    job = {"name": "Example agonist", "records": [str(row.id)]}
+    fragments = lexical_shortlist(job, [row], [], ("clinical", "safety"), limit=3)
+    assert '"measurements"' in fragments[0]["text"]
+    assert '"seriousNumAffected"' in fragments[1]["text"]
+    assert len(fragments) <= 3
+    for fragment in fragments:
+        start, end = map(int, fragment["locator"].removeprefix("content[").removesuffix("]").split(":"))
+        assert row.content[start:end] == fragment["text"]
+
+
+def test_registry_json_quote_supports_exact_measurement_and_unit():
+    from radar.pipeline.numeric_evidence import registry_numeric_facts
+    payload = {"title": "Outcome", "unitOfMeasure": "mg/dL",
+               "groups": [{"id": "OG000", "title": "Treatment"}],
+               "classes": [{"categories": [{"measurements": [{"groupId": "OG000", "value": "12.5"}]}]}]}
+    quote = json.dumps(payload, sort_keys=True)
+    evidence = [{"quote": quote}]
+    assert supports_numbers({"statement": "Значение 12,5 мг/дл", "evidence": evidence})
+    assert not supports_numbers({"statement": "Значение 12,5 г/дл", "evidence": evidence})
+    assert not supports_numbers({"statement": "Значение 125 мг/дл", "evidence": evidence})
+    assert not registry_numeric_facts(quote[1:])
+    payload["classes"][0]["categories"][0]["measurements"][0]["groupId"] = "OG999"
+    assert not registry_numeric_facts(json.dumps(payload))
+
+
+def test_source_uuid_is_not_a_medical_numeric_fact():
+    rid = str(uuid4())
+    evidence = [{"source_record_id": rid, "quote": "12 mg"}]
+    assert supports_numbers({"statement": f"12 мг (источник {rid})", "evidence": evidence})
+    assert not supports_numbers({"statement": f"13 мг (источник {rid})", "evidence": evidence})
+
+
+def test_malformed_registry_quote_does_not_break_validation():
+    from radar.pipeline.numeric_evidence import registry_numeric_facts
+    for invalid in [
+        {"title": "Outcome", "unitOfMeasure": "mg", "groups": None},
+        {"title": "Outcome", "unitOfMeasure": "mg", "classes": 3},
+        {"title": "Outcome", "unitOfMeasure": "mg",
+         "classes": [{"categories": [{"measurements": [{"groupId": []}]}]}]},
+    ]:
+        assert not registry_numeric_facts(json.dumps(invalid))

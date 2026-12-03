@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { runStatuses, sourceStatuses } from '../src/api/labels'
+
+test('terminal run labels are independent of evidence coverage', () => {
+  expect(runStatuses.completed).toBe('Поиск завершён')
+  expect(runStatuses.partial).toBe(runStatuses.completed)
+  expect(sourceStatuses.completed).toBe('Завершён')
+  expect(sourceStatuses.partial).toBe('Частично')
+  expect(runStatuses.failed).toBe('Ошибка выполнения')
+})
 
 async function verifyLayout(page: Page) {
   for (const width of [360, 768, 1024, 1440, 1920]) {
@@ -40,6 +49,7 @@ test('published evidence, target cohort, forecasts, XLSX and Exact Replay', asyn
   await page.getByRole('button', {name: 'Запустить мониторинг'}).click()
   const release = page.getByRole('link', {name: 'Открыть выпуск'})
   await expect(release).toBeVisible({timeout: 30_000})
+  await expect(page.locator('.badge[role="status"]').filter({hasText: 'Поиск завершён'})).toBeVisible()
   const runUrl = page.url()
   await verifyLayout(page)
   await release.click()

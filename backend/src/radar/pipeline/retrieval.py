@@ -131,7 +131,7 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
     attributable = set(job.get("records", []))
     scored = []
-    structured_keys = set()
+    structured_keys = {"clinical": set(), "safety": set()}
     for row in rows:
         folded = row.content.casefold()
         identity = disease_match([row.content], dictionary) if dictionary else bool(candidate.search(folded))
@@ -166,9 +166,12 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
                         weight = 42 if key == "submissions" and isinstance(item, dict) and item.get("submission_status") == "AP" else 25
                         scored.append((rank + weight, str(row.id), at, size, row))
         if str(row.id) in attributable:
-            for score, at, size in structured_outcomes(row, sections):
-                scored.append((score + rank, str(row.id), at, size, row))
-                structured_keys.add((str(row.id), at, size))
+            for section in ("clinical", "safety"):
+                if section not in sections:
+                    continue
+                for score, at, size in structured_outcomes(row, (section,)):
+                    scored.append((score + rank, str(row.id), at, size, row))
+                    structured_keys[section].add((str(row.id), at, size))
         chunks = []
         for start, end in document_windows(row.content):
             fragment = row.content[start:end]
@@ -200,9 +203,15 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     # Never let a weak protocol displace an actual posted result solely for diversity.
     chosen = first + rest
     if set(sections) & {"clinical", "safety"}:
-        structured = [e for e in ranked if e[1:4] in structured_keys]
+        structured = [e for e in ranked if any(e[1:4] in keys for keys in structured_keys.values())]
+        # Reserve one published clinical result and one safety observation if both
+        # exist. Multiple primary endpoints must not crowd out adverse events.
+        reserved = [
+            entry for section in ("clinical", "safety")
+            if (entry := next((e for e in ranked if e[1:4] in structured_keys[section]), None)) is not None
+        ]
         selected = []
-        for entry in [*structured[:2], *chosen]:
+        for entry in [*reserved, *structured[:2], *chosen]:
             if entry[1:4] not in [x[1:4] for x in selected]:
                 selected.append(entry)
         chosen = selected
@@ -286,6 +295,12 @@ async def retrieve_corpus(attempt, ai, context, job, rows, molecules, sections):
         order = sorted(enumerate(fragments), key=lambda x: (
             -(1 / (10 + x[0]) + 1 / (10 + vector_rank.get(key_for(x[1]), 20))), x[0]
         ))
+        # The lexical stage reserves published outcome/safety spans first.
+        # Keep these two slots for joint analysis even after vector reranking.
+        if {"clinical", "safety"} <= set(sections):
+            order = [(i, f) for i, f in enumerate(fragments[:2])] + [
+                (i, f) for i, f in order if i >= 2
+            ]
         return [f for _, f in order[:FINAL]], "hybrid", {
             "role": "embedding", "candidate": job["name"], "sections": list(sections),
             "response": {k: v for k, v in answer.items() if k != "result"},

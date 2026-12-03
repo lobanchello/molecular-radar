@@ -136,7 +136,7 @@ def test_shorten_respects_the_byte_cap_and_falls_back_to_a_hard_cut():
 
 
 def test_system_prompt_requires_a_source_for_every_conclusion():
-    requirement = "Every conclusion must name the source_record_id of the evidence it is taken from."
+    requirement = "Every conclusion must have the source_record_id in its structured evidence reference, never in the human-readable statement."
     assert SYSTEM.count(requirement) == 1
     assert re.fullmatch(r"[0-9a-f]{16}", VERSION)
     sentences = {x.strip().lower() for x in re.split(r"(?<=[.!?])\s+", SYSTEM)}

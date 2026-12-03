@@ -31,7 +31,7 @@ from radar.pipeline.agent_workflow import (
 from radar.pipeline.benchmark import load_benchmark, release_quality, run_scope
 from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
 from radar.pipeline.collector import collect_query
-from radar.pipeline.discovery import discovery_domains, discovery_step, saved_events
+from radar.pipeline.discovery import discovery_domains, discovery_step, local_discovery_queue, saved_events
 from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
 from radar.pipeline.logic import (
@@ -50,6 +50,7 @@ from radar.pipeline.persistence import build_release
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.russia_common import shared_russia_step
 from radar.pipeline.search_planner import plan_queries
+from radar.pipeline.outcome import classify_outcome, filter_counts
 from radar.pipeline.structured_facts import candidate_facts
 from radar.repositories.source_records import SourceRecordRepository
 from radar.services.runs import RunOutput, RunService
@@ -659,6 +660,7 @@ class RadarPipelineExecutor:
                     if browser_ready:
                         state["discovery"] = {"step": "search"}
                     elif not jobs:
+                        state["discovery"] = {"step": "done", "incomplete": True}
                         state["notes"].append(
                             "No ranked candidate with eligible, attributable events"
                         )
@@ -678,7 +680,7 @@ class RadarPipelineExecutor:
                     )
                     for job in state["jobs"]:
                         finish_incomplete(job, "owner_stop" if context.statistics.get("control") == "stop_requested" else "time_budget")
-                elif discovery and discovery["step"] != "done" and browser_ready:
+                elif discovery and discovery["step"] != "done" and (browser_ready or discovery["step"] == "local_extract"):
                     async with DurableAIClient(
                         self.attempt,
                         settings.ai_service_url,
@@ -690,6 +692,19 @@ class RadarPipelineExecutor:
                         )
                 if discovery and not discovery.get("ranked") and not stopped:
                     state["jobs"] = ranked_jobs()
+                    if not state["jobs"] and not discovery.get("local_started"):
+                        pending, relevant_count = local_discovery_queue(
+                            [r for r in unstructured if str(r.id) in public_ids],
+                            dictionary, context,
+                            limit=min(6, settings.pipeline_ai_document_limit) if settings.pipeline_ai_document_limit >= 0 else 6,
+                        )
+                        discovery.update(local_started=True, local_relevant=relevant_count,
+                                         local_checked=0, local_failed=0,
+                                         local_remaining=relevant_count - len(pending))
+                        if pending:
+                            discovery.update(step="local_extract", pending=pending)
+                            await checkpoint(self.attempt, state, collected, stage="analyzing")
+                            raise StageDeferred(0)
                     discovery["ranked"] = True
                     if not state["jobs"]:
                         state["notes"].append(
@@ -911,6 +926,7 @@ class RadarPipelineExecutor:
                     bool(j.get("russia")) for j in (state or {}).get("jobs", [])
                 ),
                 "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in (state or {}).get("jobs", [])},
+                "agent_validation": {j["name"]: j.get("section_validation", {}) for j in (state or {}).get("jobs", [])},
                 "market_candidates_with_observations": sum(
                     bool(result["market_observations"].get(c["name"])) or any(
                         label.get("observations") for label in result["candidate_facts"][c["id"]]["labels"]
@@ -938,27 +954,43 @@ class RadarPipelineExecutor:
                     for item in self.outputs
                 ),
             }
+            section_states = [
+                status for job in (state or {}).get("jobs", [])
+                for status in job.get("section_status", {}).values()
+            ]
+            stats["result_coverage"] = {
+                "sources": {
+                    status: sum(c.get("status") == status for c in collected.coverage)
+                    for status in ("completed", "partial", "unavailable", "failed")
+                },
+                "analysis_sections": {
+                    status: section_states.count(status)
+                    for status in sorted(set(section_states))
+                },
+                "events": len(result["events"]),
+                "candidates": len(result["candidates"]),
+                "source_failures": len(collected.errors),
+            }
             if quality is not None:
                 stats["quality"] = quality
-            incomplete = bool(
-                collected.errors
-                or saved
-                or not result["events"]
-                or any(
-                    "review" in n
-                    or "incomplete" in n
-                    or "limit" in n.lower()
-                    or "not " in n.lower()
-                    for n in self.notes
-                    if not n.startswith("Research observations")
-                )
+            outcome = classify_outcome(
+                events=len(result["events"]), candidates=len(result["candidates"]),
+                coverage=collected.coverage, errors=collected.errors, saved=saved,
+                state=state, unstructured_count=len(unstructured), ai_state=ai_state,
+                analysis_expected=agent_mode and not saved,
             )
+            stats["research_outcome"] = outcome
+            discovery_stats = (state or {}).get("discovery") or {}
+            stats["local_discovery"] = {key: discovery_stats.get(key, 0) for key in ("local_relevant", "local_checked", "local_failed", "local_remaining")}
+            if discovery_stats.get("step") == "local_extract":
+                stats["local_discovery"]["local_remaining"] += len(discovery_stats.get("pending", []))
+            stats["event_filter_counts"] = filter_counts(context, events)
             output = RunOutput(
                 snap.id,
                 result,
                 statistics=stats,
                 errors=collected.errors,
-                status="partial" if incomplete else "completed",
+                status="completed" if outcome["code"] in {"results_available", "no_matching_events"} else "partial",
             )
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output
@@ -984,14 +1016,15 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
     from radar.services._common import mixed_dump
     from radar.services.decision_rules import (
         RULES_VERSION,
-        active_evidence,
         commercial_decision,
         research_decision,
     )
     from radar.services.dossiers import DossierService
+    from radar.services.preliminary_decisions import preliminary_commercial, preliminary_research
 
     service = DossierService(session)
     snapshots = SnapshotRepository(session)
+    allowed = await snapshots.record_ids(snapshot_id)
     targets = [
         c
         for c in result["cohorts"]
@@ -1159,11 +1192,11 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             reconsider_if="; ".join((analysis or {}).get("conditions", []))
             or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
-        active_refs = [ref for ref in active_evidence(dossier)
-                       if await snapshots.contains_record(snapshot_id, ref)]
-        research = research_decision([], active_refs)
+        preliminary = preliminary_research(dossier, result, allowed)
+        research = research_decision([], [], preliminary=preliminary)
+        commercial = preliminary_commercial(commercial_decision([], research, None), research)
         assessment = DecisionAssessment(
-            research=research, commercial=commercial_decision([], research, None),
+            research=research, commercial=commercial,
             snapshot_id=snapshot_id, cohort_id=dossier.cohort_id,
             rules_version=RULES_VERSION, version=1, supersedes_id=None,
             author_type="rules", review_status="preliminary", reason="Первичная оценка по материалам выпуска.",

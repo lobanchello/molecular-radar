@@ -6,7 +6,7 @@ import { api, download, type Page } from '../../api/client'
 import { runQuality } from '../../api/extensions'
 import {
   actions, claimStatuses as evidenceStatus, countries, datePrecision, displayDate, displayLabel, eventKinds, formatError,
-  listSources, patentStatuses, phaseLabel, phases, productTypes, runPath, runStatuses, signals, snapshotKinds,
+  listSources, patentStatuses, phaseLabel, phases, productTypes, runPath, signals, snapshotKinds,
   type CandidateSummary, type Query, type RadarEvent, type RunDetail,
   type Snapshot, type SourceOption, type SourceRun,
 } from '../../api/monitoring'
@@ -14,6 +14,7 @@ import EventTable from './EventTable.vue'
 import LimitationGroups from './LimitationGroups.vue'
 import QualityPanel from './QualityPanel.vue'
 import SourceRuns from './SourceRuns.vue'
+import { researchOutcome } from '../../api/researchOutcome'
 
 const route = useRoute()
 const runId = computed(() => String(route.params.runId))
@@ -33,6 +34,7 @@ const exporting = ref(false)
 const metadataError = ref('')
 const snapshot = ref<Snapshot>()
 const run = ref<RunDetail>()
+const outcome = computed(() => researchOutcome(run.value))
 const sourceRuns = ref<SourceRun[]>([])
 const sources = ref<SourceOption[]>([])
 const candidateNames = ref<Record<string, string>>({})
@@ -144,7 +146,7 @@ async function exportRun(format: 'xlsx') {
   <header class="page-head">
     <div>
       <RouterLink :to="runPath(runId)">К состоянию запуска</RouterLink>
-      <h1>Выпуск радара</h1>
+      <h1>Выпуск радара #{{ runId.slice(0,8) }}</h1>
       <p v-if="run" class="muted">{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }} · Срез на {{ displayDate(run.as_of) }}<template v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</template></p>
     </div>
     <div class="toolbar">
@@ -152,16 +154,16 @@ async function exportRun(format: 'xlsx') {
     </div>
   </header>
   <section v-if="run" class="panel">
-    <h2>Аналитические результаты</h2>
+    <h2>{{ outcome?.empty ? 'Результаты поиска' : 'Аналитические результаты' }}</h2>
     <p>Кандидатов для углублённого анализа: {{ run.statistics.agent_candidates_total ?? '—' }}. Этапы завершены: {{ run.statistics.agent_candidates_done ?? '—' }}.</p>
     <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'">Кандидатов с проверяемыми выводами ИИ: {{ run.statistics.agent_candidates_analyzed }}. Заключения по РФ: {{ run.statistics.agent_candidates_analyzed_russia ?? '—' }}. Экономические наблюдения: {{ run.statistics.market_candidates_with_observations ?? '—' }}.</p>
-    <p v-if="run.status === 'partial'" class="muted">Завершение этапов не означает полноту доказательств.</p>
-    <RouterLink class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
+    <p v-if="outcome" class="muted">Поиск завершён. Полнота доказательств оценивается отдельно.</p>
+    <RouterLink v-if="!outcome?.empty" class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
   </section>
   <QualityPanel v-if="quality" :quality="quality" />
   <p v-if="exportFeedback" class="notice" role="alert">{{ exportFeedback }}</p>
   <p v-if="metadataError" class="notice" role="alert">Сведения о выпуске: {{ metadataError }}</p>
-  <p v-if="run?.status === 'partial'" class="notice">{{ runStatuses.partial }}. Покрытие источников ограничено.</p>
+  <div v-if="outcome" class="notice"><strong>{{ outcome.label }}</strong><p>{{ outcome.description }}</p><ul v-if="outcome.reasons.length"><li v-for="reason in outcome.reasons" :key="reason">{{ reason }}</li></ul></div>
   <details v-if="snapshot?.limitations?.length || sourceRuns.length" class="panel">
     <summary>Покрытие и ограничения среза<template v-if="snapshot?.limitations?.length"> <span class="badge">{{ snapshot.limitations.length }}</span></template></summary>
     <LimitationGroups v-if="snapshot?.limitations?.length" :items="snapshot.limitations" />

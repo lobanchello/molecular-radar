@@ -31,9 +31,8 @@ const sections = computed(() => [
   { label: 'Сравнение срезов', to: '/snapshots/compare', icon: 'compare', active: route.path.startsWith('/snapshots') },
   { label: 'Досье', to: '/dossiers', icon: 'file', active: /^\/dossiers(?:\/[^/]+)?$/.test(route.path) && !['market', 'review'].includes(String(dossierSection.value)) },
   { label: 'Экономическая модель', to: dossierId.value ? `/dossiers/${dossierId.value}/market` : '/dossiers?section=market', icon: 'chart', active: route.path.endsWith('/market') || dossierSection.value === 'market' },
-  { label: 'Экспертная проверка', to: dossierId.value ? `/dossiers/${dossierId.value}/review` : '/dossiers?section=review', icon: 'check', active: route.path.endsWith('/review') || dossierSection.value === 'review' },
   { label: 'Руководство пользователя', to: '/guide', icon: 'book', active: route.path === '/guide' },
-  { label: 'Справочники', to: '/settings/diseases', icon: 'book', active: route.path.startsWith('/settings/') },
+  { label: 'Справочники', to: '/settings/diseases', icon: 'library', active: route.path.startsWith('/settings/') },
   ...(!demoMode ? [{ label: 'Личный кабинет', to: '/account', icon: 'user', active: route.path === '/account' }] : []),
   ...(isAdmin.value ? [{ label: 'Пользователи', to: '/admin/users', icon: 'users', active: route.path === '/admin/users' }] : []),
 ].filter(item => item.to !== '/search' || canResearch.value))
@@ -42,6 +41,7 @@ const icons: Record<string, string> = {
   home:'M3 10l9-7 9 7v10H3zM9 20v-7h6v7', search:'M15.5 15.5L21 21M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
   list:'M5 6h14M5 12h14M5 18h14', compare:'M4 7h15m-4-4 4 4-4 4M20 17H5m4-4-4 4 4 4',
   file:'M5 3h9l5 5v13H5zM14 3v5h5M8 13h8M8 17h8', chart:'M4 4v16h16M8 16v-4m5 4V8m5 8v-6',
+  library:'M4 4h4v16H4zM10 4h4v16h-4zM16 5l4-1 4 15-4 1z',
   check:'M6 4h12v16H6zM9 12l2 2 4-4', book:'M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3zM12 7v14',
 }
 </script>

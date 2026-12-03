@@ -77,7 +77,8 @@ def application(number="NDA218808", ingredient="CRINECERFONT", brand="CRENESSITY
 
 
 def test_version_is_raised_and_old_releases_stay_replayable():
-    assert VERSION == "radar-release-3.4"
+    assert VERSION == "radar-release-3.6"
+    assert "radar-release-3.4" in REPLAYABLE_PIPELINE_VERSIONS
     assert {"radar-release-1", "radar-release-3.2", "radar-release-3.3", VERSION} <= REPLAYABLE_PIPELINE_VERSIONS
     # Drafts of a replayed 3.3 release keep the rule they were first written with.
     assert NEGATIVE_SIGNAL_RULE_VERSIONS == {"radar-release-3.3", VERSION}

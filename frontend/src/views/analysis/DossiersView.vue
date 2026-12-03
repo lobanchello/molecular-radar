@@ -7,7 +7,7 @@ import { api } from '../../api/client'
 import { listAll, ready as runReady, displayDate, displayTimestamp, type RunSummary, type CandidateSummary, type DiseaseOption } from '../../api/monitoring'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, dossierStatuses, fieldIssues, message, usePage, type Dossier, type DossierStatus, type Schema } from './data'
+import { dossierStatuses, fieldIssues, message, usePage, type Dossier, type DossierStatus, type Schema } from './data'
 
 const router = useRouter()
 const route = useRoute()
@@ -28,7 +28,7 @@ const names = ref<Record<string,string>>({})
 const selectionError = ref('')
 const selectionBusy = ref(false)
 const selectedRun = computed(() => runs.value.find(r => r.id === run.value))
-const runLabel = (r: RunSummary) => `${diseaseNames.value[r.disease_id] || 'Исследование'} · ${displayDate(r.as_of)} · создан ${displayTimestamp(r.created_at)}`
+const runLabel = (r: RunSummary) => `${diseaseNames.value[r.disease_id] || 'Исследование'} · ${displayDate(r.period_start)} — ${displayDate(r.period_end)} · ${displayTimestamp(r.created_at)} · #${r.id.slice(0,8)}`
 const runById = computed(() => Object.fromEntries(runs.value.map(r => [r.id,r])))
 const canWrite = useRunWrite(() => run.value.trim())
 const candidate = ref(routeValue('candidate_id'))
@@ -111,7 +111,7 @@ onMounted(async () => {
     <header class="page-head">
       <div>
         <h1>{{ heading }}</h1>
-        <p class="muted">{{ section ? 'Выберите досье, чтобы открыть раздел.' : 'Версии экспертного досье по кандидатам и информационным срезам.' }}</p>
+        <p class="muted">{{ section ? 'Выберите досье, чтобы открыть раздел.' : 'Досье каждого выпуска сохраняются отдельно. Редакция — номер изменения досье внутри одного выпуска, а не номер запуска.' }}</p>
       </div>
       <button v-if="canResearch" type="button" class="primary" @click="showCreate = !showCreate">{{ showCreate ? 'Скрыть форму' : 'Создать досье' }}</button>
     </header>
@@ -149,17 +149,17 @@ onMounted(async () => {
       <p v-else-if="!items.length" class="notice">Досье пока нет. Откройте выпуск и выберите кандидата, чтобы начать.</p>
       <div v-else class="table-wrap">
         <table>
-          <thead><tr><th>Кандидат</th><th>Версия</th><th>Статус</th><th>Срез</th><th>Создано</th><th>Проверил</th><th>Действия</th></tr></thead>
+          <thead><tr><th>Кандидат</th><th>Редакция</th><th>Статус</th><th>Выпуск и период поиска</th><th>Дата среза</th><th>Создано</th><th>Действия</th></tr></thead>
           <tbody><tr v-for="dossier in items" :key="dossier.id">
             <td :title="dossier.candidate_id"><RouterLink :to="dossierPath(dossier.id)">{{ names[dossier.id] || 'Молекула' }}</RouterLink></td>
-            <td>v{{ dossier.version }}</td><td><span class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span></td>
-            <td :title="dossier.snapshot_id">{{ displayDate(runById[dossier.run_id]?.as_of) }}</td><td>{{ dateLabel(dossier.created_at) }}</td>
-            <td>{{ dossier.reviewed_by || '—' }}</td>
+            <td>№ {{ dossier.version }}</td><td><span class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span></td>
+            <td><RouterLink :to="'/runs/' + dossier.run_id + '/results'">Выпуск #{{ dossier.run_id.slice(0,8) }}</RouterLink><small v-if="runById[dossier.run_id]">{{ displayDate(runById[dossier.run_id]?.period_start) }} — {{ displayDate(runById[dossier.run_id]?.period_end) }}</small><small v-if="runById[dossier.run_id]">{{ displayTimestamp(runById[dossier.run_id]?.created_at) }}</small></td>
+            <td :title="dossier.snapshot_id">{{ displayDate(runById[dossier.run_id]?.as_of) }}</td><td>{{ displayTimestamp(dossier.created_at) }}</td>
             <td>
               <RouterLink v-if="section" :to="dossierPath(dossier.id)">{{ section === 'market' ? 'Открыть расчёт' : 'Открыть проверку' }}</RouterLink>
               <div v-else class="dossier-actions">
                 <RouterLink :to="`/dossiers/${dossier.id}/market`">Расчёт</RouterLink>
-                <RouterLink :to="`/dossiers/${dossier.id}/review`">Проверка</RouterLink>
+                <RouterLink :to="`/dossiers/${dossier.id}/review`">Уточнить данные</RouterLink>
               </div>
               <small v-if="section === 'market' && !dossier.cohort_id" class="muted">Для нового расчёта нужна целевая когорта.</small>
             </td>

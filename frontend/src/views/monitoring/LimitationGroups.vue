@@ -3,11 +3,15 @@ import { computed } from 'vue'
 import { limitationReasons, sourceTitle } from '../../api/monitoring'
 
 const props = defineProps<{ items: string[] }>()
-const plainLimit = 5
 
 // Lines look like "<source key>: <reason>"; a known reason is the group, otherwise the prefix is.
 function parse(line: string) {
   const text = line.trim()
+  if (/MODEL_OUTPUT_INVALID/.test(text)) return { title: 'Некорректный ответ ИИ', entry: 'Ответ не прошёл проверку формата. Вывод не принят.' }
+  if (/UNGROUNDED_ITEMS_DROPPED|no grounded claims/.test(text)) return { title: 'Недостаточно подтверждённых выводов', entry: 'Часть выводов не подтверждена цитатами и исключена.' }
+  if (/no evidence/.test(text)) return { title: 'Сведения не найдены', entry: 'Не удалось получить доказательства для одного из разделов.' }
+  if (/Incidental or unresolved indication/.test(text)) return { title: 'Неуточнённое показание', entry: 'Запись исключена: связь с выбранным заболеванием не установлена.' }
+  if (/retrieved discovery document needs review/.test(text)) return { title: 'Кандидат требует уточнения', entry: 'Найденный документ не подтверждает включение кандидата.' }
   const cut = text.lastIndexOf(': ')
   if (cut > 0) {
     const reason = limitationReasons[text.slice(cut + 2).trim()]
@@ -34,24 +38,16 @@ const groups = computed(() => {
     entries: [...entries].map(([text, repeats]) => repeats > 1 ? `${text} (×${repeats})` : text),
   })).sort((a, b) => b.total - a.total)
 })
-const plain = computed(() => props.items.filter((line) => line?.trim()).map((line) => {
-  const text = line.trim()
-  const cut = text.lastIndexOf(': ')
-  const reason = cut > 0 ? limitationReasons[text.slice(cut + 2).trim()] : undefined
-  return reason ? sourceTitle(text.slice(0, cut).trim()) + ': ' + reason.toLocaleLowerCase('ru') : limitationReasons[text] ?? text
-}))
 </script>
 
 <template>
-  <ul v-if="items.length <= plainLimit">
-    <li v-for="item in plain" :key="item">{{ item }}</li>
-  </ul>
-  <div v-else class="limit-groups">
+  <div class="limit-groups">
     <p class="muted">Всего ограничений: {{ items.length }}. Сгруппированы по типу, раскройте группу, чтобы увидеть записи.</p>
     <details v-for="group in groups" :key="group.title">
       <summary>{{ group.title }} <span class="badge">{{ group.total }}</span></summary>
       <ul><li v-for="entry in group.entries" :key="entry">{{ entry }}</li></ul>
     </details>
+    <details><summary>Исходная техническая диагностика</summary><ul><li v-for="(item, i) in items" :key="i">{{ item }}</li></ul></details>
   </div>
 </template>
 
