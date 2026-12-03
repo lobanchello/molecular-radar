@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { ApiError, api, currentUser, download, type Page } from '../../api/client'
 import BarChart from './BarChart.vue'
 import FieldIssue from './FieldIssue.vue'
+import TargetCohortForm from './TargetCohortForm.vue'
 import PageNav from './PageNav.vue'
 import { dateLabel, fieldIssues, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
 
@@ -40,6 +41,7 @@ const latest = reactive<Partial<Record<Kind, Scenario>>>({})
 const selected = ref<Scenario>()
 const outcome = ref<Outcome>()
 const dossier = ref<Dossier>()
+const showCohort = ref(false)
 const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const sourceRecords = ref<Schema<'SourceRecordSummary'>[]>([])
 const loading = ref(false)
@@ -280,6 +282,7 @@ async function load() {
   loadError.value = ''
   comparisonError.value = ''
   dossier.value = undefined
+  showCohort.value = false
   sensitivityResults.value = []
   scenarioNotes.value = []
   sourceRecords.value = []
@@ -416,7 +419,11 @@ const charts = computed(() => {
     <p v-if="loading" class="notice" role="status">Загружаем сценарии…</p>
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
-      <p v-if="!dossier.cohort_id" class="notice">Для расчёта укажите российскую целевую когорту в досье.</p>
+      <div v-if="!dossier.cohort_id" class="notice">
+        <p>Для сохранения расчёта нужна российская целевая когорта. Можно подготовить её прямо здесь.</p>
+        <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">{{ showCohort ? 'Скрыть форму' : 'Подготовить целевую когорту' }}</button>
+      </div>
+      <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier" @saved="value => { dossier = value; showCohort = false; if (!draftChanged) fill(selected) }" />
       <section class="panel market-section">
         <h2>Готовность расчёта</h2>
         <p v-if="!observations.length" class="muted">В этом выпуске нет подтверждаемых числовых экономических наблюдений. Это пробел данных, не нулевая потребность.</p>

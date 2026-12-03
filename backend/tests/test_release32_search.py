@@ -53,3 +53,14 @@ def test_economics_precedes_legal_and_skips_are_explicit():
     assert job["section_status"]["global_legal"] == "not_evaluated"
     assert job["finish_reason"] == "time_budget"
     assert job["step"] == "done"
+
+
+def test_new_regional_evidence_revisits_regulatory_once():
+    from radar.pipeline.agent_workflow import finish_regional_search
+    job = {"baseline_first": True, "section_cursor": 2, "regional_records_added": True}
+    finish_regional_search(job)
+    assert job["section_cursor"] == 1
+    assert job["research_complete"]
+    advance_section(job, "grounded")
+    assert job["section_cursor"] == 2
+    assert job["step"] == "rag"

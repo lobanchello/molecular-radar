@@ -446,6 +446,19 @@ def dossier_report(wb, data):
         [28, 18, 32, 24, 75],
     )
     report_sheet(
+        wb, "Аналитические выводы",
+        ["Регион", "Раздел", "Утверждение", "Статус проверки", "Цитата", "ID источника", "URL"],
+        [
+            ("Россия" if str(c.get("field_path", "")).startswith("russian_alternatives.") else "Международный",
+             _LABELS.get(str(c["field_path"]).split(".")[2], str(c["field_path"]).split(".")[2]),
+             c.get("value"), STATUS.get(c.get("status"), "Нет сведений"), c.get("excerpt"),
+             c.get("source_record_id"), source_urls.get(str(c.get("source_record_id"))))
+            for c in _rows(data.get("claims"))
+            if str(c.get("field_path", "")).startswith(("world_context.ai_analysis.", "russian_alternatives.ai_analysis."))
+            and len(str(c["field_path"]).split(".")) >= 4
+        ], [18, 30, 75, 22, 75, 40, 65], url_column=7,
+    )
+    report_sheet(
         wb,
         "Источники",
         [

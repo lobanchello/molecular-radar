@@ -356,6 +356,14 @@ def finish_incomplete(job, reason):
     job["step"] = "done"
 
 
+def finish_regional_search(job):
+    """Revisit regulatory analysis once when regional collection added documents."""
+    job["research_complete"] = True
+    if job.get("baseline_first") and job.get("section_cursor") == 2 and job.get("regional_records_added"):
+        job["section_cursor"] = 1
+    job["step"] = "rag"
+
+
 def advance_section(job, status):
     index = job.get("section_cursor", 0)
     label, _, _ = ANALYSIS_TASKS[index]
@@ -454,8 +462,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             regions = job.setdefault("search_regions", ["RU", *context["countries"]])
             round_no = job.get("search_round", 0)
             if round_no >= len(regions) or not browser_available(attempt, state):
-                job["research_complete"] = True
-                job["step"] = "rag"
+                finish_regional_search(job)
             else:
                 region = regions[round_no]
                 dictionary = attempt.run.parameters["disease_dictionary"]
@@ -473,11 +480,14 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["step"] = "fetch" if job["urls"] else "research"
         elif step == "fetch":
             ids, notes = await retrieve(attempt, pairs, collected, job.pop("urls", []), registry=registry)
+            if set(ids) - set(job["extra"]) - set(job["records"]):
+                job["regional_records_added"] = True
             job["extra"] = sorted(set(job["extra"]) | set(ids))
             state["notes"].extend(notes)
-            job["step"] = "research" if job.get("search_round", 0) < len(job.get("search_regions", ["RU", *context["countries"]])) else "rag"
-            if job["step"] == "rag":
-                job["research_complete"] = True
+            if job.get("search_round", 0) < len(job.get("search_regions", ["RU", *context["countries"]])):
+                job["step"] = "research"
+            else:
+                finish_regional_search(job)
         elif step == "rag":
             index = job.get("section_cursor", 0)
             if index >= len(ANALYSIS_TASKS):
@@ -651,8 +661,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
         reason = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
         state["notes"].append(f"AI {step} incomplete for {job['name']}: {reason}")
         if step == "research" and disable_search(state, exc):
-            job["research_complete"] = True
-            job["step"] = "rag"
+            finish_regional_search(job)
         elif step == "decision" and disable_search(state, exc):
             job["step"] = "decision"
         elif step in {"api", "fetch"}:

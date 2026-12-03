@@ -156,3 +156,16 @@ def test_scraped_xml_control_characters_do_not_break_export():
     })
     assert "Source" in workbook["Паспорт молекулы"]["B2"].value
     assert any("\ufffd" in str(cell.value) for row in workbook["Сохранённые данные"] for cell in row)
+
+
+def test_report_preserves_russian_analyst_claims_and_source_url():
+    workbook = workbook_for("dossier", {
+        "claims": [{"field_path": "russian_alternatives.ai_analysis.demand.item_1",
+                    "value": "Test claim", "excerpt": "Test quote",
+                    "status": "unverified", "source_record_id": "record"}],
+        "evidence_records": [{"id": "record", "url": "https://example.invalid/source"}],
+    })
+    sheet = workbook["Аналитические выводы"]
+    assert sheet["A2"].value == "Россия"
+    assert sheet["C2"].value == "Test claim"
+    assert sheet["G2"].hyperlink.target == "https://example.invalid/source"
