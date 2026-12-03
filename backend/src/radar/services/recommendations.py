@@ -33,7 +33,6 @@ from .decision_rules import (
     RESEARCH_CONTEXT,
     RESEARCH_OUTCOME,
     RULES_VERSION,
-    active_evidence,
     commercial_decision,
     commercial_stale,
     research_decision,
@@ -189,29 +188,12 @@ class RecommendationService:
             and previous
             and previous.research.action == "prioritize_research"
         )
-        active_refs = active_evidence(dossier)
         claims = await self._decision_claims(dossier)
         _, frozen = await frozen_run(self.session, dossier.run_id)
-        possible_refs = {
-            str(r["id"]) for e in frozen.get("events", [])
-            for r in e.get("evidence", []) if r.get("id")
-        } | {
-            str(r["source_record_id"]) for r in frozen.get("study_results", [])
-            if r.get("source_record_id")
-        } | {
-            str(o["source_record_id"]) for s in frozen.get("studies", [])
-            for o in (s.get("design") or {}).get("status_observations", [])
-            if o.get("source_record_id")
-        }
-        from uuid import UUID
-
-        allowed = [
-            ref for ref in possible_refs
-            if await self.snapshots.contains_record(dossier.snapshot_id, UUID(ref))
-        ]
+        allowed = await self.snapshots.record_ids(dossier.snapshot_id)
         preliminary = preliminary_research(dossier, frozen, allowed)
         research = research_decision(
-            claims, active_refs, prioritize=payload.prioritize_research or keep_priority,
+            claims, [], prioritize=payload.prioritize_research or keep_priority,
             preliminary=preliminary,
         )
         commercial = preliminary_commercial(

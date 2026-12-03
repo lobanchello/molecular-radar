@@ -71,6 +71,11 @@ const form = shallowReactive({
 const rejection = reactive({ reason: '' })
 const valueField = computed(() => claimField(form.field))
 const editableValue = computed(() => valueField.value && (!editClaim.value || supportsValue(valueField.value.type, editClaim.value.value)))
+function historyField(entry: unknown) {
+  if (!entry || typeof entry !== 'object') return ''
+  const path = (entry as Record<string, unknown>).field_path
+  return typeof path === 'string' ? (claimField(path)?.label || claimSection(path)) : ''
+}
 function historySource(entry: unknown) {
   if (!entry || typeof entry !== 'object') return undefined
   const source = (entry as Record<string, unknown>).source_record_id
@@ -220,7 +225,7 @@ async function reject() {
 <template>
   <div>
     <RouterLink class="muted" :to="`/dossiers/${id}`">← Досье</RouterLink>
-    <header class="page-head"><div><h1>Экспертная проверка</h1><p class="muted">Утверждения, доказательства и история изменений</p></div></header>
+    <header class="page-head"><div><h1>Уточнение данных досье</h1><p class="muted">Необязательная проверка отдельных утверждений и история изменений. Она не блокирует предварительную оценку радара.</p></div></header>
     <p v-if="loading" class="notice" role="status">Загружаем досье…</p>
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
@@ -322,7 +327,7 @@ async function reject() {
             <button v-if="claimHistoryId" type="button" @click="showTab('journal')">Весь журнал</button></div>
           <p v-if="!historyRows.length" class="notice">Изменений пока нет.</p>
           <article v-for="entry in historyRows" :key="entry.id" class="history">
-            <div class="toolbar"><strong>{{ operations[entry.operation] }}</strong><span class="muted">{{ entry.actor }} · {{ dateLabel(entry.created_at) }}</span></div>
+            <div class="toolbar"><strong>{{ operations[entry.operation] }}<template v-if="historyField(entry.after) || historyField(entry.before)">: {{ historyField(entry.after) || historyField(entry.before) }}</template></strong><span class="muted">{{ entry.actor }} · {{ dateLabel(entry.created_at) }}</span></div>
             <p>{{ entry.reason }}</p>
             <EvidenceRecord v-if="historySource(entry.after) || historySource(entry.before)" :id="(historySource(entry.after) || historySource(entry.before))!" />
             <details><summary>До и после</summary><div class="fields">

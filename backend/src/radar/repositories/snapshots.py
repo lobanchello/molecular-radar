@@ -99,6 +99,13 @@ class SnapshotRepository(BaseRepository[Snapshot]):
             (await self.session.scalars(stmt.limit(limit).offset(offset))).all()
         ), total or 0
 
+    async def record_ids(self, snapshot_id: UUID) -> set[UUID]:
+        return set((await self.session.scalars(
+            select(SnapshotRecord.source_record_id).where(
+                SnapshotRecord.snapshot_id == snapshot_id
+            )
+        )).all())
+
     async def contains_record(self, snapshot_id: UUID, record_id: UUID) -> bool:
         return bool(
             await self.session.scalar(

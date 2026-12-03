@@ -3,6 +3,7 @@ import { useRunWrite } from '../../api/ownership'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, demoMode, download, type Page } from '../../api/client'
+import { displayDate, displayTimestamp, type RunSummary } from '../../api/monitoring'
 import { claimField } from './claimFields'
 import DossierClinical from './DossierClinical.vue'
 import EvidenceRecord from './EvidenceRecord.vue'
@@ -24,6 +25,7 @@ const blockLabels = {
   technology: 'Технологические особенности производства', world_context: 'Международный контекст',
 } as const
 const dossier = ref<Dossier>()
+const release = ref<RunSummary>()
 const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const pending = ref(false)
 const error = ref('')
@@ -71,6 +73,9 @@ async function load() {
     const result = await api<Dossier>(`/dossiers/${current}`)
     if (id.value === current) {
       dossier.value = result
+      void api<RunSummary>('/runs/' + encodeURIComponent(result.run_id)).then(value => {
+        if (id.value === current) release.value = value
+      }).catch(() => undefined)
       if (route.hash === '#dossier-recommendations') {
         await nextTick()
         document.getElementById('dossier-recommendations')?.scrollIntoView()
@@ -84,6 +89,7 @@ async function load() {
 }
 watch(id, () => {
   dossier.value = undefined
+  release.value = undefined
   editMode.value = ''
   showCohort.value = false
   downloadError.value = ''
@@ -150,7 +156,7 @@ async function exportFile(format: 'xlsx') {
   <div>
     <RouterLink class="muted" to="/dossiers">← Все досье</RouterLink>
     <header class="page-head">
-      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Редакция № {{ dossier.version }} · выпуск #{{ dossier.run_id.slice(0,8) }} · {{ dateLabel(dossier.created_at) }}</p></div>
+      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Редакция № {{ dossier.version }} · выпуск #{{ dossier.run_id.slice(0,8) }} · {{ dateLabel(dossier.created_at) }}</p><p v-if="release" class="muted">Период поиска: {{ displayDate(release.period_start) }} — {{ displayDate(release.period_end) }} · дата среза {{ displayDate(release.as_of) }} · выпуск создан {{ displayTimestamp(release.created_at) }}</p></div>
       <span v-if="dossier" class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span>
     </header>
     <p v-if="pending" class="notice" role="status">Загружаем досье…</p>

@@ -938,6 +938,23 @@ class RadarPipelineExecutor:
                     for item in self.outputs
                 ),
             }
+            section_states = [
+                status for job in (state or {}).get("jobs", [])
+                for status in job.get("section_status", {}).values()
+            ]
+            stats["result_coverage"] = {
+                "sources": {
+                    status: sum(c.get("status") == status for c in collected.coverage)
+                    for status in ("completed", "partial", "unavailable", "failed")
+                },
+                "analysis_sections": {
+                    status: section_states.count(status)
+                    for status in sorted(set(section_states))
+                },
+                "events": len(result["events"]),
+                "candidates": len(result["candidates"]),
+                "source_failures": len(collected.errors),
+            }
             if quality is not None:
                 stats["quality"] = quality
             incomplete = bool(
@@ -984,7 +1001,6 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
     from radar.services._common import mixed_dump
     from radar.services.decision_rules import (
         RULES_VERSION,
-        active_evidence,
         commercial_decision,
         research_decision,
     )
@@ -993,6 +1009,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
 
     service = DossierService(session)
     snapshots = SnapshotRepository(session)
+    allowed = await snapshots.record_ids(snapshot_id)
     targets = [
         c
         for c in result["cohorts"]
@@ -1160,26 +1177,8 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             reconsider_if="; ".join((analysis or {}).get("conditions", []))
             or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
-        active_refs = [ref for ref in active_evidence(dossier)
-                       if await snapshots.contains_record(snapshot_id, ref)]
-        # Frozen membership is checked before a record can support a decision.
-        possible_refs = {
-            str(r["id"]) for e in result.get("events", [])
-            for r in e.get("evidence", []) if r.get("id")
-        } | {
-            str(r["source_record_id"]) for r in result.get("study_results", [])
-            if r.get("source_record_id")
-        } | {
-            str(o["source_record_id"]) for s in result.get("studies", [])
-            for o in (s.get("design") or {}).get("status_observations", [])
-            if o.get("source_record_id")
-        }
-        allowed = [
-            ref for ref in possible_refs
-            if await snapshots.contains_record(snapshot_id, UUID(ref))
-        ]
         preliminary = preliminary_research(dossier, result, allowed)
-        research = research_decision([], active_refs, preliminary=preliminary)
+        research = research_decision([], [], preliminary=preliminary)
         commercial = preliminary_commercial(commercial_decision([], research, None), research)
         assessment = DecisionAssessment(
             research=research, commercial=commercial,

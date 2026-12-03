@@ -6,7 +6,7 @@ import { api, download, type Page } from '../../api/client'
 import { runQuality } from '../../api/extensions'
 import {
   actions, claimStatuses as evidenceStatus, countries, datePrecision, displayDate, displayLabel, eventKinds, formatError,
-  listSources, patentStatuses, phaseLabel, phases, productTypes, runPath, runStatuses, signals, snapshotKinds,
+  listSources, patentStatuses, phaseLabel, phases, productTypes, runPath, signals, snapshotKinds,
   type CandidateSummary, type Query, type RadarEvent, type RunDetail,
   type Snapshot, type SourceOption, type SourceRun,
 } from '../../api/monitoring'
@@ -144,7 +144,7 @@ async function exportRun(format: 'xlsx') {
   <header class="page-head">
     <div>
       <RouterLink :to="runPath(runId)">К состоянию запуска</RouterLink>
-      <h1>Выпуск радара</h1>
+      <h1>Выпуск радара #{{ runId.slice(0,8) }}</h1>
       <p v-if="run" class="muted">{{ displayDate(run.period_start) }} — {{ displayDate(run.period_end) }} · Срез на {{ displayDate(run.as_of) }}<template v-if="snapshot"> · {{ snapshotKinds[snapshot.kind] }}</template></p>
     </div>
     <div class="toolbar">
