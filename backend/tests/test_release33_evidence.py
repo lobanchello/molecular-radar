@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -272,3 +273,31 @@ def test_collection_deadline_keeps_already_stored_pages():
         assert result.eligible_ids == {record_id}
 
     asyncio.run(check())
+
+
+def test_joint_retrieval_reserves_published_safety_and_clinical_outcomes():
+    measures = [
+        {"type": "PRIMARY", "title": f"Primary endpoint {i}", "classes": [{"measurements": [{"value": str(i)}]}]}
+        for i in range(1, 5)
+    ]
+    adverse = {"eventGroups": [{"title": "Arm A", "seriousNumAffected": 1, "seriousNumAtRisk": 20}]}
+    payload = {
+        "protocolSection": {"identificationModule": {"briefTitle": "Example agonist trial"}},
+        "resultsSection": {
+            "outcomeMeasuresModule": {"outcomeMeasures": measures},
+            "adverseEventsModule": adverse,
+        },
+    }
+    row = SimpleNamespace(
+        id=uuid4(), url="https://clinicaltrials.gov/study/NCT00000001",
+        raw_payload=payload, content=json.dumps(payload, ensure_ascii=False, sort_keys=True),
+        fetched_at=datetime.now(UTC), published_at=None, updated_at=None,
+    )
+    job = {"name": "Example agonist", "records": [str(row.id)]}
+    fragments = lexical_shortlist(job, [row], [], ("clinical", "safety"), limit=3)
+    assert '"measurements"' in fragments[0]["text"]
+    assert '"seriousNumAffected"' in fragments[1]["text"]
+    assert len(fragments) <= 3
+    for fragment in fragments:
+        start, end = map(int, fragment["locator"].removeprefix("content[").removesuffix("]").split(":"))
+        assert row.content[start:end] == fragment["text"]
