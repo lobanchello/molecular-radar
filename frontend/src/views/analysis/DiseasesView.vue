@@ -176,11 +176,11 @@ onMounted(() => {
           <fieldset v-for="(item, i) in form.aliases" :key="i">
             <legend>Синоним {{ i + 1 }}</legend>
             <div class="fields">
-              <label>Название<input v-model="item.name" required></label>
-              <label>Язык<input v-model="item.language" pattern="[a-z]{2,3}" placeholder="ru" required></label>
-              <label>Тип<select v-model="item.kind"><option v-for="(label, code) in aliasKinds" :key="code" :value="code">{{ label }}</option></select></label>
-              <label>Запись источника (ID)<input v-model="item.source_record_id"></label>
-              <label>Ссылка на источник<input v-model="item.source_url" type="url"></label>
+              <label>Название<input v-model="item.name" required><FieldIssue :issues="issues" :path="['aliases', i, 'name']" /></label>
+              <label>Язык<input v-model="item.language" pattern="[a-z]{2,3}" placeholder="ru" required><FieldIssue :issues="issues" :path="['aliases', i, 'language']" /></label>
+              <label>Тип<select v-model="item.kind"><option v-for="(label, code) in aliasKinds" :key="code" :value="code">{{ label }}</option></select><FieldIssue :issues="issues" :path="['aliases', i, 'kind']" /></label>
+              <label>Запись источника (ID)<input v-model="item.source_record_id"><FieldIssue :issues="issues" :path="['aliases', i, 'source_record_id']" /></label>
+              <label>Ссылка на источник<input v-model="item.source_url" type="url"><FieldIssue :issues="issues" :path="['aliases', i, 'source_url']" /></label>
             </div>
             <div class="toolbar">
               <label class="tick"><input v-model="item.verified" type="checkbox"> Подтверждён</label>
@@ -195,12 +195,12 @@ onMounted(() => {
           <fieldset v-for="(item, i) in form.related_terms" :key="i">
             <legend>Термин {{ i + 1 }}</legend>
             <div class="fields">
-              <label>Термин<input v-model="item.name" required></label>
-              <label>Тип<select v-model="item.kind"><option v-for="(label, code) in termKinds" :key="code" :value="code">{{ label }}</option></select></label>
-              <label>Связь с заболеванием<input v-model="item.relation" required></label>
-              <label>Язык<input v-model="item.language" pattern="[a-z]{2,3}" placeholder="en"></label>
-              <label>Запись источника (ID)<input v-model="item.source_record_id"></label>
-              <label>Ссылка на источник<input v-model="item.source_url" type="url"></label>
+              <label>Термин<input v-model="item.name" required><FieldIssue :issues="issues" :path="['related_terms', i, 'name']" /></label>
+              <label>Тип<select v-model="item.kind"><option v-for="(label, code) in termKinds" :key="code" :value="code">{{ label }}</option></select><FieldIssue :issues="issues" :path="['related_terms', i, 'kind']" /></label>
+              <label>Связь с заболеванием<input v-model="item.relation" required><FieldIssue :issues="issues" :path="['related_terms', i, 'relation']" /></label>
+              <label>Язык<input v-model="item.language" pattern="[a-z]{2,3}" placeholder="en"><FieldIssue :issues="issues" :path="['related_terms', i, 'language']" /></label>
+              <label>Запись источника (ID)<input v-model="item.source_record_id"><FieldIssue :issues="issues" :path="['related_terms', i, 'source_record_id']" /></label>
+              <label>Ссылка на источник<input v-model="item.source_url" type="url"><FieldIssue :issues="issues" :path="['related_terms', i, 'source_url']" /></label>
             </div>
             <div class="toolbar">
               <label class="tick"><input v-model="item.verified" type="checkbox"> Подтверждён</label>

@@ -4,12 +4,14 @@ on:
     branches:
       - feat/radar-3.2-stability
       - feat/radar-3.3-final
+      - feat/radar-3.5-ux
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 supplies Chromium dependencies for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
@@ -54,6 +56,45 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
       - run: uv run --locked python -m compileall -q src tests
       - run: uv run --locked pytest -q tests -rs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build browser test assets
+        working-directory: frontend
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Exercise the offline release with PostgreSQL, Redis and Taskiq
+        env:
+          DATABASE_URL: postgresql+psycopg://test:test@127.0.0.1:5432/radar_browser_test
+          REDIS_URL: redis://127.0.0.1:6379/14
+          PIPELINE_OFFLINE: "true"
+          PIPELINE_FACTORY: radar.pipeline.executor:factory
+          PIPELINE_MANIFEST: /tmp/radar-browser-manifest.json
+          QUEUE_NAME: "radar:browser-test"
+          QUEUE_GROUP: radar-browser-test
+          API_METRICS_PORT: "0"
+          WORKER_METRICS_PORT: "0"
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U test radar_browser_test
+          docker exec ${{ job.services.postgres.id }} psql -U test -d radar_browser_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"
+          uv run --locked alembic upgrade head
+          uv run --locked python tests/browser_app.py --seed
+          uv run --locked python tests/browser_app.py > /tmp/radar-api.log 2>&1 &
+          api_pid=$!
+          uv run --locked python scripts/run_worker.py > /tmp/radar-worker.log 2>&1 &
+          worker_pid=$!
+          trap 'kill "$api_pid" "$worker_pid" 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --fail --silent --show-error http://127.0.0.1:5189/api/v1/health
+          pnpm --dir ../frontend run test:e2e
+      - name: Show test service logs
+        if: failure()
+        run: |
+          for log in /tmp/radar-api.log /tmp/radar-worker.log; do
+            if [ -f "$log" ]; then tail -n 100 "$log"; fi
+          done
   ai:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -85,4 +126,5 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm run generate:api
+      - run: git diff --exit-code -- src/api/openapi.d.ts
       - run: pnpm run build

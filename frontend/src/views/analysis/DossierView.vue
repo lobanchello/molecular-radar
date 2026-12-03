@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useRunWrite } from '../../api/ownership'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { api, demoMode, download, isAdmin, type Page } from '../../api/client'
+import { api, demoMode, download, type Page } from '../../api/client'
+import { claimField } from './claimFields'
 import DossierClinical from './DossierClinical.vue'
 import EvidenceRecord from './EvidenceRecord.vue'
 import FieldIssue from './FieldIssue.vue'
@@ -10,7 +11,7 @@ import PageNav from './PageNav.vue'
 import RecommendationsPanel from './RecommendationsPanel.vue'
 import ValuePreview from './ValuePreview.vue'
 import TargetCohortForm from './TargetCohortForm.vue'
-import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, parseObject, toJson, usePage,
+import { claimStatuses, dateLabel, dossierStatuses, fieldIssues, message, usePage,
   type Dossier, type DossierStatus, type Schema } from './data'
 
 const route = useRoute()
@@ -22,13 +23,11 @@ const blockLabels = {
   russian_alternatives: 'Терапевтические альтернативы в России', patent_assessment: 'Патентная оценка',
   technology: 'Технологические особенности производства', world_context: 'Международный контекст',
 } as const
-type BlockKey = keyof typeof blockLabels
 const dossier = ref<Dossier>()
 const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const pending = ref(false)
 const error = ref('')
 const editMode = ref<'content' | 'status' | 'revision' | ''>('')
-const blocks = reactive<Partial<Record<BlockKey, string>>>({})
 const limitations = ref('')
 const targetCohort = ref('')
 const cohorts = ref<Schema<'CohortRead'>[]>([])
@@ -70,7 +69,13 @@ async function load() {
   error.value = ''
   try {
     const result = await api<Dossier>(`/dossiers/${current}`)
-    if (id.value === current) dossier.value = result
+    if (id.value === current) {
+      dossier.value = result
+      if (route.hash === '#dossier-recommendations') {
+        await nextTick()
+        document.getElementById('dossier-recommendations')?.scrollIntoView()
+      }
+    }
   } catch (cause) {
     if (id.value === current) error.value = message(cause)
   } finally {
@@ -91,7 +96,6 @@ function open(mode: typeof editMode.value) {
   saveError.value = ''
   issues.value = []
   if (mode === 'content' && dossier.value) {
-    for (const key of Object.keys(blockLabels) as BlockKey[]) blocks[key] = toJson(dossier.value.content[key])
     limitations.value = dossier.value.content.limitations.join('\n')
     targetCohort.value = dossier.value.cohort_id ?? ''
     cohorts.value = []
@@ -108,7 +112,7 @@ function open(mode: typeof editMode.value) {
 }
 
 async function save() {
-  if (!dossier.value || !editMode.value || !canWrite.value) return
+  if (!dossier.value || !editMode.value || !canWrite.value || saving.value) return
   const current = id.value
   const mode = editMode.value
   saving.value = true
@@ -117,14 +121,7 @@ async function save() {
   try {
     const body: Record<string, unknown> = { reason: reason.value.trim() }
     if (mode === 'content') {
-      const updates = {} as Record<BlockKey, Record<string, unknown> | null>
-      for (const key of Object.keys(blockLabels) as BlockKey[]) {
-        const value = blocks[key]?.trim() || 'null'
-        updates[key] = value === 'null' ? null : parseObject(value, blockLabels[key])
-      }
-      const content = { ...updates, run_id: dossier.value.content.run_id,
-        limitations: limitations.value.split('\n').map(value => value.trim()).filter(Boolean) }
-      body.content = content
+      body.limitations = limitations.value.split('\n').map(value => value.trim()).filter(Boolean)
       if ((targetCohort.value.trim() || null) !== (dossier.value.cohort_id ?? null)) {
         body.cohort_id = targetCohort.value.trim() || null
       }
@@ -191,14 +188,7 @@ async function exportFile(format: 'xlsx') {
               <FieldIssue :issues="issues" path="cohort_id" />
             </label>
             <p v-if="cohortError" class="muted">Список когорт недоступен: {{ cohortError }}</p>
-            <details v-if="isAdmin" class="edit-block">
-              <summary>Техническое редактирование</summary>
-              <p class="muted">Чтобы очистить блок, введите null.</p>
-              <details v-for="(label, key) in blockLabels" :key="key">
-                <summary>{{ label }}</summary>
-                <label>Данные блока (JSON)<textarea v-model="blocks[key]" rows="6" spellcheck="false"></textarea></label>
-              </details>
-            </details>
+            <p><RouterLink :to="`/dossiers/${id}/review`">Уточнить содержание в экспертной проверке</RouterLink></p>
             <label>Ограничения, по одному на строку<textarea v-model="limitations" rows="4"></textarea></label>
           </template>
           <p v-else-if="editMode === 'status'">Новый статус: {{ dossierStatuses[nextStatus] }}.</p>
@@ -216,7 +206,7 @@ async function exportFile(format: 'xlsx') {
       <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier"
         @saved="value => { dossier = value; showCohort = false }" />
 
-      <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
+      <RecommendationsPanel id="dossier-recommendations" :dossier="dossier" :can-write="canWrite" />
       <section class="panel agent-analysis">
         <h2>Заключение ИИ-аналитика</h2>
         <p class="muted">Предварительные выводы. Цитаты проверены на наличие в сохранённых документах; медицинская и правовая интерпретация требует эксперта.</p>
@@ -278,7 +268,7 @@ async function exportFile(format: 'xlsx') {
           <p v-if="!dossier.claims.length" class="muted">К этому досье ещё не добавили утверждения.</p>
           <ul v-else class="claim-list">
             <li v-for="claim in dossier.claims" :key="claim.id">
-              <strong>{{ claim.field_path.startsWith('world_context.ai_analysis.') ? 'Вывод ИИ' : claim.field_path }}</strong>
+              <strong>{{ claimField(claim.field_path)?.label ?? 'Поле прежней версии' }}</strong>
               <span class="badge">{{ claimStatuses[claim.status] }}</span>
               <EvidenceRecord v-if="claim.source_record_id" :id="claim.source_record_id" />
             </li>
@@ -311,10 +301,6 @@ async function exportFile(format: 'xlsx') {
 .dossier-meta>.toolbar + .toolbar {margin-top:1rem;}
 .dossier-grid {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(25rem,100%),1fr));margin-bottom:1rem;align-items:start;}
 .dossier-edit {display:grid;gap:.75rem;margin-top:1rem;}
-.edit-block {border:1px solid var(--line);border-radius:8px;padding:.75rem;}
-.edit-block summary {cursor:pointer;}
-.edit-block label {margin-top:.75rem;}
-.edit-block textarea {font-family:monospace;}
 .claim-list {list-style:none;padding:0;margin:0;display:grid;gap:.7rem;}
 .claim-list li {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;}
 .dossier-grid > .panel {min-width:0;overflow-wrap:anywhere;}

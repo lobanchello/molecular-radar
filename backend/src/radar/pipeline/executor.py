@@ -1,9 +1,9 @@
 """Production release executor. Analytics/dossier edits remain independent API operations."""
 
 import asyncio
-from collections import defaultdict
 import json
 import time
+from collections import defaultdict
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,18 +22,18 @@ from radar.pipeline.agent_workflow import (
 )
 from radar.pipeline.agent_workflow import (
     agent_step,
+    checkpoint,
     finish_incomplete,
     grounded_record_ids,
-    checkpoint,
     rank_candidates,
     unpack_collection,
 )
+from radar.pipeline.benchmark import load_benchmark, release_quality, run_scope
 from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
 from radar.pipeline.collector import collect_query
 from radar.pipeline.discovery import discovery_domains, discovery_step, saved_events
 from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
-from radar.pipeline.benchmark import load_benchmark, release_quality, run_scope
 from radar.pipeline.logic import (
     REPLAYABLE_PIPELINE_VERSIONS,
     VERSION,
@@ -47,10 +47,10 @@ from radar.pipeline.logic import (
 )
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
-from radar.pipeline.russia_common import shared_russia_step
-from radar.pipeline.structured_facts import candidate_facts
 from radar.pipeline.research_web import domains_for
+from radar.pipeline.russia_common import shared_russia_step
 from radar.pipeline.search_planner import plan_queries
+from radar.pipeline.structured_facts import candidate_facts
 from radar.repositories.source_records import SourceRecordRepository
 from radar.services.runs import RunOutput, RunService
 from radar.services.snapshots import SnapshotService
@@ -978,12 +978,20 @@ def assessment_statements(assessment, *sections):
 async def create_automatic_analysis(session, run, snapshot_id, result):
     """Create reviewable drafts from frozen evidence, not invented clinical conclusions."""
     from radar.db.models import Claim, Dossier, Recommendation
-    from radar.schemas.recommendations import RecommendationCreate
+    from radar.repositories.snapshots import SnapshotRepository
+    from radar.schemas.recommendations import DecisionAssessment, RecommendationCreate
     from radar.schemas.studies import CohortRead
     from radar.services._common import mixed_dump
+    from radar.services.decision_rules import (
+        RULES_VERSION,
+        active_evidence,
+        commercial_decision,
+        research_decision,
+    )
     from radar.services.dossiers import DossierService
 
     service = DossierService(session)
+    snapshots = SnapshotRepository(session)
     targets = [
         c
         for c in result["cohorts"]
@@ -1151,9 +1159,19 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
             reconsider_if="; ".join((analysis or {}).get("conditions", []))
             or "После проверки опубликованных конечных точек и безопасности, сравнения с доступной терапией в РФ, проверки прав и расчёта спроса.",
         )
+        active_refs = [ref for ref in active_evidence(dossier)
+                       if await snapshots.contains_record(snapshot_id, ref)]
+        research = research_decision([], active_refs)
+        assessment = DecisionAssessment(
+            research=research, commercial=commercial_decision([], research, None),
+            snapshot_id=snapshot_id, cohort_id=dossier.cohort_id,
+            rules_version=RULES_VERSION, version=1, supersedes_id=None,
+            author_type="rules", review_status="preliminary", reason="Первичная оценка по материалам выпуска.",
+        )
         session.add(
             Recommendation(
                 **mixed_dump(payload, ("rationale",)),
+                assessment=assessment.model_dump(mode="json"),
                 author="radar-analyst" if analysis or russian else "radar-pipeline",
             )
         )

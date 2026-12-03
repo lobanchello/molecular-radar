@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .analysis import (
         Alternative,
         Dossier,
+        MarketScenario,
     )
     from .auth import User
     from .links import (
@@ -463,6 +464,9 @@ class Cohort(Base):
         back_populates="cohort",
         lazy="raise",
         passive_deletes="all",
+    )
+    market_scenarios: Mapped[list[MarketScenario]] = relationship(
+        back_populates="cohort", lazy="raise", passive_deletes="all",
     )
     dossiers: Mapped[list[Dossier]] = relationship(
         back_populates="cohort",

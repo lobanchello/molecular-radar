@@ -16,6 +16,7 @@ from .common import (
     Version,
 )
 from .dossiers import ActorReason
+from .validation import validation_rule
 
 ScenarioKind = Literal["low", "base", "high"]
 CalculationMode = Literal["forecast", "evidence"]
@@ -40,7 +41,7 @@ class ParameterEvidence(Schema):
     @model_validator(mode="after")
     def validate_evidence(self) -> Self:
         if self.source_record_id is None and self.assumption is None:
-            raise ValueError("Source or assumption required")
+            raise validation_rule("PARAMETER_BASIS")
         return self
 
 
@@ -107,6 +108,7 @@ class CalculationResult(Schema):
 
 class ScenarioRead(ReadSchema):
     id: UUID
+    cohort_id: UUID | None = None
     dossier_id: UUID
     kind: ScenarioKind
     version: Version

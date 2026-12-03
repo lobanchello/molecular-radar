@@ -26,14 +26,14 @@ from radar.api.routers import (
     study_results,
     users,
 )
-from radar.schemas.errors import ErrorResponse
+from radar.schemas.errors import ErrorResponse, ValidationErrorResponse
 
 ERROR_RESPONSES = {
     401: {"model": ErrorResponse, "description": "Authentication required"},
     403: {"model": ErrorResponse, "description": "Access denied"},
     404: {"model": ErrorResponse, "description": "Resource not found"},
     409: {"model": ErrorResponse, "description": "State or version conflict"},
-    422: {"model": ErrorResponse, "description": "Validation error"},
+    422: {"model": ValidationErrorResponse, "description": "Validation error"},
     500: {"model": ErrorResponse, "description": "Internal error"},
     503: {"model": ErrorResponse, "description": "Service unavailable"},
 }

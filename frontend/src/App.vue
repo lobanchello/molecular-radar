@@ -32,6 +32,7 @@ const sections = computed(() => [
   { label: 'Досье', to: '/dossiers', icon: 'file', active: /^\/dossiers(?:\/[^/]+)?$/.test(route.path) && !['market', 'review'].includes(String(dossierSection.value)) },
   { label: 'Экономическая модель', to: dossierId.value ? `/dossiers/${dossierId.value}/market` : '/dossiers?section=market', icon: 'chart', active: route.path.endsWith('/market') || dossierSection.value === 'market' },
   { label: 'Экспертная проверка', to: dossierId.value ? `/dossiers/${dossierId.value}/review` : '/dossiers?section=review', icon: 'check', active: route.path.endsWith('/review') || dossierSection.value === 'review' },
+  { label: 'Руководство пользователя', to: '/guide', icon: 'book', active: route.path === '/guide' },
   { label: 'Справочники', to: '/settings/diseases', icon: 'book', active: route.path.startsWith('/settings/') },
   ...(!demoMode ? [{ label: 'Личный кабинет', to: '/account', icon: 'user', active: route.path === '/account' }] : []),
   ...(isAdmin.value ? [{ label: 'Пользователи', to: '/admin/users', icon: 'users', active: route.path === '/admin/users' }] : []),

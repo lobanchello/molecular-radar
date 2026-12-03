@@ -88,6 +88,9 @@ function makeDossier(candidate: Row, run: Row, id: string, version = 1): Row {
 const marketDossier = makeDossier(candidates[0], runs[1], uuid(60))
 marketDossier.cohort_id = targetCohort.id
 Object.assign(marketDossier.content as object, { target_cohort: targetCohort })
+for (const scenario of scenarios) {
+  if (scenario.dossier_id === marketDossier.id) scenario.cohort_id = targetCohort.id
+}
 dossiers.push(marketDossier, makeDossier(candidates[1], runs[1], uuid(61)))
 claims.push({ id: uuid(80), dossier_id: uuid(60), field_path: 'passport.name', value: 'DEMO-A', source_record_id: recordId, excerpt: record.content, status: 'unverified', reviewed_by: null, reviewed_at: null })
 const lookup = (rows: Row[], id?: string) => rows.find(row => row.id === id)
@@ -218,7 +221,8 @@ export function demoRequest(path: string, method: string, query: URLSearchParams
     }
     if (row && method === 'PATCH') {
       if (row.status === 'published') return fail(409, 'DOSSIER_PUBLISHED', 'Создайте новую редакцию.')
-      const { actor, reason: _, ...values } = body
+      const { actor, reason: _, limitations, ...values } = body
+      if (Array.isArray(limitations)) Object.assign(row.content as object, { limitations })
       Object.assign(row, values, { reviewed_by: body.status ? actor : row.reviewed_by, reviewed_at: body.status ? dateNow() : row.reviewed_at })
     }
     if (row) return json(dossierDetail(row))
@@ -246,6 +250,40 @@ export function demoRequest(path: string, method: string, query: URLSearchParams
     }
     return json(row)
   }
+  if (resource === 'recommendations' && id === 'revisions' && method === 'POST') {
+    const dossier = lookup(dossiers, String(body.dossier_id))
+    if (!dossier) return missing()
+    if (dossier.status === 'published') return fail(409, 'DOSSIER_PUBLISHED', 'Создайте новую редакцию.')
+    const last = recommendations.find(item => item.dossier_id === dossier.id && item.assessment)
+    if ((last?.id ?? null) !== body.expected_recommendation_id || dossier.cohort_id !== body.expected_cohort_id) {
+      return fail(409, 'DECISION_VERSION_CONFLICT', 'Откройте актуальную версию.')
+    }
+    const scenario = lookup(scenarios, String(body.market_scenario_id))
+    if (body.market_scenario_id && (!scenario || scenario.dossier_id !== dossier.id)) return missing()
+    if (body.prioritize_research || body.commercial_option) return unsupported()
+    const basis = { evidence_refs: [], factors: [], limitations: ['Учебные данные.'],
+      main_risk: 'Требуется проверка первичных данных.',
+      reconsider_if: 'После поступления проверяемых результатов.' }
+    const next = withId({
+      dossier_id: dossier.id, market_scenario_id: scenario?.id ?? null, action: 'monitor',
+      conditional: true, commercial_stale: false, rationale: { evidence_refs: [] },
+      main_risk: basis.main_risk, reconsider_if: basis.reconsider_if, checked_at: null,
+      created_at: dateNow(), author: 'Демонстрационный режим',
+      assessment: {
+        research: { ...basis, action: 'insufficient_evidence', rationale: 'В учебном срезе недостаточно клинических данных.',
+          next_step: 'Сверьте конечные точки и безопасность с первичным документом.' },
+        commercial: { ...basis, action: 'insufficient_data', rationale: 'Российские коммерческие основания требуют проверки.',
+          next_step: 'Уточните применимость когорты, доступ и права.' },
+        snapshot_id: dossier.snapshot_id, cohort_id: dossier.cohort_id,
+        scenario_kind: scenario?.kind ?? null, scenario_version: scenario?.version ?? null,
+        version: Number((last?.assessment as Row | undefined)?.version ?? 0) + 1,
+        supersedes_id: last?.id ?? null, rules_version: '3.5.0', review_status: 'preliminary',
+        author_type: 'rules', reason: body.reason,
+      },
+    })
+    recommendations.unshift(next)
+    return json(next, 201)
+  }
   if (resource === 'recommendations') {
     if (method === 'POST') {
       const next = withId({ ...body, created_at: dateNow() })
@@ -257,7 +295,7 @@ export function demoRequest(path: string, method: string, query: URLSearchParams
   if (resource === 'market') {
     if (id === 'calculate' || method !== 'GET') return unsupported()
     const scenario = lookup(scenarios, action)
-    return action ? scenario ? json(scenario) : missing() : page(filtered(scenarios, query, ['dossier_id', 'kind']), query)
+    return action ? scenario ? json(scenario) : missing() : page(filtered(scenarios, query, ['dossier_id', 'kind']).sort((a, b) => Number(b.version) - Number(a.version)), query)
   }
   if (resource === 'exports') {
     if (method !== 'POST' || body.format !== 'json') return unsupported()

@@ -22,8 +22,11 @@ from radar.core.exceptions import (
 )
 from radar.core.exceptions.auth import AuthenticationError, ForbiddenError
 from radar.schemas.errors import ErrorResponse, FieldError
+from radar.schemas.market import MarketInputs
+from radar.schemas.validation import RULE_MESSAGES
 
 logger = logging.getLogger(__name__)
+_MARKET_FIELDS = frozenset(MarketInputs.model_fields)
 
 _APPLICATION_STATUS = {
     AuthenticationError: 401,
@@ -50,6 +53,32 @@ _HTTP_CODES = {
 _FIELD_MESSAGES = {
     "missing": ("REQUIRED", "Field is required."),
     "json_invalid": ("INVALID_JSON", "Malformed JSON."),
+    "string_too_short": ("MIN_LENGTH", "Value is too short."),
+    "string_too_long": ("MAX_LENGTH", "Value is too long."),
+    "too_short": ("MIN_LENGTH", "Too few items."),
+    "too_long": ("MAX_LENGTH", "Too many items."),
+    "greater_than": ("GREATER_THAN", "Value is below the allowed range."),
+    "greater_than_equal": ("MIN_VALUE", "Value is below the allowed range."),
+    "less_than": ("LESS_THAN", "Value is above the allowed range."),
+    "less_than_equal": ("MAX_VALUE", "Value is above the allowed range."),
+    "int_parsing": ("INTEGER", "Expected an integer."),
+    "int_from_float": ("INTEGER", "Expected an integer."),
+    "int_type": ("INTEGER", "Expected an integer."),
+    "decimal_parsing": ("NUMBER", "Expected a number."),
+    "decimal_type": ("NUMBER", "Expected a number."),
+    "finite_number": ("NUMBER", "Expected a finite number."),
+    "date_from_datetime_parsing": ("DATE", "Expected a date."),
+    "date_parsing": ("DATE", "Expected a date."),
+    "date_type": ("DATE", "Expected a date."),
+    "string_type": ("TEXT", "Expected text."),
+    "literal_error": ("OPTION", "Unsupported option."),
+    "uuid_parsing": ("REFERENCE", "Invalid reference."),
+    "uuid_type": ("REFERENCE", "Invalid reference."),
+    "url_parsing": ("URL", "Invalid link."),
+    "url_scheme": ("URL", "Unsupported link scheme."),
+    "string_pattern_mismatch": ("FORMAT", "Invalid format."),
+    "list_type": ("LIST", "Expected a list."),
+    "bool_parsing": ("BOOLEAN", "Expected a boolean."),
     "extra_forbidden": ("UNEXPECTED_FIELD", "Unexpected field."),
 }
 
@@ -114,6 +143,8 @@ def _declared_path(annotation: Any, location: tuple[str | int, ...]) -> list[str
             return _declared_path(options[0], location)
 
     part, *rest = location
+    if origin is dict and part in _MARKET_FIELDS:
+        return [part, *_declared_path(get_args(annotation)[1], tuple(rest))]
     if origin is list and type(part) is int:
         return [part, *_declared_path(get_args(annotation)[0], tuple(rest))]
     if (
@@ -176,12 +207,21 @@ async def request_validation_handler(
         code, message = _FIELD_MESSAGES.get(
             error["type"], ("INVALID", "Invalid value.")
         )
-        field = FieldError(
-            field=_validation_path(request, tuple(error["loc"]), error["type"]),
-            code=code,
-            message=message,
-        )
-        fields.append(field.model_dump(mode="json"))
+        path = _validation_path(request, tuple(error["loc"]), error["type"])
+        context = error.get("ctx") or {}
+        parameters = {}
+        if rule := RULE_MESSAGES.get(error["type"]):
+            code = error["type"]
+            message, relative_path, numeric_keys = rule
+            path.extend(relative_path)
+            parameters = {key: context[key] for key in numeric_keys if type(context.get(key)) is int}
+        else:
+            for key in ("min_length", "max_length", "gt", "ge", "lt", "le"):
+                value = context.get(key)
+                if type(value) is int or (type(value) is float and abs(value) < 10**16):
+                    parameters[key] = value
+        field = FieldError(field=path, code=code, message=message, parameters=parameters or None)
+        fields.append(field.model_dump(mode="json", exclude_none=True))
     return _error_response(
         422,
         ErrorResponse(

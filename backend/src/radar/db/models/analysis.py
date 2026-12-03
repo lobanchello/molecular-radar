@@ -311,6 +311,9 @@ class MarketScenario(Base):
         PG_UUID,
         ForeignKey("dossiers.id", ondelete="RESTRICT"),
     )
+    cohort_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID, ForeignKey("cohorts.id", ondelete="RESTRICT"), index=True
+    )
     kind: Mapped[str] = mapped_column(Text)
     version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     inputs: Mapped[Any] = mapped_column(JSONB(none_as_null=True))
@@ -324,6 +327,7 @@ class MarketScenario(Base):
     dossier: Mapped[Dossier] = relationship(
         back_populates="market_scenarios", lazy="raise"
     )
+    cohort: Mapped[Cohort | None] = relationship(back_populates="market_scenarios", lazy="raise")
     recommendations: Mapped[list[Recommendation]] = relationship(
         back_populates="market_scenario",
         lazy="raise",
@@ -361,6 +365,7 @@ class Recommendation(Base):
     )
     action: Mapped[str] = mapped_column(Text)
     rationale: Mapped[Any] = mapped_column(JSONB(none_as_null=True))
+    assessment: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     main_risk: Mapped[str] = mapped_column(Text)
     reconsider_if: Mapped[str] = mapped_column(Text)
     conditional: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))

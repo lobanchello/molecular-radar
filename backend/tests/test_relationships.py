@@ -9,7 +9,7 @@ def test_relationships_are_bidirectional_and_async_safe():
     configure_mappers()
     mappers = list(Base.registry.mappers)
     expected_fk_count = sum(len(m.local_table.foreign_keys) for m in mappers)
-    assert expected_fk_count == 51
+    assert expected_fk_count == 52
     assert sum(len(m.relationships) for m in mappers) == 2 * expected_fk_count
 
     for mapper in mappers:

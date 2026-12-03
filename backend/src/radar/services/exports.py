@@ -14,7 +14,13 @@ from radar.schemas.runs import RunDetail
 from ._common import frozen_run, operation
 from .access import AccessService
 from .dossiers import DossierService
-from .export_report import comparison_report, dossier_report, report_sheet
+from .export_report import (
+    comparison_report,
+    decision_report,
+    decision_source_ids,
+    dossier_report,
+    report_sheet,
+)
 from .market import MarketService
 from .runs import RunService
 from .snapshots import SnapshotService
@@ -116,8 +122,14 @@ class ExportService:
                 )
                 for d in latest.values()
             ]
+            dossier_data = [d.model_dump(mode="json") for d in analytics]
+            if payload.format == "xlsx":
+                for d, data in zip(analytics, dossier_data, strict=True):
+                    data["evidence_records"] = await self._source_records(
+                        d.snapshot_id, decision_source_ids(data["recommendations"]),
+                    )
             return {
-                "dossiers": [d.model_dump(mode="json") for d in analytics],
+                "dossiers": dossier_data,
                 "run": RunDetail.model_validate(run).model_dump(mode="json"),
                 "sources": [x.model_dump(mode="json") for x in sources],
                 "result": result,
@@ -172,6 +184,7 @@ class ExportService:
                     str(r["id"]) for r in (data["content"].get("passport") or {}).get("evidence", [])
                     if r.get("id")
                 )
+                evidence_ids.update(decision_source_ids(data["recommendations"]))
                 data["evidence_records"] = await self._source_records(dto.snapshot_id, evidence_ids)
             return data
         if payload.resource_type == "market_scenario":
@@ -181,8 +194,14 @@ class ExportService:
             data = dto.model_dump(mode="json")
             if payload.format == "xlsx":
                 dossier = await DossierService(self.session).get_by_id(dto.dossier_id, current_user=current_user)
+                data["recommendations"] = [
+                    rec.model_dump(mode="json") for rec in dossier.recommendations
+                    if rec.market_scenario_id == dto.id
+                ]
+                data["content"] = {"passport": dossier.content.passport}
                 data["evidence_records"] = await self._source_records(
                     dossier.snapshot_id, set(economic_source_ids(data["inputs"]))
+                    | decision_source_ids(data["recommendations"]),
                 )
             return data
         raise UnsupportedExportError()
@@ -268,9 +287,11 @@ class ExportService:
             wb.active = wb.sheetnames.index("Резюме")
         if metadata["resource_type"] == "run":
             self._run_sheets(wb, data)
+            decision_report(wb, data.get("dossiers", []))
             wb.active = wb.sheetnames.index("Резюме")
         if metadata["resource_type"] == "dossier":
             dossier_report(wb, data)
+            decision_report(wb, [data])
             scenarios = data.get("market_scenarios", [])
             scenario = next((item for item in scenarios if item["kind"] == "base"), None)
             self._market_sheet(wb, scenario, "Экономическая модель")
@@ -282,6 +303,8 @@ class ExportService:
             wb.active = wb.sheetnames.index("Резюме")
         if metadata["resource_type"] == "market_scenario":
             self._market_sheet(wb, data)
+            if data.get("recommendations"):
+                decision_report(wb, [data])
             self._market_evidence_sheet(wb, [data], data.get("evidence_records", []))
             wb.active = wb.sheetnames.index("Экономическая модель")
         out = BytesIO()

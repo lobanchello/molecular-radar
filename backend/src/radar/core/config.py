@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     # Application
     app_name: str = "Molecular Radar API"
     app_description: str = "API for the Molecular Radar application"
-    app_version: str = "0.1.0"
+    app_version: str = "3.5.0"
     debug: bool = False
     api_prefix: str = "/api/v1"
 

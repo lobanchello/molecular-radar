@@ -3,11 +3,12 @@ import { canResearch, currentUser, demoMode, isAdmin, restoreSession, setResourc
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
-  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
+  scrollBehavior: (to, _from, saved) => saved ?? (to.hash ? { el: to.hash, top: 12 } : { top: 0 }),
   routes: [
     { path: '/login', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
     { path: '/register', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
     { path: '/admin/login', component: () => import('./views/account/AuthView.vue'), meta: { public: true } },
+    { path: '/guide', component: () => import('./views/GuideView.vue') },
     { path: '/account', component: () => import('./views/account/AccountView.vue') },
     { path: '/admin/users', component: () => import('./views/account/UsersView.vue'), meta: { admin: true } },
     { path: '/', component: () => import('./views/monitoring/HomeView.vue') },

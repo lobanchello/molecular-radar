@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import RussianDateInput from '../../components/RussianDateInput.vue'
 import { useRunWrite } from '../../api/ownership'
-import { computed, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onScopeDispose, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ApiError, api, currentUser, download, type Page } from '../../api/client'
 import { listAll } from '../../api/monitoring'
 import BarChart from './BarChart.vue'
@@ -87,6 +87,93 @@ const conflict = ref(false)
 const draftChanged = ref(false)
 const reason = ref('')
 const submitMode = ref<'calculate' | 'save'>('calculate')
+const steps = ['Целевая когорта', 'Пациенты и доступность', 'Препарат и запуск', 'Сценарии и основания', 'Результаты']
+const step = ref(0)
+const cohortChanged = ref(false)
+const preview = ref(false)
+const stepError = ref('')
+const stepHeading = ref<HTMLElement>()
+const patients = parameters.filter(({ key }) => key === 'population' || key.endsWith('_share'))
+const treatment = parameters.filter(parameter => !patients.includes(parameter))
+const stepParameters = computed(() => step.value === 1 ? patients : treatment)
+let loadRequest: AbortController | undefined
+let versionRequest: AbortController | undefined
+let writeRequest: AbortController | undefined
+const dirty = () => draftChanged.value || cohortChanged.value
+const confirmLeave = () => !dirty() || window.confirm('Есть несохранённые изменения. Покинуть страницу?')
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate((to, from) => to.params.dossierId === from.params.dossierId || confirmLeave())
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty()) event.preventDefault()
+}
+window.addEventListener('beforeunload', beforeUnload)
+onScopeDispose(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  loadRequest?.abort()
+  versionRequest?.abort()
+  writeRequest?.abort()
+})
+
+function checkParameters(group: typeof parameters) {
+  for (const { key, label, share: isShare } of group) {
+    if (!values[key].trim()) throw new Error(`Заполните поле «${label}».`)
+    if (isShare) share(key)
+    else if (key === 'population') integer(values[key], label)
+    else if (key === 'launch_year') integer(values[key], label, 1, 9999)
+    else if (key === 'launch_month') integer(values[key], label, 1, 12)
+    else if (key !== 'dose_unit') numberText(values[key], label, 0, key !== 'net_price')
+  }
+}
+function go(next: number, validate = true) {
+  stepError.value = ''
+  if (validate && next > step.value) {
+    try {
+      if (!dossier.value?.cohort_id && next < 4) throw new Error('Сначала сохраните целевую когорту.')
+      if (next >= 2 && next < 4) checkParameters(patients)
+      if (next === 3) checkParameters(treatment)
+    } catch (cause) {
+      stepError.value = message(cause)
+      return
+    }
+  }
+  step.value = next
+  void nextTick(() => stepHeading.value?.focus())
+}
+function showIssues() {
+  const keys = issues.value.flatMap(issue => issue.field)
+  const target = issues.value.some(issue => issue.field.includes('parameter_evidence')) ? 3
+    : patients.some(parameter => keys.includes(parameter.key)) ? 1
+    : treatment.some(parameter => keys.includes(parameter.key)) ? 2 : 3
+  go(target, false)
+  void nextTick(() => {
+    const field = document.querySelector<HTMLElement>('#market-parameters [aria-invalid="true"]')
+    field?.closest('details')?.setAttribute('open', '')
+    field?.focus()
+  })
+}
+function clearIssue(key: string) {
+  issues.value = issues.value.filter(issue => !issue.field.includes(key))
+  stepError.value = ''
+}
+function cohortSaved(value: Dossier) {
+  dossier.value = value
+  showCohort.value = false
+  cohortChanged.value = false
+  stepError.value = ''
+  if (!draftChanged.value) fill(selected.value)
+}
+async function rebaseDraft() {
+  await comparison(loadRequest?.signal)
+  const current = latest[kind.value]
+  if (!current || comparisonError.value) return
+  selected.value = current
+  outcome.value = { formula_version: current.formula_version, results: current.results }
+  preview.value = false
+  conflict.value = false
+  error.value = `Загружена версия ${current.version}. Ваши правки сохранены в форме. Проверьте их перед повторным сохранением.`
+  await histories.load(true)
+}
+
 type EconomicObservation = {
   key: string; value: string; unit: string; denominator: string | null; scope: string; country: string;
   observation_scope?: string; origin?: Origin; date?: string | null; observed_date?: string | null;
@@ -131,6 +218,7 @@ const hasRecord = (recordId: string) => sourceRecords.value.some(item => item.id
 const countryLabel = (value: string) => ({RU: 'Россия', US: 'США', JP: 'Япония', CN: 'Китай', unknown: 'География неизвестна', other: 'Другая страна'} as Record<string, string>)[value] ?? 'География неизвестна'
 function markEdited(key: EvidenceKey, valueChanged = false) {
   const item = evidence[key]
+  clearIssue(key)
   item.confirmed = false
   forecastConfirmation.value = false
   if (valueChanged && item.source_record_id) {
@@ -174,21 +262,27 @@ function scaledDecimal(value: string, places: number) {
 
 function numberText(value: string | number, label: string, minimum = 0, strict = false) {
   const text = String(value).trim().replace(',', '.')
-  if (!/^\d+(\.\d+)?$/.test(text) || !Number.isFinite(Number(text))
-    || (strict ? Number(text) <= minimum : Number(text) < minimum)) throw new Error(`Проверьте поле «${label}».`)
-  return text
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(Number(text))) {
+    throw new Error(`«${label}». Укажите число с точкой или запятой.`)
+  }
+  if (strict && Number(text) <= minimum) throw new Error(`${label} должна быть больше нуля.`)
+  if (Number(text) < minimum) {
+    if (label === 'Чистая цена упаковки, ₽' || label === 'Чистая цена упаковки') throw new Error('Цена упаковки не может быть отрицательной.')
+    throw new Error(`«${label}». Укажите число не меньше ${minimum}.`)
+  }
+  return text.replace(/^\+/, '').replace(/^-0(?=\.0+$|$)/, '0')
 }
 
 function integer(value: string | number, label: string, min = 0, max = Number.MAX_SAFE_INTEGER) {
   const result = Number(numberText(value, label, min))
-  if (!Number.isSafeInteger(result) || result > max) throw new Error(`Проверьте поле «${label}».`)
+  if (!Number.isSafeInteger(result) || result > max) throw new Error(`«${label}». Укажите целое число от ${min} до ${max}.`)
   return result
 }
 
 function share(key: NumericKey) {
   const label = parameters.find(item => item.key === key)?.label || key
-  const text = numberText(values[key], label)
-  if (Number(text) > 100) throw new Error(`«${label}» должно быть от 0 до 100%.`)
+  const text = numberText(values[key], label, -10000)
+  if (Number(text) < 0 || Number(text) > 100) throw new Error(`«${label}». Укажите долю от 0 до 100%.`)
   return scaledDecimal(text, -2)
 }
 
@@ -298,6 +392,7 @@ function marketInputs(automatic = autoPlan.value): Inputs {
 }
 
 function fill(scenario?: Scenario) {
+  preview.value = false
   selected.value = scenario
   outcome.value = scenario && { formula_version: scenario.formula_version, results: scenario.results }
   const input = scenario?.inputs
@@ -367,13 +462,13 @@ function fill(scenario?: Scenario) {
   conflict.value = false
 }
 
-async function comparison() {
+async function comparison(signal = loadRequest?.signal) {
   const current = dossierId.value
   comparisonError.value = ''
   const results = await Promise.allSettled(kinds.map(scenarioKind => api<Page<Scenario>>('/market/scenarios', {
-    query: { dossier_id: current, kind: scenarioKind, limit: 1 },
+    query: { dossier_id: current, kind: scenarioKind, limit: 1 }, signal,
   })))
-  if (current !== dossierId.value) return
+  if (current !== dossierId.value || signal?.aborted) return
   for (const [index, result] of results.entries()) {
     const scenarioKind = kinds[index]
     if (!scenarioKind) continue
@@ -383,23 +478,38 @@ async function comparison() {
 }
 
 async function loadVersion(id: string) {
+  versionRequest?.abort()
+  const controller = new AbortController()
+  versionRequest = controller
   try {
     const current = dossierId.value
-    const result = await api<Scenario>(`/market/scenarios/${id}`)
-    if (current !== dossierId.value) return
+    const result = await api<Scenario>(`/market/scenarios/${id}`, { signal: controller.signal })
+    if (current !== dossierId.value || controller.signal.aborted) return
     if (result.dossier_id !== current) throw new Error('Сценарий относится к другому досье.')
     if (kind.value !== result.kind) { kind.value = result.kind; void histories.load(true) }
     fill(result)
-  } catch (cause) { error.value = message(cause) }
+  } catch (cause) { if (!controller.signal.aborted) error.value = message(cause) }
 }
 
 function selectKind(next: Kind) {
+  versionRequest?.abort()
   kind.value = next
   fill(latest[next])
   void histories.load(true)
 }
 
 async function load() {
+  loadRequest?.abort()
+  versionRequest?.abort()
+  writeRequest?.abort()
+  pending.value = false
+  const controller = new AbortController()
+  loadRequest = controller
+  const signal = controller.signal
+  step.value = 0
+  reason.value = ''
+  cohortChanged.value = false
+  stepError.value = ''
   const current = dossierId.value
   loading.value = true
   loadError.value = ''
@@ -412,27 +522,31 @@ async function load() {
   fill()
   for (const key of kinds) delete latest[key]
   try {
-    const result = await api<Dossier>(`/dossiers/${current}`)
-    if (current !== dossierId.value) return
+    const result = await api<Dossier>(`/dossiers/${current}`, { signal })
+    if (current !== dossierId.value || signal.aborted) return
     dossier.value = result
-    void listAll<Schema<'SourceRecordSummary'>>(`/snapshots/${result.snapshot_id}/records`).then(
-      records => { if (dossierId.value === current) sourceRecords.value = records },
+    void listAll<Schema<'SourceRecordSummary'>>(`/snapshots/${result.snapshot_id}/records`, {}, signal).then(
+      records => { if (!signal.aborted && dossierId.value === current) sourceRecords.value = records },
       () => undefined,
     )
     await comparison()
-    if (current !== dossierId.value) return
+    if (current !== dossierId.value || signal.aborted) return
     const versionId = route.query.scenario
     if (typeof versionId === 'string') await loadVersion(versionId)
     else selectKind('base')
+    if (selected.value) step.value = 4
     await histories.load(true)
-  } catch (cause) { if (current === dossierId.value) loadError.value = message(cause) }
-  finally { if (current === dossierId.value) loading.value = false }
+  } catch (cause) { if (!signal.aborted && current === dossierId.value) loadError.value = message(cause) }
+  finally { if (!signal.aborted && current === dossierId.value) loading.value = false }
 }
 watch(dossierId, () => void load(), { immediate: true })
 watch(() => route.query.scenario, value => { if (typeof value === 'string' && !loading.value) void loadVersion(value) })
 
 async function submit() {
-  if (!canWrite.value) return
+  if (!canWrite.value || pending.value) return
+  const controller = new AbortController()
+  writeRequest = controller
+  const signal = controller.signal
   const mode = submitMode.value
   pending.value = true
   error.value = ''
@@ -441,47 +555,60 @@ async function submit() {
   try {
     const inputs = marketInputs()
     if (mode === 'calculate') {
-      outcome.value = await api<Outcome>('/market/calculate', { method: 'POST',
+      const result = await api<Outcome>('/market/calculate', { method: 'POST', signal,
         body: { dossier_id: dossierId.value, kind: kind.value, inputs, auto_plan: autoPlan.value } })
-      draftChanged.value = false
+      if (signal.aborted) return
+      outcome.value = result
+      preview.value = true
     } else {
       const current = selected.value
       const body = current ? { inputs, auto_plan: autoPlan.value, reason: reason.value.trim() }
         : { dossier_id: dossierId.value, kind: kind.value, inputs, auto_plan: autoPlan.value }
       const result = await api<Scenario>(current ? `/market/scenarios/${current.id}` : '/market/scenarios', {
-        method: current ? 'PATCH' : 'POST', body,
+        method: current ? 'PATCH' : 'POST', body, signal,
       })
+      if (signal.aborted) return
       reason.value = ''
       fill(result)
       await comparison()
       await histories.load(true)
     }
-  } catch (cause) { issues.value = fieldIssues(cause)
-    error.value = message(cause); conflict.value = cause instanceof ApiError && cause.status === 409 }
-  finally { pending.value = false; submitMode.value = 'calculate' }
+    if (!signal.aborted) go(4, false)
+  } catch (cause) { if (signal.aborted) return
+    issues.value = fieldIssues(cause)
+    error.value = message(cause); conflict.value = cause instanceof ApiError && cause.status === 409
+    if (issues.value.length) showIssues() }
+  finally { if (!signal.aborted) { pending.value = false; submitMode.value = 'calculate' } }
 }
 
 async function prepareScenarios() {
-  if (!canWrite.value || !dossier.value?.cohort_id || mode.value !== 'forecast') return
+  if (!canWrite.value || pending.value || !dossier.value?.cohort_id || mode.value !== 'forecast') return
+  const controller = new AbortController()
+  writeRequest = controller
+  const signal = controller.signal
   pending.value = true
   error.value = ''
   issues.value = []
   try {
     const inputs = marketInputs(true)
     const result = await api<Schema<'ScenarioPlanResult'>>(
-      '/market/scenarios/prepare', { method: 'POST', body: {
+      '/market/scenarios/prepare', { method: 'POST', signal, body: {
         dossier_id: dossierId.value, inputs,
         reason: reason.value.trim() || 'Формирование трёх сценариев по введённым диапазонам и равномерному плану внедрения',
       } })
+    if (signal.aborted) return
     for (const row of result.scenarios) latest[row.kind] = row
     sensitivityResults.value = result.sensitivity
     scenarioNotes.value = result.limitations
     selectKind('base')
+    go(4, false)
     await histories.load(true)
   } catch (cause) {
+    if (signal.aborted) return
     issues.value = fieldIssues(cause)
     error.value = message(cause)
-  } finally { pending.value = false }
+    if (issues.value.length) showIssues()
+  } finally { if (!signal.aborted) pending.value = false }
 }
 
 function observationKey(item: EconomicObservation): PrefillKey | undefined {
@@ -553,6 +680,13 @@ const charts = computed(() => {
     <p v-if="loading" class="notice" role="status">Загружаем сценарии…</p>
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
+      <nav class="toolbar market-steps" aria-label="Этапы экономической модели">
+        <button v-for="(label, index) in steps" :key="label" type="button" :aria-current="step === index ? 'step' : undefined"
+          :disabled="pending || (!canWrite && index !== 0 && index !== 4) || (!dossier.cohort_id && index > 0 && index < 4)" @click="go(index)">{{ index + 1 }}. {{ label }}</button>
+      </nav>
+      <h2 ref="stepHeading" tabindex="-1">{{ steps[step] }}</h2>
+      <p v-if="stepError" class="notice error" role="alert">{{ stepError }}</p>
+      <template v-if="step === 0">
       <div class="notice">
         <p v-if="!dossier.cohort_id">Для расчёта требуется сохранить российскую целевую когорту.</p>
         <p v-else>Целевая когорта · {{ dossier.content.target_cohort?.name || 'Сохранена' }}</p>
@@ -560,10 +694,13 @@ const charts = computed(() => {
           <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">
             {{ showCohort ? 'Скрыть форму' : dossier.cohort_id ? 'Изменить целевую когорту' : 'Подготовить целевую когорту' }}
           </button>
-          <a v-if="canWrite" href="#market-parameters">К параметрам расчёта</a>
+
         </div>
       </div>
-      <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier" @saved="value => { dossier = value; showCohort = false; if (!draftChanged) fill(selected) }" />
+      </template>
+      <TargetCohortForm v-if="showCohort && canWrite" v-show="step === 0" :dossier="dossier"
+        @dirty="cohortChanged = true" @saved="cohortSaved" />
+      <template v-if="step === 1 || step === 2">
       <section class="panel market-section">
         <h2>Готовность расчёта</h2>
         <p v-if="!observations.length" class="muted">В этом выпуске нет подтверждаемых числовых экономических наблюдений. Это пробел данных, не нулевая потребность.</p>
@@ -589,6 +726,8 @@ const charts = computed(() => {
           </tr></tbody>
         </table></div>
       </section>
+      </template>
+      <template v-if="step === 4">
       <section class="panel market-section">
         <h2>Сценарии и версии</h2>
         <div class="toolbar">
@@ -608,10 +747,6 @@ const charts = computed(() => {
         </template>
         <p v-else class="muted">У этого сценария пока нет сохранённых версий.</p>
       </section>
-      <div v-if="error" class="notice error" role="alert">
-        {{ error }}
-        <button v-if="conflict" type="button" @click="comparison().then(() => selectKind(kind))">Загрузить актуальную версию</button>
-      </div>
       <section v-if="sensitivityResults.length" class="panel market-section">
         <h2>Чувствительность базового сценария</h2>
         <p class="muted">Числовые параметры изменены по одному на 20% относительно базы. Для даты показан перенос запуска на следующий месяц. Строки упорядочены по влиянию на выручку.</p>
@@ -625,14 +760,14 @@ const charts = computed(() => {
       </section>
       <section v-if="outcome" class="panel market-section" aria-live="polite">
         <h2>Результаты расчёта</h2>
-        <p class="muted">Версия формулы {{ outcome.formula_version }}<span v-if="draftChanged"> · Параметры изменены, требуется пересчёт</span></p>
+        <p class="muted">{{ preview ? 'Предпросмотр · не сохранён' : `Сохранённая версия ${selected?.version ?? ''}` }} · {{ outcome.formula_version }}<span v-if="draftChanged && !preview"> · Параметры изменены, требуется пересчёт</span></p>
         <div class="market-metrics">
+          <div><small>Годовая выручка</small><strong>{{ exact(outcome.results.annual_revenue) }} ₽</strong></div>
+          <div><small>Уникальных пациентов</small><strong>{{ exact(outcome.results.unique_patients) }}</strong></div>
+          <div><small>Эквивалентов упаковок</small><strong>{{ exact(outcome.results.annual_packs) }}</strong></div>
           <div><small>Подходящая популяция</small><strong>{{ exact(outcome.results.eligible) }}</strong></div>
           <div><small>Доступная популяция</small><strong>{{ exact(outcome.results.accessible) }}</strong></div>
-          <div><small>Уникальных пациентов</small><strong>{{ exact(outcome.results.unique_patients) }}</strong></div>
           <div><small>Пациенто-дней</small><strong>{{ exact(outcome.results.months.reduce((sum, item) => sum + item.patient_days, 0)) }}</strong></div>
-          <div><small>Эквивалентов упаковок</small><strong>{{ exact(outcome.results.annual_packs) }}</strong></div>
-          <div><small>Годовая выручка</small><strong>{{ exact(outcome.results.annual_revenue) }} ₽</strong></div>
         </div>
         <div class="chart-grid">
           <BarChart title="Пациенты на конец месяца" :items="charts.patients" />
@@ -652,7 +787,7 @@ const charts = computed(() => {
       </section>
       <section class="panel market-section">
         <h2>Сравнение сохранённых сценариев</h2>
-        <div v-if="comparisonError" class="notice error" role="alert">{{ comparisonError }} <button type="button" @click="comparison">Повторить</button></div>
+        <div v-if="comparisonError" class="notice error" role="alert">{{ comparisonError }} <button type="button" @click="comparison()">Повторить</button></div>
         <p v-if="!Object.values(latest).some(Boolean)" class="muted">Сохраните результаты хотя бы одного сценария для сравнения.</p>
         <template v-else>
           <BarChart title="Годовая выручка по актуальным версиям" :items="charts.comparison" />
@@ -665,10 +800,22 @@ const charts = computed(() => {
           </table></div>
         </template>
       </section>
-      <section id="market-parameters" class="panel">
+      <RouterLink :to="`/dossiers/${dossierId}#dossier-recommendations`">Перейти к рекомендациям</RouterLink>
+      </template>
+      <section v-if="canWrite && step >= 1 && step <= 3" id="market-parameters" class="panel">
         <h2>Параметры расчёта</h2>
         <p v-if="!canWrite" class="notice">Доступ только для чтения. Изменять и пересчитывать сценарии может владелец исследования.</p>
         <form v-if="canWrite" @submit.prevent="submit" @input="draftChanged = true">
+          <div v-if="step === 1 || step === 2" class="fields">
+            <label v-for="param in stepParameters" :key="param.key">
+              <span>{{ param.label }}<template v-if="param.share">, %</template></span>
+              <input v-model="values[param.key]" :inputmode="param.inputMode" :aria-invalid="issues.some(issue => issue.field.includes(param.key))"
+                :aria-describedby="`hint-${param.key} error-${param.key}`" @input="markEdited(param.key, true)">
+              <small :id="`hint-${param.key}`" class="muted">{{ hints[param.key] }}</small>
+              <span :id="`error-${param.key}`"><FieldIssue :issues="issues" :path="param.key" /></span>
+            </label>
+          </div>
+          <template v-if="step === 3">
           <fieldset class="calculation-mode" @change="forecastConfirmation = false">
             <legend>Режим расчёта</legend>
             <label><input v-model="mode" type="radio" value="forecast"> Прогнозные сценарии</label>
@@ -677,14 +824,6 @@ const charts = computed(() => {
           <p v-if="mode === 'evidence' && missingVerification.length" class="notice">
             Требуется подтверждение · {{ missingVerification.join(', ') }}. Откройте обоснование поля для проверки.
           </p>
-          <div class="fields">
-            <label v-for="param in parameters" :key="param.key">
-              <span>{{ param.label }}<template v-if="param.share">, %</template></span>
-              <input v-model="values[param.key]" :inputmode="param.inputMode" @input="markEdited(param.key, true)">
-              <small class="muted">{{ hints[param.key] }}</small>
-              <FieldIssue :issues="issues" :path="param.key" />
-            </label>
-          </div>
           <div v-if="mode === 'forecast'" class="scenario-ranges">
             <h3>Диапазоны трёх сценариев</h3>
             <p class="muted">Оставьте обе границы пустыми, чтобы использовать одно значение во всех сценариях. Кнопка предлагает диапазон ±20% для заполненных параметров, кроме даты запуска.</p>
@@ -694,20 +833,21 @@ const charts = computed(() => {
               <tbody><template v-for="param in ranged" :key="param.key">
                 <tr v-if="ranges[param.key]">
                   <td>{{ param.label }}<span v-if="param.share">, %</span></td>
-                  <td><input v-model="ranges[param.key]!.min" :aria-label="param.label + ', минимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; forecastConfirmation = false"></td>
+                  <td><input v-model="ranges[param.key]!.min" :aria-label="param.label + ', минимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; markEdited(param.key)"></td>
                   <td>{{ values[param.key] || '—' }} {{ param.share && values[param.key] ? '%' : evidence[param.key].unit }}</td>
-                  <td><input v-model="ranges[param.key]!.max" :aria-label="param.label + ', максимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; forecastConfirmation = false"></td>
+                  <td><input v-model="ranges[param.key]!.max" :aria-label="param.label + ', максимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; markEdited(param.key)"></td>
                   <td>{{ ranges[param.key]?.basis || (evidence[param.key].source_record_id ? sourceLabel(evidence[param.key].source_record_id) : originLabels[evidence[param.key].origin]) }}</td>
                 </tr>
               </template></tbody>
             </table></div>
           </div>
           <h3>План новых пациентов</h3>
+          <p v-if="mode === 'forecast'" class="muted">Три сценария всегда используют равномерное подключение. Для ручного плана рассчитайте и сохраните один сценарий.</p>
           <label class="inline-field"><input v-model="autoPlan" type="checkbox" @change="forecastConfirmation = false"> Рассчитать равномерное подключение пациентов после запуска</label>
           <div v-if="!autoPlan" class="month-inputs">
             <label v-for="(month, index) in monthLabels" :key="month">{{ month }}
-              <input v-model="months[index]" inputmode="numeric" @input="markEdited('monthly_new_patients', true)">
-              <FieldIssue :issues="issues" :path="['monthly_new_patients', index]" />
+              <input v-model="months[index]" inputmode="numeric" :aria-invalid="issues.some(issue => issue.field.includes('monthly_new_patients') && issue.field.at(-1) === index)" :aria-describedby="`month-error-${index}`" @input="markEdited('monthly_new_patients', true)">
+              <span :id="`month-error-${index}`"><FieldIssue :issues="issues" :path="['monthly_new_patients', index]" /></span>
             </label>
           </div>
           <h3>Источники и допущения</h3>
@@ -753,7 +893,7 @@ const charts = computed(() => {
             <label>Причина изменения<input v-model="reason"></label>
           </div>
           <p v-if="activeVersionIsOld" class="muted">Для сохранения новой версии откройте последнюю версию сценария.</p>
-          <div v-if="error" class="notice error" role="alert">{{ error }}</div>
+
           <p v-if="!dossier.cohort_id" class="muted">Сохраните когорту, чтобы выполнить расчёт.</p>
           <p v-else-if="selected && !reason.trim() && !activeVersionIsOld" class="muted">Укажите причину, чтобы сохранить новую версию.</p>
           <div class="toolbar market-actions">
@@ -762,8 +902,17 @@ const charts = computed(() => {
             <button type="submit" :disabled="pending || !dossier.cohort_id || activeVersionIsOld || (selected && !reason.trim())"
               @click="submitMode = 'save'">{{ selected ? 'Сохранить новую версию' : 'Сохранить сценарий' }}</button>
           </div>
+          </template>
         </form>
       </section>
+      <div v-if="error" class="notice" :class="{ error: conflict || issues.length }" role="alert">
+        {{ error }}
+        <button v-if="conflict" type="button" @click="rebaseDraft">Загрузить актуальную версию и сохранить черновик</button>
+      </div>
+      <nav v-if="canWrite" class="toolbar" aria-label="Переход между этапами">
+        <button v-if="step > 0" type="button" :disabled="pending" @click="go(step - 1)">Назад</button>
+        <button v-if="step < 4" type="button" :disabled="pending || (step === 0 && !dossier.cohort_id)" @click="go(step + 1)">Далее</button>
+      </nav>
     </template>
   </div>
 </template>
@@ -786,5 +935,5 @@ const charts = computed(() => {
 .range-table {min-width:42rem;}
 .range-table input {width:6.5rem;max-width:100%;}
 .fields:has(small) {align-items:start;}
-[aria-pressed="true"] {font-weight:700;border-color:var(--accent);}
+[aria-current="step"], [aria-pressed="true"] {font-weight:700;border-color:var(--accent);}
 </style>

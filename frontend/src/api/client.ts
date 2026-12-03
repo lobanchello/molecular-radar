@@ -1,4 +1,6 @@
 import { computed, shallowRef } from 'vue'
+import { safeFieldDetails, type FieldError } from './validation'
+export type { FieldError } from './validation'
 export type Page<T> = { items: T[]; total: number; limit: number; offset: number }
 export type QueryValue = string | number | boolean | null | undefined
 export type Query = Record<string, QueryValue | readonly QueryValue[]>
@@ -7,7 +9,6 @@ let resourceNotFound: ((path: string, query: Query | undefined) => void) | undef
 export function setResourceNotFoundHandler(handler: typeof resourceNotFound) {
   resourceNotFound = handler
 }
-export type FieldError = { field: (string | number)[]; code: string; message: string }
 type ErrorPayload = { code?: string; message?: string; details?: { fields?: FieldError[] } | null }
 
 export class ApiError extends Error {
@@ -19,6 +20,7 @@ export class ApiError extends Error {
 
 export const demoMode = import.meta.env.VITE_API_MODE === 'demo'
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '')
+const networkError = 'Не удалось связаться с сервером. Проверьте подключение и повторите попытку.'
 const genericError = 'Не удалось выполнить операцию. Попробуйте позже.'
 const messages: Record<number, string> = {
   401: 'Сессия истекла. Войдите снова.',
@@ -31,15 +33,6 @@ const messages: Record<number, string> = {
   503: genericError,
 }
 
-
-// Keep machine-readable error codes for application logic, not for rendering.
-// Never pass free-form server messages to user-facing views.
-function safeFieldDetails(payload: ErrorPayload): ErrorPayload['details'] {
-  if (!Array.isArray(payload.details?.fields)) return null
-  return { fields: payload.details.fields.filter(item => Array.isArray(item.field)).map(item => ({
-    field: item.field, code: item.code, message: 'Проверьте значение поля.',
-  })) }
-}
 
 export type Role = 'viewer' | 'researcher' | 'admin'
 export interface UserProfile { id: string; username: string; role: Role; is_active: boolean; created_at: string }
@@ -66,7 +59,7 @@ async function raw(path: string, init: RequestInit = {}) {
     return await fetch(baseUrl + path, { ...init, cache: 'no-store', credentials: 'same-origin' })
   } catch (error) {
     if (init.signal?.aborted) throw error
-    throw new ApiError(0, 'NETWORK_ERROR', genericError)
+    throw new ApiError(0, 'NETWORK_ERROR', networkError)
   }
 }
 async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
@@ -79,7 +72,7 @@ async function authResponse<T>(path: string, init: RequestInit): Promise<T> {
       : path === '/auth/login' && (response.status === 401 || response.status === 403)
         ? 'Не удалось войти. Проверьте введённые данные.'
         : messages[response.status] ?? genericError
-    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, safeFieldDetails(payload))
+    throw new ApiError(response.status, payload.code ?? 'HTTP_ERROR', message, path.startsWith('/auth/') ? null : safeFieldDetails(payload))
   }
   return (response.status === 204 ? undefined : await response.json()) as T
 }
@@ -192,11 +185,13 @@ async function request(path: string, options: ApiOptions) {
     }
   } catch (error) {
     if (signal?.aborted || error instanceof ApiError) throw error
-    throw new ApiError(0, 'NETWORK_ERROR', genericError, null)
+    throw new ApiError(0, 'NETWORK_ERROR', networkError, null)
   }
   if (!response.ok) {
     const payload: ErrorPayload = await response.json().catch(() => ({}))
-    const message = response.status >= 500 ? genericError : messages[response.status] ?? genericError
+    const message = demoMode && payload.code === 'DEMO_UNAVAILABLE'
+      ? 'Действие доступно при подключении сервера.'
+      : response.status >= 500 ? genericError : messages[response.status] ?? genericError
     if (response.status === 404 && method === 'GET' && !signal?.aborted) {
       resourceNotFound?.(path, options.query)
     }
