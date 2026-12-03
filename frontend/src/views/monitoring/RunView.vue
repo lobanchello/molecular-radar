@@ -242,6 +242,7 @@ watch([runId, retry], ([id], _prior, clean) => {
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
       <div v-if="outcome" class="notice"><strong>{{ outcome.label }}</strong><p>{{ outcome.description }}</p><ul v-if="outcome.reasons.length"><li v-for="reason in outcome.reasons" :key="reason">{{ reason }}</li></ul></div>
+      <p v-if="Number((run.statistics.local_discovery as Record<string,number> | undefined)?.local_relevant ?? 0) > 0" class="muted">Резервная проверка публикаций: {{ (run.statistics.local_discovery as Record<string,number>).local_checked }} проверено, {{ (run.statistics.local_discovery as Record<string,number>).local_failed }} ошибок, {{ (run.statistics.local_discovery as Record<string,number>).local_remaining }} вне бюджета.</p>
       <dl v-if="run.statistics.event_filter_counts" class="muted">
         <template v-for="(label, key) in { observed_events:'Событий извлечено до фильтрации', outside_period_or_cutoff:'Вне периода или даты среза', excluded_kind:'Исключено по типу', excluded_country:'Исключено по стране', matching_events:'Прошло фильтры (до удаления дублей)', unknown_jurisdiction:'Из них с неустановленной юрисдикцией' }" :key="key">
           <dt>{{ label }}</dt><dd>{{ (run.statistics.event_filter_counts as Record<string, number>)[key] ?? '—' }}</dd>

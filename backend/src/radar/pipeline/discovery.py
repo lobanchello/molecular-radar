@@ -18,7 +18,30 @@ from radar.pipeline.source_policy import DISCOVERY_DOMAINS, regional_task
 from radar.pipeline.search_budget import disable_search, search_time_available
 
 DOCUMENT_LIMIT = 2
+LOCAL_DOCUMENT_LIMIT = 6
 REGION_HINTS = DISCOVERY_DOMAINS
+
+
+def local_discovery_queue(rows, dictionary, run, *, limit=LOCAL_DOCUMENT_LIMIT):
+    """Prioritize recently published/updated, disease-relevant documents already in the run."""
+    from radar.pipeline.collector import observed_at
+
+    eligible = [r for r in rows if observed_at(r, run.as_of)
+                and disease_match([r.content], dictionary) and r.content.strip()]
+    def order(row):
+        latest = row.updated_at or row.published_at
+        recent = bool(latest and run.period_start <= latest.date() <= run.period_end)
+        return (recent, latest or row.fetched_at, str(row.id))
+    eligible.sort(key=order, reverse=True)
+    return [str(r.id) for r in eligible[:limit]], len(eligible)
+
+
+def finish_local_document(discovery, *, failed=False):
+    discovery["pending"].pop(0)
+    key = "local_failed" if failed else "local_checked"
+    discovery[key] = discovery.get(key, 0) + 1
+    if not discovery["pending"]:
+        discovery["step"] = "done"
 
 
 def next_region(discovery, regions):
@@ -145,10 +168,12 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
     regions = context["countries"] or ["US"]
     region = regions[min(discovery.get("region_index", 0), len(regions) - 1)]
-    context["countries"] = [region]
     stage = discovery["step"]
+    if stage != "local_extract":
+        context["countries"] = [region]
     try:
         if stage == "search" and not search_time_available(run, state):
+            discovery["incomplete"] = True
             discovery["step"] = "done"
         elif stage == "search":
             domains = list(REGION_HINTS[region])
@@ -178,7 +203,7 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
                 discovery["step"] = "extract"
             else:
                 next_region(discovery, regions)
-        elif stage == "extract":
+        elif stage in {"extract", "local_extract"}:
             record_id = discovery["pending"][0]
             row = next((row for row in rows if str(row.id) == record_id), None)
             corpus = extract_corpus(row, dictionary) if row else []
@@ -211,9 +236,12 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
                 state["notes"].append(
                     "A retrieved discovery document did not establish disease relevance"
                 )
-            discovery["pending"].pop(0)
-            if not discovery["pending"]:
-                next_region(discovery, regions)
+            if stage == "local_extract":
+                finish_local_document(discovery, failed=not corpus or not isinstance(answer.get("result"), dict) or answer.get("status") != "completed")
+            else:
+                discovery["pending"].pop(0)
+                if not discovery["pending"]:
+                    next_region(discovery, regions)
     except RateLimitError as exc:
         from radar.core.config import settings
 
@@ -228,13 +256,24 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
             await checkpoint(attempt, state, collected, stage="retry_wait")
             await attempt.update_progress({"ai_wait_seconds": round(delay)})
             raise StageDeferred(delay) from None
-        next_region(discovery, regions)
+        discovery["incomplete"] = True
+        if stage == "local_extract":
+            discovery["local_remaining"] += len(discovery["pending"])
+            discovery["step"] = "done"
+        else:
+            next_region(discovery, regions)
         state["notes"].append(f"Discovery {region} quota exceeds permitted wait; retry_after={delay:.0f}s")
     except BudgetExhausted:
+        discovery["incomplete"] = True
+        if stage == "local_extract":
+            discovery["local_remaining"] += len(discovery["pending"])
         discovery["step"] = "done"
         state["notes"].append("AI run budget exhausted before discovery completed")
     except (TemporaryError, PermanentError) as exc:
-        if stage == "search" and disable_search(state, exc):
+        discovery["incomplete"] = True
+        if stage == "local_extract":
+            finish_local_document(discovery, failed=True)
+        elif stage == "search" and disable_search(state, exc):
             discovery["step"] = "done"
         elif stage == "extract" and discovery.get("pending"):
             discovery["pending"].pop(0)

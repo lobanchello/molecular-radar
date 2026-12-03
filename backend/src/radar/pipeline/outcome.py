@@ -19,7 +19,7 @@ def classify_outcome(*, events, candidates, coverage, errors, saved, state,
         reasons.append("discovery_incomplete")
     if discovery.get("local_remaining", 0) or discovery.get("local_failed", 0):
         reasons.append("local_extraction_incomplete")
-    if unstructured_count and not jobs and discovery.get("local_checked", 0) < unstructured_count:
+    if unstructured_count and not jobs and (not discovery.get("local_started") or discovery.get("local_checked", 0) < discovery.get("local_relevant", unstructured_count)):
         reasons.append("unstructured_not_fully_checked")
     if any(job.get("finish_reason") or job.get("step") != "done" for job in jobs):
         reasons.append("analysis_interrupted")

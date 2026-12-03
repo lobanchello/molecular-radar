@@ -31,7 +31,7 @@ from radar.pipeline.agent_workflow import (
 from radar.pipeline.benchmark import load_benchmark, release_quality, run_scope
 from radar.pipeline.collection_stage import CollectedRun, _store, collect_run
 from radar.pipeline.collector import collect_query
-from radar.pipeline.discovery import discovery_domains, discovery_step, saved_events
+from radar.pipeline.discovery import discovery_domains, discovery_step, local_discovery_queue, saved_events
 from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
 from radar.pipeline.logic import (
@@ -660,6 +660,7 @@ class RadarPipelineExecutor:
                     if browser_ready:
                         state["discovery"] = {"step": "search"}
                     elif not jobs:
+                        state["discovery"] = {"step": "done"}
                         state["notes"].append(
                             "No ranked candidate with eligible, attributable events"
                         )
@@ -679,7 +680,7 @@ class RadarPipelineExecutor:
                     )
                     for job in state["jobs"]:
                         finish_incomplete(job, "owner_stop" if context.statistics.get("control") == "stop_requested" else "time_budget")
-                elif discovery and discovery["step"] != "done" and browser_ready:
+                elif discovery and discovery["step"] != "done" and (browser_ready or discovery["step"] == "local_extract"):
                     async with DurableAIClient(
                         self.attempt,
                         settings.ai_service_url,
@@ -691,6 +692,19 @@ class RadarPipelineExecutor:
                         )
                 if discovery and not discovery.get("ranked") and not stopped:
                     state["jobs"] = ranked_jobs()
+                    if not state["jobs"] and not discovery.get("local_started"):
+                        pending, relevant_count = local_discovery_queue(
+                            [r for r in unstructured if str(r.id) in public_ids],
+                            dictionary, context,
+                            limit=min(6, settings.pipeline_ai_document_limit) if settings.pipeline_ai_document_limit >= 0 else 6,
+                        )
+                        discovery.update(local_started=True, local_relevant=relevant_count,
+                                         local_checked=0, local_failed=0,
+                                         local_remaining=relevant_count - len(pending))
+                        if pending:
+                            discovery.update(step="local_extract", pending=pending)
+                            await checkpoint(self.attempt, state, collected, stage="analyzing")
+                            raise StageDeferred(0)
                     discovery["ranked"] = True
                     if not state["jobs"]:
                         state["notes"].append(
@@ -965,6 +979,8 @@ class RadarPipelineExecutor:
                 analysis_expected=agent_mode and not saved,
             )
             stats["research_outcome"] = outcome
+            discovery_stats = (state or {}).get("discovery") or {}
+            stats["local_discovery"] = {key: discovery_stats.get(key, 0) for key in ("local_relevant", "local_checked", "local_failed", "local_remaining")}
             stats["event_filter_counts"] = filter_counts(context, events)
             output = RunOutput(
                 snap.id,
