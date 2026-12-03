@@ -10,7 +10,8 @@ permissions:
   contents: read
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    # Playwright 1.58.2 supplies Chromium dependencies for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:
       postgres:
@@ -64,7 +65,7 @@ jobs:
           npm install --global pnpm@11.25.0
           pnpm install --frozen-lockfile
           pnpm run build
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps --only-shell chromium
       - name: Exercise the offline release with PostgreSQL, Redis and Taskiq
         env:
           DATABASE_URL: postgresql+psycopg://test:test@127.0.0.1:5432/radar_browser_test
