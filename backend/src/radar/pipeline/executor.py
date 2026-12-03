@@ -50,6 +50,7 @@ from radar.pipeline.persistence import build_release
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.russia_common import shared_russia_step
 from radar.pipeline.search_planner import plan_queries
+from radar.pipeline.outcome import classify_outcome, filter_counts
 from radar.pipeline.structured_facts import candidate_facts
 from radar.repositories.source_records import SourceRecordRepository
 from radar.services.runs import RunOutput, RunService
@@ -957,25 +958,20 @@ class RadarPipelineExecutor:
             }
             if quality is not None:
                 stats["quality"] = quality
-            incomplete = bool(
-                collected.errors
-                or saved
-                or not result["events"]
-                or any(
-                    "review" in n
-                    or "incomplete" in n
-                    or "limit" in n.lower()
-                    or "not " in n.lower()
-                    for n in self.notes
-                    if not n.startswith("Research observations")
-                )
+            outcome = classify_outcome(
+                events=len(result["events"]), candidates=len(result["candidates"]),
+                coverage=collected.coverage, errors=collected.errors, saved=saved,
+                state=state, unstructured_count=len(unstructured), ai_state=ai_state,
+                analysis_expected=agent_mode and not saved,
             )
+            stats["research_outcome"] = outcome
+            stats["event_filter_counts"] = filter_counts(context, events)
             output = RunOutput(
                 snap.id,
                 result,
                 statistics=stats,
                 errors=collected.errors,
-                status="partial" if incomplete else "completed",
+                status="completed" if outcome["code"] in {"results_available", "no_matching_events"} else "partial",
             )
             await RunService(session, attempt_id=self.attempt.attempt_id).complete(
                 context.id, output

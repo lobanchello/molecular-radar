@@ -9,11 +9,13 @@ import {
   type RunDetail, type Snapshot, type SourceRun,
 } from '../../api/monitoring'
 import SourceRuns from './SourceRuns.vue'
+import { researchOutcome } from '../../api/researchOutcome'
 
 const route = useRoute()
 const router = useRouter()
 const runId = computed(() => String(route.params.runId))
 const run = ref<RunDetail>()
+const outcome = computed(() => researchOutcome(run.value))
 const sources = ref<SourceRun[]>([])
 const snapshot = ref<Snapshot>()
 const sourceNames = ref<Record<string, string>>({})
@@ -177,7 +179,7 @@ watch([runId, retry], ([id], _prior, clean) => {
       <h1>Состояние запуска</h1>
       <p v-if="diseaseName" class="muted">{{ diseaseName }}</p>
     </div>
-    <RouterLink v-if="ready(run?.status)" class="primary" :to="runPath(runId, '/results')">Открыть выпуск</RouterLink>
+    <RouterLink v-if="ready(run?.status)" class="primary" :to="runPath(runId, '/results')">{{ outcome?.empty ? 'Открыть отчёт поиска' : 'Открыть выпуск' }}</RouterLink>
     <RouterLink v-else-if="run?.status === 'failed' && canResearch" class="primary" :to="{ path: '/search', query: { retry: runId } }">Повторить с теми же параметрами</RouterLink>
   </header>
   <p v-if="loading" class="notice" aria-live="polite">Загружаем состояние запуска…</p>
@@ -187,7 +189,7 @@ watch([runId, retry], ([id], _prior, clean) => {
     <section class="panel">
       <div class="toolbar">
         <h2>Ход обработки</h2>
-        <span class="badge" :data-status="run.status" role="status">{{ run.stage === 'cancelled' ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'На паузе') : displayLabel(runStatuses, run.status) }}</span>
+        <span class="badge" :data-status="run.status" role="status">{{ outcome?.label ?? (run.stage === 'cancelled' ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'На паузе') : displayLabel(runStatuses, run.status)) }}</span>
       </div>
       <div v-if="canControl" class="toolbar run-controls">
         <button v-if="updating && !paused && controlState !== 'stop_requested'" :disabled="controlBusy" @click="control('pause')">Пауза</button>
@@ -202,8 +204,9 @@ watch([runId, retry], ([id], _prior, clean) => {
       <p v-if="updating && controlState === 'stop_requested'" class="notice">Остановка запрошена; завершается текущий шаг.</p>
       <p v-if="updating && paused" class="notice">Контрольные точки сохранены между этапами. Пауза ограничена общим сроком жизни запуска.</p>
       <div v-if="typeof run.statistics.agent_candidates_total === 'number'" class="agent-progress">
-        <strong>Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
-        <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
+        <strong v-if="Number(run.statistics.agent_candidates_total) > 0">Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
+        <p v-else class="muted">Кандидаты для углублённого анализа не отобраны.</p>
+        <progress v-if="Number(run.statistics.agent_candidates_total) > 0" :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
         <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Кандидатов с заключениями и проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
         <p v-if="Number(run.statistics.agent_candidates_interrupted ?? 0) > 0" class="notice">Досрочно завершена обработка кандидатов: {{ run.statistics.agent_candidates_interrupted }}. Необработанные разделы не считаются подтверждёнными.</p>
         <p v-if="run.statistics.browser_disabled_reason" class="notice">Дополнительный веб-поиск остановлен: {{ searchStopLabels[String(run.statistics.browser_disabled_reason)] || 'ограничение сервиса' }}. Используются сохранённые источники.</p>
@@ -228,7 +231,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
         <div><dt>Найдено записей</dt><dd>{{ run.statistics.raw_record_count ?? records }}</dd></div>
-        <div><dt>Доступно для анализа</dt><dd>{{ records }}</dd></div>
+        <div><dt>Записей, допустимых по дате среза</dt><dd>{{ records }}</dd></div>
         <div v-if="typeof run.statistics.grounded_record_count === 'number'"><dt>Источники с цитатами в выводах</dt><dd>{{ run.statistics.grounded_record_count }}</dd></div>
         <div v-if="typeof run.statistics.structured_record_count === 'number'"><dt>Источники структурированных фактов</dt><dd>{{ run.statistics.structured_record_count }}</dd></div>
         <div><dt>Длительность обработки</dt><dd>{{ elapsed }}</dd></div>
@@ -238,7 +241,12 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div v-if="updating && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Пауза до повторной попытки</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
-      <p v-if="run.status === 'partial'" class="notice">Обработка завершена; результаты доступны. Покрытие источников и анализа ограничено — подробности ниже.</p>
+      <div v-if="outcome" class="notice"><strong>{{ outcome.label }}</strong><p>{{ outcome.description }}</p><ul v-if="outcome.reasons.length"><li v-for="reason in outcome.reasons" :key="reason">{{ reason }}</li></ul></div>
+      <dl v-if="run.statistics.event_filter_counts" class="muted">
+        <template v-for="(label, key) in { observed_events:'Событий извлечено до фильтрации', outside_period_or_cutoff:'Вне периода или даты среза', excluded_kind:'Исключено по типу', excluded_country:'Исключено по стране', matching_events:'Прошло фильтры (до удаления дублей)', unknown_jurisdiction:'Из них с неустановленной юрисдикцией' }" :key="key">
+          <dt>{{ label }}</dt><dd>{{ (run.statistics.event_filter_counts as Record<string, number>)[key] ?? '—' }}</dd>
+        </template>
+      </dl>
       <p v-if="run.status === 'failed'" class="notice" role="alert">Пригодного выпуска нет. Проверьте состояние источников или повторите запуск.</p>
       <p v-if="snapshot?.kind === 'reconstructed'" class="notice">Исторический срез восстановлен по доступным версиям источников. Покрытие на выбранную дату может быть неполным.</p>
       <p v-else-if="snapshot?.limitations?.length" class="notice">У среза есть ограничения доказательств. Учитывайте покрытие источников при чтении выпуска.</p>
