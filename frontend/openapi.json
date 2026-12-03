@@ -6267,6 +6267,112 @@
         ]
       }
     },
+    "/api/v1/market/scenarios/prepare": {
+      "post": {
+        "tags": [
+          "Market"
+        ],
+        "summary": "Prepare Scenarios",
+        "operationId": "prepare_scenarios_api_v1_market_scenarios_prepare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioPlanResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or version conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/market/scenarios": {
       "get": {
         "tags": [
@@ -7435,11 +7541,6 @@
           "200": {
             "description": "Exported file",
             "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              },
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                 "schema": {
                   "type": "string",
@@ -9341,6 +9442,11 @@
           },
           "inputs": {
             "$ref": "#/components/schemas/MarketInputs-Input"
+          },
+          "auto_plan": {
+            "type": "boolean",
+            "title": "Auto Plan",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -9963,10 +10069,7 @@
           },
           "format": {
             "type": "string",
-            "enum": [
-              "json",
-              "xlsx"
-            ],
+            "const": "xlsx",
             "title": "Format"
           }
         },
@@ -11565,10 +11668,7 @@
           },
           "format": {
             "type": "string",
-            "enum": [
-              "json",
-              "xlsx"
-            ],
+            "const": "xlsx",
             "title": "Format"
           }
         },
@@ -11754,6 +11854,15 @@
       "JsonValue": {},
       "MarketInputs-Input": {
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "forecast",
+              "evidence"
+            ],
+            "title": "Mode",
+            "default": "forecast"
+          },
           "population": {
             "type": "integer",
             "minimum": 0.0,
@@ -11909,6 +12018,15 @@
       },
       "MarketInputs-Output": {
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "forecast",
+              "evidence"
+            ],
+            "title": "Mode",
+            "default": "forecast"
+          },
           "population": {
             "type": "integer",
             "minimum": 0.0,
@@ -12852,6 +12970,74 @@
               }
             ],
             "title": "Denominator"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "source",
+              "user_verified",
+              "user",
+              "expert",
+              "ai",
+              "derived",
+              "price_reference"
+            ],
+            "title": "Origin",
+            "default": "legacy"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "source_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Date"
+          },
+          "geography": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Geography"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "range_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Basis"
           }
         },
         "additionalProperties": false,
@@ -13381,7 +13567,6 @@
               "format": "uuid"
             },
             "type": "array",
-            "minItems": 1,
             "title": "Source Ids"
           },
           "countries": {
@@ -13438,7 +13623,6 @@
           "period_start",
           "period_end",
           "as_of",
-          "source_ids",
           "countries",
           "event_kinds"
         ],
@@ -13737,6 +13921,11 @@
           },
           "inputs": {
             "$ref": "#/components/schemas/MarketInputs-Input"
+          },
+          "auto_plan": {
+            "type": "boolean",
+            "title": "Auto Plan",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -13746,6 +13935,64 @@
           "inputs"
         ],
         "title": "ScenarioPatch"
+      },
+      "ScenarioPlanRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "dossier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dossier Id"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/MarketInputs-Input"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason",
+          "dossier_id",
+          "inputs"
+        ],
+        "title": "ScenarioPlanRequest"
+      },
+      "ScenarioPlanResult": {
+        "properties": {
+          "scenarios": {
+            "items": {
+              "$ref": "#/components/schemas/ScenarioRead"
+            },
+            "type": "array",
+            "title": "Scenarios"
+          },
+          "sensitivity": {
+            "items": {
+              "$ref": "#/components/schemas/SensitivityResult"
+            },
+            "type": "array",
+            "title": "Sensitivity"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scenarios",
+          "sensitivity",
+          "limitations"
+        ],
+        "title": "ScenarioPlanResult"
       },
       "ScenarioRead": {
         "properties": {
@@ -13875,6 +14122,36 @@
           "status"
         ],
         "title": "SearchQueryLog"
+      },
+      "SensitivityResult": {
+        "properties": {
+          "parameter": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Parameter"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "annual_revenue": {
+            "type": "string",
+            "title": "Annual Revenue"
+          },
+          "delta": {
+            "type": "string",
+            "title": "Delta"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parameter",
+          "value",
+          "annual_revenue",
+          "delta"
+        ],
+        "title": "SensitivityResult"
       },
       "SnapshotComparison": {
         "properties": {
@@ -15560,6 +15837,30 @@
             ],
             "title": "Line Of Therapy"
           },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "territory": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Territory"
+          },
           "inclusion": {
             "items": {
               "type": "string",
@@ -15642,6 +15943,30 @@
               }
             ],
             "title": "Assumption"
+          },
+          "population_source_record_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Population Source Record Id"
+          },
+          "population_assumption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Population Assumption"
           }
         },
         "additionalProperties": false,

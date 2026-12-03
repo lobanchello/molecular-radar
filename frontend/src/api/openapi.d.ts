@@ -641,6 +641,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/market/scenarios/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare Scenarios */
+        post: operations["prepare_scenarios_api_v1_market_scenarios_prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/market/scenarios": {
         parameters: {
             query?: never;
@@ -1076,6 +1093,11 @@ export interface components {
              */
             kind: "low" | "base" | "high";
             inputs: components["schemas"]["MarketInputs-Input"];
+            /**
+             * Auto Plan
+             * @default false
+             */
+            auto_plan: boolean;
         };
         /** CalculationResult */
         CalculationResult: {
@@ -1268,9 +1290,9 @@ export interface components {
             to_run_id: string;
             /**
              * Format
-             * @enum {string}
+             * @constant
              */
-            format: "json" | "xlsx";
+            format: "xlsx";
         };
         /** DecisionInput */
         DecisionInput: {
@@ -1813,9 +1835,9 @@ export interface components {
             resource_id: string;
             /**
              * Format
-             * @enum {string}
+             * @constant
              */
-            format: "json" | "xlsx";
+            format: "xlsx";
         };
         /** Health */
         Health: {
@@ -1873,6 +1895,12 @@ export interface components {
         JsonValue: unknown;
         /** MarketInputs */
         "MarketInputs-Input": {
+            /**
+             * Mode
+             * @default forecast
+             * @enum {string}
+             */
+            mode: "forecast" | "evidence";
             /** Population */
             population: number;
             /** Eligibility Share */
@@ -1909,6 +1937,12 @@ export interface components {
         };
         /** MarketInputs */
         "MarketInputs-Output": {
+            /**
+             * Mode
+             * @default forecast
+             * @enum {string}
+             */
+            mode: "forecast" | "evidence";
             /** Population */
             population: number;
             /** Eligibility Share */
@@ -2320,6 +2354,25 @@ export interface components {
             unit: string;
             /** Denominator */
             denominator?: string | null;
+            /**
+             * Origin
+             * @default legacy
+             * @enum {string}
+             */
+            origin: "legacy" | "source" | "user_verified" | "user" | "expert" | "ai" | "derived" | "price_reference";
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Source Date */
+            source_date?: string | null;
+            /** Geography */
+            geography?: string | null;
+            /** Context */
+            context?: string | null;
+            /** Range Basis */
+            range_basis?: string | null;
         };
         /** PatentRead */
         PatentRead: {
@@ -2535,7 +2588,7 @@ export interface components {
              */
             as_of: string;
             /** Source Ids */
-            source_ids: string[];
+            source_ids?: string[];
             /** Countries */
             countries: string[];
             /** Event Kinds */
@@ -2679,6 +2732,31 @@ export interface components {
             /** Reason */
             reason: string;
             inputs: components["schemas"]["MarketInputs-Input"];
+            /**
+             * Auto Plan
+             * @default false
+             */
+            auto_plan: boolean;
+        };
+        /** ScenarioPlanRequest */
+        ScenarioPlanRequest: {
+            /** Reason */
+            reason: string;
+            /**
+             * Dossier Id
+             * Format: uuid
+             */
+            dossier_id: string;
+            inputs: components["schemas"]["MarketInputs-Input"];
+        };
+        /** ScenarioPlanResult */
+        ScenarioPlanResult: {
+            /** Scenarios */
+            scenarios: components["schemas"]["ScenarioRead"][];
+            /** Sensitivity */
+            sensitivity: components["schemas"]["SensitivityResult"][];
+            /** Limitations */
+            limitations: string[];
         };
         /** ScenarioRead */
         ScenarioRead: {
@@ -2726,6 +2804,17 @@ export interface components {
             records_count?: number | null;
             /** Error */
             error?: string | null;
+        };
+        /** SensitivityResult */
+        SensitivityResult: {
+            /** Parameter */
+            parameter: string;
+            /** Value */
+            value: string;
+            /** Annual Revenue */
+            annual_revenue: string;
+            /** Delta */
+            delta: string;
         };
         /** SnapshotComparison */
         SnapshotComparison: {
@@ -3224,6 +3313,10 @@ export interface components {
             age_max?: number | string | null;
             /** Line Of Therapy */
             line_of_therapy?: string | null;
+            /** Severity */
+            severity?: string | null;
+            /** Territory */
+            territory?: string | null;
             /** Inclusion */
             inclusion?: string[];
             /** Exclusion */
@@ -3243,6 +3336,10 @@ export interface components {
             source_record_id?: string | null;
             /** Assumption */
             assumption?: string | null;
+            /** Population Source Record Id */
+            population_source_record_id?: string | null;
+            /** Population Assumption */
+            population_assumption?: string | null;
         };
         /** TokenPair */
         TokenPair: {
@@ -7273,6 +7370,93 @@ export interface operations {
             };
         };
     };
+    prepare_scenarios_api_v1_market_scenarios_prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScenarioPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioPlanResult"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description State or version conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_scenarios_api_v1_market_scenarios_get: {
         parameters: {
             query: {
@@ -8079,7 +8263,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": Record<string, never>;
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 };
             };

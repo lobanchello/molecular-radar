@@ -11,7 +11,7 @@ from radar.core.exceptions.market import (
 from radar.core.security.principal import CurrentUser
 from radar.db.models import MarketScenario
 from radar.market.calculator import calculate
-from radar.market.scenario_builder import build_scenarios, sensitivity
+from radar.market.scenario_builder import build_scenarios, sensitivity, uniform_plan, with_uniform_plan
 from radar.repositories.dossiers import DossierRepository
 from radar.repositories.market import MarketScenarioRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -20,6 +20,7 @@ from radar.schemas.market import (
     MarketInputs,
     ScenarioPatch,
     ScenarioPlanRequest,
+    ScenarioPlanResult,
     ScenarioRead,
 )
 
@@ -63,6 +64,14 @@ def parameter_range(key, evidence, value):
         )
 
 
+def requested_inputs(payload):
+    if not payload.auto_plan:
+        return payload.inputs
+    if "uptake_share" not in payload.inputs.parameter_evidence:
+        raise InvalidMarketInputsError("An automatic plan requires a documented uptake share.")
+    return with_uniform_plan(payload.inputs)
+
+
 class MarketService:
     def __init__(self, session):
         self.session = session
@@ -84,13 +93,33 @@ class MarketService:
                 "Dossier requires a saved Russian target cohort."
             )
         # Evidence for numerical and dimensional assumptions, not for constant RUB itself.
-        required = set(MarketInputs.model_fields) - {"parameter_evidence", "currency"}
-        if not required <= inputs.parameter_evidence.keys():
-            raise InvalidMarketInputsError("Parameter evidence is incomplete.")
+        required = set(MarketInputs.model_fields) - {"parameter_evidence", "currency", "mode"}
+        missing = required - inputs.parameter_evidence.keys()
+        if missing:
+            raise InvalidMarketInputsError("Parameter evidence is incomplete: " + ", ".join(sorted(missing)))
+        insufficient = []
+        for key in required:
+            basis = inputs.parameter_evidence[key]
+            if basis.origin == "ai" and not basis.confirmed:
+                raise InvalidMarketInputsError(f"AI assumption requires user confirmation: {key}.")
+            if inputs.mode != "evidence":
+                continue
+            if key == "monthly_new_patients" and basis.origin == "derived":
+                if inputs.monthly_new_patients != uniform_plan(inputs):
+                    insufficient.append(key)
+                continue
+            supported = basis.confirmed and (
+                basis.origin == "user_verified"
+                or (basis.origin in {"source", "derived"} and basis.source_record_id is not None)
+            )
+            if not supported or (key in {"population", "net_price"} and basis.geography != "RU"):
+                insufficient.append(key)
+        if insufficient:
+            raise InvalidMarketInputsError("Evidence mode requires confirmed inputs: " + ", ".join(sorted(insufficient)))
         for key, e in inputs.parameter_evidence.items():
             if key.endswith("_share") and not e.denominator:
                 raise InvalidMarketInputsError("Shares require a denominator.")
-            if e.date > utcnow().date():
+            if e.date > utcnow().date() or (e.source_date and e.source_date > utcnow().date()):
                 raise InvalidMarketInputsError(
                     "Evidence assessment date cannot be in the future."
                 )
@@ -115,8 +144,9 @@ class MarketService:
         dossier = require(
             await self.dossiers.get_by_id(payload.dossier_id), DossierNotFoundError
         )
-        await self._validate_inputs(dossier, payload.inputs)
-        return calculate(payload.inputs)
+        inputs = requested_inputs(payload)
+        await self._validate_inputs(dossier, inputs)
+        return calculate(inputs)
 
     async def _save(self, dossier, kind, inputs, latest):
         await self._validate_inputs(dossier, inputs)
@@ -144,12 +174,14 @@ class MarketService:
             await self.dossiers.get_for_update(payload.dossier_id), DossierNotFoundError
         )
         latest = await self.market.get_latest_version(dossier.id, payload.kind)
-        return await self._save(dossier, payload.kind, payload.inputs, latest)
+        return await self._save(dossier, payload.kind, requested_inputs(payload), latest)
 
     @operation
     async def prepare_scenarios(self, payload: ScenarioPlanRequest, *, current_user: CurrentUser):
         await AccessService(self.session).require_dossier_write(payload.dossier_id, current_user)
         dossier = require(await self.dossiers.get_for_update(payload.dossier_id), DossierNotFoundError)
+        if payload.inputs.mode != "forecast":
+            raise InvalidMarketInputsError("Ranges are available in forecast mode.")
         await self._validate_inputs(dossier, payload.inputs)
         try:
             inputs = build_scenarios(payload.inputs)
@@ -167,16 +199,16 @@ class MarketService:
                     before=ScenarioRead.model_validate(latest).model_dump(mode="json"),
                     after=dto.model_dump(mode="json"),
                 )
-            saved.append(dto.model_dump(mode="json"))
-        return {
-            "scenarios": saved,
-            "sensitivity": sensitivity(inputs["base"]),
-            "limitations": [
-                "Scenario bounds come only from supplied ranges; absent bounds keep the base value.",
-                "Uniform monthly initiation is an explicit assumption, not predicted patient behavior.",
-                "Price, access and uptake bounds are independent; review their joint feasibility.",
+            saved.append(dto)
+        return ScenarioPlanResult(
+            scenarios=saved,
+            sensitivity=sensitivity(inputs["base"]),
+            limitations=[
+                "Параметры без диапазона одинаковы во всех сценариях.",
+                "Подключение пациентов равномерно распределено между месяцами после запуска.",
+                "Границы цены, доступа и проникновения заданы независимо. Совместную реалистичность оценивает исследователь.",
             ],
-        }
+        )
 
     @operation
     async def recalculate(
@@ -192,7 +224,7 @@ class MarketService:
         latest = await self.market.get_latest_version(dossier.id, old.kind)
         if latest.id != old.id:
             raise ScenarioVersionConflictError()
-        dto = await self._save(dossier, old.kind, payload.inputs, latest)
+        dto = await self._save(dossier, old.kind, requested_inputs(payload), latest)
         await self.reviews.record(
             entity_type="market_scenario",
             entity_id=dto.id,

@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal, Self
 from uuid import UUID
 
@@ -17,6 +18,8 @@ from .common import (
 from .dossiers import ActorReason
 
 ScenarioKind = Literal["low", "base", "high"]
+CalculationMode = Literal["forecast", "evidence"]
+ParameterOrigin = Literal["legacy", "source", "user_verified", "user", "expert", "ai", "derived", "price_reference"]
 
 
 class ParameterEvidence(Schema):
@@ -27,6 +30,12 @@ class ParameterEvidence(Schema):
     responsible: NonEmptyStr
     unit: NonEmptyStr
     denominator: NonEmptyStr | None = None
+    origin: ParameterOrigin = "legacy"
+    confirmed: bool = False
+    source_date: date | None = None
+    geography: NonEmptyStr | None = None
+    context: NonEmptyStr | None = None
+    range_basis: NonEmptyStr | None = None
 
     @model_validator(mode="after")
     def validate_evidence(self) -> Self:
@@ -36,6 +45,7 @@ class ParameterEvidence(Schema):
 
 
 class MarketInputs(Schema):
+    mode: CalculationMode = "forecast"
     population: Count
     eligibility_share: Share
     access_share: Share
@@ -56,6 +66,7 @@ class CalculateRequest(Schema):
     dossier_id: UUID
     kind: ScenarioKind
     inputs: MarketInputs
+    auto_plan: bool = False
 
 
 class ScenarioPlanRequest(ActorReason):
@@ -65,6 +76,7 @@ class ScenarioPlanRequest(ActorReason):
 
 class ScenarioPatch(ActorReason):
     inputs: MarketInputs
+    auto_plan: bool = False
 
 
 class MonthResult(Schema):
@@ -102,3 +114,16 @@ class ScenarioRead(ReadSchema):
     formula_version: str
     results: MarketResults
     created_at: datetime
+
+
+class SensitivityResult(Schema):
+    parameter: NonEmptyStr
+    value: NonNegativeDecimal
+    annual_revenue: NonNegativeDecimal
+    delta: Decimal
+
+
+class ScenarioPlanResult(Schema):
+    scenarios: list[ScenarioRead]
+    sensitivity: list[SensitivityResult]
+    limitations: list[str]

@@ -15,6 +15,8 @@ from radar.core.exceptions.dossiers import (
 from radar.core.exceptions.studies import CohortMismatchError, CohortNotFoundError
 from radar.core.security.principal import CurrentUser
 from radar.db.models import Claim, Cohort, Dossier
+from radar.market.parameter_resolver import cohort_proposal, parameter_drafts
+from radar.normalization.identifiers import canonical_text
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.claims import ClaimRepository
 from radar.repositories.dossiers import DossierRepository
@@ -152,14 +154,35 @@ class DossierService:
             for x in items(result, "alternatives")
             if cohort is not None and str(x["cohort_id"]) == str(cohort.id)
         ]
+        facts = (result.get("candidate_facts") or {}).get(cid) or {}
+        labels = facts.get("labels", [])
+        names = {canonical_text(candidate["name"]), *(canonical_text(a["alias"]) for a in candidate.get("aliases", []))}
+        observations = next(
+            (v for k, v in (result.get("market_observations") or {}).items() if canonical_text(k) in names), []
+        )
+        shared = result.get("russia_disease_evidence") or {}
+        observations = [*observations, *(item for label in labels for item in label.get("observations", [])),
+                        *shared.get("observations", [])]
+        draft = cohort_proposal(candidate, result) if cohort is None else None
+        market = {"items": alternatives} if alternatives else {}
+        if observations or draft or shared.get("assessment"):
+            market.update(market_observations=observations, target_cohort_draft=draft,
+                          disease_level_assessment=shared.get("assessment"),
+                          parameter_drafts=parameter_drafts(observations))
+        passport = {**candidate}
+        if labels:
+            passport["label_products"] = labels
+        if facts.get("applications"):
+            passport["regulatory_applications"] = facts["applications"]
         return DossierContent(
             run_id=run_id,
-            passport=candidate,
+            passport=passport,
             target_cohort=CohortRead.model_validate(cohort).model_dump(mode="json")
             if cohort
             else None,
             clinical_evidence={
                 "studies": studies,
+                "safety": [x for x in items(result, "study_safety") if str(x["study_id"]) in ids],
                 "results": [
                     x
                     for x in items(result, "study_results")
@@ -167,7 +190,7 @@ class DossierService:
                 ],
             },
             comparability=None,
-            russian_alternatives={"items": alternatives} if alternatives else None,
+            russian_alternatives=market or None,
             patent_assessment={"items": patents} if patents else None,
             technology=candidate.get("technology"),
             world_context=None,
@@ -344,25 +367,20 @@ class DossierService:
             payload.assessment_date <= utcnow().date(),
             "Assessment date is in the future.",
         )
-        if payload.source_record_id and not await SnapshotRepository(
-            self.session
-        ).contains_record(row.snapshot_id, payload.source_record_id):
-            raise EvidenceNotInSnapshotError()
+        snapshots = SnapshotRepository(self.session)
+        for record_id in {payload.source_record_id, payload.population_source_record_id} - {None}:
+            if not await snapshots.contains_record(row.snapshot_id, record_id):
+                raise EvidenceNotInSnapshotError()
         before = DossierSummary.model_validate(row).model_dump(mode="json")
         before["content"] = deepcopy(row.content)
         criteria = payload.model_dump(
             mode="json",
             include={
-                "source_record_id",
-                "assessment_date",
-                "line_of_therapy",
-                "inclusion",
-                "exclusion",
-                "population",
-                "population_min",
-                "population_max",
-                "assumption",
+                "source_record_id", "assessment_date", "line_of_therapy", "severity", "territory",
+                "inclusion", "exclusion", "population", "population_min", "population_max",
+                "assumption", "population_source_record_id", "population_assumption",
             },
+            exclude_unset=True,
         )
         criteria.update(
             snapshot_id=str(row.snapshot_id),

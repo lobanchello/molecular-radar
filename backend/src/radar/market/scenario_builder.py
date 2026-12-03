@@ -1,13 +1,20 @@
 """Scenario calculation from explicit ranges; never invent missing market data."""
+
 from decimal import Decimal, InvalidOperation
 
 from radar.market.calculator import calculate, floor
 from radar.schemas.market import MarketInputs, ParameterEvidence
 
 DIRECTIONS = {
-    "population": 1, "eligibility_share": 1, "access_share": 1,
-    "uptake_share": 1, "monthly_dropout_share": -1,
-    "net_price": 1, "launch_year": -1, "launch_month": -1,
+    "population": 1,
+    "eligibility_share": 1,
+    "access_share": 1,
+    "uptake_share": 1,
+    "monthly_dropout_share": -1,
+    "net_price": 1,
+    "daily_dose": 1,
+    "launch_year": -1,
+    "launch_month": -1,
 }
 INTEGER = {"population", "launch_year", "launch_month"}
 
@@ -41,8 +48,12 @@ def _bounds(evidence, base):
     else:
         return Decimal(str(base)), Decimal(str(base))
     try:
-        low, high = map(lambda value: Decimal(str(value)), values)
-        if not low.is_finite() or not high.is_finite() or not low <= Decimal(str(base)) <= high:
+        low, high = (Decimal(str(value)) for value in values)
+        if (
+            not low.is_finite()
+            or not high.is_finite()
+            or not low <= Decimal(str(base)) <= high
+        ):
             raise ValueError
         return low, high
     except (InvalidOperation, ValueError, TypeError) as exc:
@@ -53,14 +64,21 @@ def with_uniform_plan(inputs):
     evidence = dict(inputs.parameter_evidence)
     original = evidence.get("monthly_new_patients") or evidence["uptake_share"]
     evidence["monthly_new_patients"] = ParameterEvidence(
-        date=original.date, unit="patients/month", responsible=original.responsible,
+        date=original.date,
+        unit="patients/month",
+        responsible=original.responsible,
         range="Derived from explicit population, access, uptake and launch month",
+        origin="derived",
+        geography="RU",
         assumption="Uniform initiation after launch; remainder assigned to earliest months; no re-entry.",
     )
-    return MarketInputs.model_validate({
-        **inputs.model_dump(), "monthly_new_patients": uniform_plan(inputs),
-        "parameter_evidence": evidence,
-    })
+    return MarketInputs.model_validate(
+        {
+            **inputs.model_dump(),
+            "monthly_new_patients": uniform_plan(inputs),
+            "parameter_evidence": evidence,
+        }
+    )
 
 
 def build_scenarios(base):
@@ -83,23 +101,32 @@ def build_scenarios(base):
 
 def sensitivity(base):
     """One variable at a time; illustrative +/-20%, fixed other inputs."""
+    reference = calculate(base).results.annual_revenue
     result = []
-    for key in ("net_price", "uptake_share"):
+    for key in (
+        "population",
+        "net_price",
+        "access_share",
+        "uptake_share",
+        "daily_dose",
+        "monthly_dropout_share",
+    ):
         for factor in (Decimal("0.8"), Decimal("1.2")):
             value = getattr(base, key) * factor
-            if key == "uptake_share":
+            if key.endswith("_share"):
                 value = min(Decimal(1), value)
-            changed = with_uniform_plan(MarketInputs.model_validate({
-                **base.model_dump(), key: value
-            }))
-            result.append({
-                "parameter": key, "value": str(value),
-                "annual_revenue": str(calculate(changed).results.annual_revenue),
-            })
-    if base.launch_month < 12:
-        changed = with_uniform_plan(MarketInputs.model_validate({
-            **base.model_dump(), "launch_month": base.launch_month + 1,
-        }))
-        result.append({"parameter": "launch_month", "value": str(changed.launch_month),
-                       "annual_revenue": str(calculate(changed).results.annual_revenue)})
-    return result
+            if key == "population":
+                value = floor(value)
+            changed = with_uniform_plan(
+                MarketInputs.model_validate({**base.model_dump(), key: value})
+            )
+            revenue = calculate(changed).results.annual_revenue
+            result.append(
+                {
+                    "parameter": key,
+                    "value": str(value),
+                    "annual_revenue": str(revenue),
+                    "delta": str(revenue - reference),
+                }
+            )
+    return sorted(result, key=lambda item: -abs(Decimal(item["delta"])))

@@ -64,6 +64,8 @@ class TargetCohortCreate(ActorReason):
     age_min: NonNegativeDecimal | None = None
     age_max: NonNegativeDecimal | None = None
     line_of_therapy: NonEmptyStr | None = None
+    severity: NonEmptyStr | None = None
+    territory: NonEmptyStr | None = None
     inclusion: list[NonEmptyStr] = Field(default_factory=list, max_length=40)
     exclusion: list[NonEmptyStr] = Field(default_factory=list, max_length=40)
     population: Count | None = None
@@ -72,6 +74,8 @@ class TargetCohortCreate(ActorReason):
     assessment_date: date
     source_record_id: UUID | None = None
     assumption: NonEmptyStr | None = None
+    population_source_record_id: UUID | None = None
+    population_assumption: NonEmptyStr | None = None
 
     @model_validator(mode="after")
     def validate_cohort(self) -> Self:
@@ -91,6 +95,11 @@ class TargetCohortCreate(ActorReason):
             raise ValueError("A population estimate requires a range")
         elif not self.population_min <= self.population <= self.population_max:
             raise ValueError("Population estimate outside its range")
+        elif (
+            {"population_source_record_id", "population_assumption"} & self.model_fields_set
+            and not (self.population_source_record_id or self.population_assumption)
+        ):
+            raise ValueError("Population estimate requires its own source or assumption")
         return self
 
 

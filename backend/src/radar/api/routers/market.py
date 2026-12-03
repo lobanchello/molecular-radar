@@ -11,6 +11,7 @@ from radar.schemas.market import (
     CalculationResult,
     ScenarioPatch,
     ScenarioPlanRequest,
+    ScenarioPlanResult,
     ScenarioRead,
 )
 
@@ -27,7 +28,7 @@ async def calculate_market(
     return await service.calculate(payload, current_user=current_user)
 
 
-@router.post("/scenarios/prepare", status_code=201)
+@router.post("/scenarios/prepare", response_model=ScenarioPlanResult, status_code=201)
 async def prepare_scenarios(
     payload: ScenarioPlanRequest,
     service: MarketServiceDep,

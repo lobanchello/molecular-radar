@@ -78,7 +78,7 @@ const regionalSearch = computed(() => {
   })
 })
 const sectionNames: Record<string, string> = {global_clinical:'Клиника и безопасность',global_regulatory:'Регуляторика',russia_access:'Доступ в РФ',russia_market:'Рынок РФ',global_legal:'Права и технология',russia_legal:'Права в РФ'}
-const sectionLabels: Record<string,string> = {grounded:'Есть доказательства',partial:'Частично',invalid_or_insufficient:'Не подтверждено',no_evidence:'Нет источников',failed:'Ошибка',quota:'Ограничение квоты',not_evaluated:'Не обработано'}
+const sectionLabels: Record<string,string> = {grounded:'Есть доказательства',partial:'Частично',invalid_or_insufficient:'Выводы не прошли проверку или сведений недостаточно',no_evidence:'Нет источников',failed:'Ошибка',quota:'Ограничение квоты',not_evaluated:'Не обработано'}
 const candidateProgress = computed(() => {
   const value = run.value?.statistics.agent_section_progress
   if (!value || typeof value !== 'object' || Array.isArray(value)) return []
@@ -93,6 +93,19 @@ const candidateProgress = computed(() => {
 const records = computed(() => {
   const figure = run.value?.statistics.eligible_record_count ?? run.value?.statistics.raw_record_count ?? run.value?.statistics.records_after
   return typeof figure === 'number' ? figure : '—'
+})
+
+const searchStopLabels: Record<string, string> = {
+  SEARCH_DAILY_LIMIT: 'достигнут дневной лимит поиска',
+  SEARCH_CREDITS_EXHAUSTED: 'исчерпан лимит провайдера',
+  PROVIDER_AUTH_FAILED: 'провайдер отклонил авторизацию',
+  LIVE_SEARCH_DENIED: 'внешний поиск недоступен для этого запуска',
+}
+const unreportedUsage = computed(() => {
+  const account = run.value?.statistics.pipeline_ai_accounting
+  if (!account || typeof account !== 'object' || Array.isArray(account)) return 0
+  const value = (account as Record<string, unknown>).unreported_failures
+  return typeof value === 'number' ? value : 0
 })
 
 watch([runId, retry], ([id], _prior, clean) => {
@@ -181,7 +194,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
         <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Кандидатов с заключениями и проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
         <p v-if="Number(run.statistics.agent_candidates_interrupted ?? 0) > 0" class="notice">Досрочно завершена обработка кандидатов: {{ run.statistics.agent_candidates_interrupted }}. Необработанные разделы не считаются подтверждёнными.</p>
-        <p v-if="run.statistics.browser_disabled_reason" class="notice">Дополнительный веб-поиск остановлен ({{ run.statistics.browser_disabled_reason }}). Используются уже сохранённые источники.</p>
+        <p v-if="run.statistics.browser_disabled_reason" class="notice">Дополнительный веб-поиск остановлен: {{ searchStopLabels[String(run.statistics.browser_disabled_reason)] || 'ограничение сервиса' }}. Используются сохранённые источники.</p>
         <p v-if="typeof run.statistics.agent_candidates_analyzed_russia === 'number'" class="muted">Заключения по России: {{ run.statistics.agent_candidates_analyzed_russia }}</p>
         <p v-if="typeof run.statistics.market_candidates_with_observations === 'number'" class="muted">Кандидатов с экономическими наблюдениями: {{ run.statistics.market_candidates_with_observations }}</p>
         <div v-for="item in regionalSearch" :key="item.candidate" class="muted">
@@ -202,8 +215,14 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div><dt>Текущий этап</dt><dd>{{ stageNames[run.stage || ''] || '—' }}</dd></div>
         <div><dt>Начало</dt><dd>{{ displayTimestamp(run.started_at) }}</dd></div>
         <div><dt>Завершение</dt><dd>{{ displayTimestamp(run.finished_at) }}</dd></div>
-        <div><dt>Обработано записей</dt><dd>{{ records }}</dd></div>
+        <div><dt>Найдено записей</dt><dd>{{ run.statistics.raw_record_count ?? records }}</dd></div>
+        <div><dt>Доступно для анализа</dt><dd>{{ records }}</dd></div>
+        <div v-if="typeof run.statistics.grounded_record_count === 'number'"><dt>Источники с цитатами в выводах</dt><dd>{{ run.statistics.grounded_record_count }}</dd></div>
+        <div v-if="typeof run.statistics.structured_record_count === 'number'"><dt>Источники структурированных фактов</dt><dd>{{ run.statistics.structured_record_count }}</dd></div>
         <div><dt>Длительность обработки</dt><dd>{{ elapsed }}</dd></div>
+        <div v-if="typeof run.statistics.ai_reported_requests === 'number'"><dt>Запросы AI с отчётом об использовании</dt><dd>{{ run.statistics.ai_reported_requests }}</dd></div>
+        <div v-if="typeof run.statistics.ai_reported_input_tokens === 'number'"><dt>Полученные от AI данные о токенах</dt><dd>{{ run.statistics.ai_reported_input_tokens }} входных · {{ run.statistics.ai_reported_output_tokens ?? '—' }} выходных</dd></div>
+        <div v-if="unreportedUsage"><dt>Сбои без данных о расходе</dt><dd>{{ unreportedUsage }}</dd></div>
         <div v-if="updating && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Пауза до повторной попытки</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>

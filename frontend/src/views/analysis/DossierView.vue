@@ -49,6 +49,17 @@ const title = computed(() => {
   const name = dossier.value?.content.passport?.name
   return typeof name === 'string' && name ? name : 'Досье кандидата'
 })
+const countryAssessment = computed(() => {
+  const value = dossier.value?.content.russian_alternatives?.disease_level_assessment
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  const alternatives = (value as Record<string, unknown>).alternatives
+  if (!Array.isArray(alternatives)) return []
+  return alternatives as { statement: string; evidence: { source_record_id: string; quote: string }[] }[]
+})
+const cohortCriteria = computed(() => {
+  const value = dossier.value?.content.target_cohort?.criteria
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+})
 const alternatives = usePage<Schema<'AlternativeRead'>>(() => '/alternatives', () => ({ dossier_id: id.value }))
 const { items: alternativeItems, pending: alternativeLoading, error: alternativeError,
   total: alternativeTotal, offset: alternativeOffset, limit: alternativeLimit } = alternatives
@@ -162,7 +173,7 @@ async function exportFile(format: 'xlsx') {
           <button :disabled="downloadBusy" type="button" @click="exportFile('xlsx')">Скачать Excel</button>
         </div>
         <button v-if="canWrite && !demoMode && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">
-          {{ showCohort ? 'Скрыть форму когорты' : 'Подготовить российскую когорту' }}
+          {{ showCohort ? 'Скрыть форму когорты' : dossier.cohort_id ? 'Изменить российскую когорту' : 'Подготовить российскую когорту' }}
         </button>
         <p v-if="dossier.reviewed_by" class="muted">Проверил {{ dossier.reviewed_by }} · {{ dateLabel(dossier.reviewed_at) }}</p>
         <p v-if="downloadError" class="error" role="alert">{{ downloadError }}</p>
@@ -227,6 +238,33 @@ async function exportFile(format: 'xlsx') {
         <section v-for="(label, key) in blockLabels" :key="key" v-show="key !== 'world_context' || !agentClaims.length" class="panel" :class="{ 'wide-block': key === 'passport' || key === 'clinical_evidence' }">
           <h2>{{ label }}</h2>
           <DossierClinical v-if="key === 'passport' || key === 'clinical_evidence'" :dossier="dossier" :section="key" />
+          <template v-else-if="key === 'target_cohort'">
+            <p v-if="!dossier.content.target_cohort" class="muted">Российская когорта ещё не утверждена.</p>
+            <template v-else>
+              <p><strong>{{ dossier.content.target_cohort.name }}</strong> · {{ cohortCriteria.territory || 'Россия' }}</p>
+              <p>Численность целевой когорты · {{ cohortCriteria.population ?? 'Требуется оценка' }}</p>
+              <p v-if="cohortCriteria.severity">Тяжесть заболевания · {{ cohortCriteria.severity }}</p>
+              <p v-if="cohortCriteria.line_of_therapy">Предшествующая терапия · {{ cohortCriteria.line_of_therapy }}</p>
+              <details v-if="Array.isArray(cohortCriteria.inclusion) || Array.isArray(cohortCriteria.exclusion)">
+                <summary>Критерии когорты</summary>
+                <h3>Включение</h3><ul v-if="Array.isArray(cohortCriteria.inclusion)"><li v-for="(item,index) in cohortCriteria.inclusion" :key="index">{{ item }}</li></ul>
+                <h3>Исключение</h3><ul v-if="Array.isArray(cohortCriteria.exclusion)"><li v-for="(item,index) in cohortCriteria.exclusion" :key="index">{{ item }}</li></ul>
+              </details>
+              <EvidenceRecord v-if="typeof cohortCriteria.source_record_id === 'string'" :id="cohortCriteria.source_record_id" />
+            </template>
+            <RouterLink :to="`/dossiers/${id}/market`">Открыть параметры модели</RouterLink>
+          </template>
+          <template v-else-if="key === 'russian_alternatives'">
+            <p class="muted">Общие клинические рекомендации относятся к заболеванию. Регистрацию, цену и патенты оценивают для конкретного препарата.</p>
+            <article v-for="(claim,index) in countryAssessment" :key="index" class="agent-claim">
+              <p>{{ claim.statement }}</p>
+              <details v-if="claim.evidence[0]"><summary>Цитата из общей рекомендации</summary>
+                <blockquote>{{ claim.evidence[0].quote }}</blockquote><EvidenceRecord :id="claim.evidence[0].source_record_id" />
+              </details>
+            </article>
+            <p v-if="!countryAssessment.length" class="muted">Подтверждённых общих рекомендаций в срезе пока нет.</p>
+            <a href="#russian-alternatives">Сравнить альтернативы</a>
+          </template>
           <ValuePreview v-else :value="dossier.content[key]" />
         </section>
         <section class="panel">
@@ -248,7 +286,7 @@ async function exportFile(format: 'xlsx') {
         </section>
       </div>
 
-      <section class="panel optional-panel">
+      <section id="russian-alternatives" class="panel optional-panel">
         <h2>Российские альтернативы в срезе</h2>
         <p v-if="alternativeLoading" class="notice" role="status">Загружаем…</p>
         <div v-else-if="alternativeError" class="notice error" role="alert">{{ alternativeError }} <button @click="alternatives.load()">Повторить</button></div>
