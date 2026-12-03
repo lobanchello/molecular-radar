@@ -175,7 +175,7 @@ function count(key: string) {
 .home-guide > p { margin-top:.75rem; }
 .monitor-stats,.monitor-dashboard-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin:1rem 0; }
 .monitor-dashboard-grid { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
-.monitor-stat { display:grid; gap:.3rem; padding:1rem; border:1px solid var(--line,#dce1e8); border-radius:.65rem; }
+.monitor-stat { display:grid; gap:.3rem; padding:1rem; border:1px solid var(--line); border-radius:.65rem; }
 .monitor-stat strong { font-size:1.8rem; }
 @media(max-width:820px) { .monitor-dashboard-grid { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:640px) { .home-guide ol { grid-template-columns:minmax(0,1fr); } }

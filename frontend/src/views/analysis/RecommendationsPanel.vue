@@ -123,7 +123,7 @@ async function create() {
 .recommendation-form > button {justify-self:start;}
 .tick {display:flex;align-items:center;gap:.5rem;}
 .tick input {width:auto;}
-.recommendation {border-top:1px solid var(--line,#dce6e8);padding:1rem 0;}
+.recommendation {border-top:1px solid var(--line);padding:1rem 0;}
 .rationale {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));}
 .rationale h4 {margin:0 0 .3rem;}
 .sources {margin-top:1rem;}

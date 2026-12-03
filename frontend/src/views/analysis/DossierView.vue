@@ -311,7 +311,7 @@ async function exportFile(format: 'xlsx') {
 .dossier-meta>.toolbar + .toolbar {margin-top:1rem;}
 .dossier-grid {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(25rem,100%),1fr));margin-bottom:1rem;align-items:start;}
 .dossier-edit {display:grid;gap:.75rem;margin-top:1rem;}
-.edit-block {border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.75rem;}
+.edit-block {border:1px solid var(--line);border-radius:8px;padding:.75rem;}
 .edit-block summary {cursor:pointer;}
 .edit-block label {margin-top:.75rem;}
 .edit-block textarea {font-family:monospace;}
@@ -323,7 +323,7 @@ async function exportFile(format: 'xlsx') {
 .dossier-edit textarea {width:100%;min-width:0;max-width:100%;}
 .agent-analysis {margin:1rem 0;}
 .agent-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem;}
-.agent-grid article {min-width:0;border:1px solid var(--line,#dce6e8);padding:1rem;border-radius:8px;overflow-wrap:anywhere;}
+.agent-grid article {min-width:0;border:1px solid var(--line);padding:1rem;border-radius:8px;overflow-wrap:anywhere;}
 .agent-claim {margin-bottom:1rem;}
-.agent-claim blockquote {margin:.5rem 0;color:var(--muted,#536976);white-space:pre-wrap;}
+.agent-claim blockquote {margin:.5rem 0;color:var(--muted);white-space:pre-wrap;}
 </style>

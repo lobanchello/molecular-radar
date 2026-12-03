@@ -120,7 +120,7 @@ onMounted(() => void page.load())
 
 <style scoped>
 .source-list {margin-bottom:1rem;}
-.source-details {margin-top:1rem;padding:1rem;background:#f3f8f8;border-radius:9px;overflow-wrap:anywhere;}
+.source-details {margin-top:1rem;padding:1rem;background:var(--soft-accent);border-radius:9px;overflow-wrap:anywhere;}
 .source-details h2 {margin:0;}
 .import-form {display:grid;gap:.85rem;}
 .import-form textarea {font-family:monospace;}
