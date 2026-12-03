@@ -21,3 +21,14 @@ Base: feat/radar-3.5-ux (f36373c4).
 - Verify live source adapters and quality against independently reviewed labeled data; validate all date-field semantics and any residual provider failures.
 - Full recommendation and study-level diff across snapshots, broader load testing, richer audit UI.
 - Existing releases are immutable; recomputation of preliminary assessment requires an explicit new revision.
+
+
+## Follow-up: research outcomes and geography
+
+- Separate research outcome from the legacy run lifecycle. Empty/incomplete searches, zero grounded analytical conclusions, and useful limited releases have distinct labels; historical snapshots are not modified.
+- Final status derives from structured source coverage, discovery state and candidate analysis state rather than matching words in limitation strings.
+- Save event exclusion counts and bounded local discovery progress. When no candidates are ranked, inspect up to six already collected disease-relevant unstructured documents with exact evidence validation, preferring recent records. This does not bypass search or LLM quotas.
+- Auto-select international API sources and national API sources for selected countries; live retry removes national sources outside the selected geography. Exact replay preserves the old source set. Russia remains a separate commercial context.
+- ClinicalTrials.gov uses LocationCountry advanced filter for US/JP/CN selections; gap search domains are bounded. PubMed remains international; unknown or multi-country observations are still identified as such and require contextual interpretation.
+- All changes use existing JSON statistics; no migration or modification of earlier records.
+- Live collection and recall remain dependent on provider quota, relevant publications, jurisdiction and date evidence. A zero result is not proof of no events in the world.

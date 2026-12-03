@@ -660,7 +660,7 @@ class RadarPipelineExecutor:
                     if browser_ready:
                         state["discovery"] = {"step": "search"}
                     elif not jobs:
-                        state["discovery"] = {"step": "done"}
+                        state["discovery"] = {"step": "done", "incomplete": True}
                         state["notes"].append(
                             "No ranked candidate with eligible, attributable events"
                         )
@@ -981,6 +981,8 @@ class RadarPipelineExecutor:
             stats["research_outcome"] = outcome
             discovery_stats = (state or {}).get("discovery") or {}
             stats["local_discovery"] = {key: discovery_stats.get(key, 0) for key in ("local_relevant", "local_checked", "local_failed", "local_remaining")}
+            if discovery_stats.get("step") == "local_extract":
+                stats["local_discovery"]["local_remaining"] += len(discovery_stats.get("pending", []))
             stats["event_filter_counts"] = filter_counts(context, events)
             output = RunOutput(
                 snap.id,

@@ -4,7 +4,7 @@ from radar.pipeline.outcome import classify_outcome
 def outcome(**updates):
     return classify_outcome(**({
         "events": 0, "candidates": 0, "coverage": [{"status": "completed"}],
-        "errors": [], "saved": False, "state": {}, "unstructured_count": 0,
+        "errors": [], "saved": False, "state": {"discovery": {"step": "done"}}, "unstructured_count": 0,
         "ai_state": "no_responses", "analysis_expected": True,
     } | updates))
 

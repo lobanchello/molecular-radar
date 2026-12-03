@@ -4,7 +4,7 @@ export const runStatuses = {
   pending: 'Ожидает выполнения',
   running: 'Выполняется',
   completed: 'Завершён',
-  partial: 'Завершён с ограничениями',
+  partial: 'Обработка ограничена',
   failed: 'Ошибка выполнения',
 }
 export const sourceStatuses = { ...runStatuses, partial: 'Частично', unavailable: 'Недоступен' }

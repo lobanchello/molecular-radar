@@ -13,6 +13,8 @@ def classify_outcome(*, events, candidates, coverage, errors, saved, state,
         reasons.append("no_source_coverage")
     if saved:
         reasons.append("saved_evidence_only")
+    if analysis_expected and not state:
+        reasons.append("discovery_incomplete")
     if state.get("browser_disabled_reason"):
         reasons.append("web_search_stopped")
     if discovery.get("incomplete") or discovery.get("step") not in {None, "done"}:

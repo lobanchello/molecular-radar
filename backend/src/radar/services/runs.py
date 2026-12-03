@@ -94,6 +94,15 @@ class RunService:
         sources = await self.sources.validate_sources(
             payload.source_ids, reuse=payload.snapshot_id is not None
         )
+        if payload.snapshot_id is None:
+            # Retry and saved search forms can carry the old, broader source list.
+            # Exact Replay keeps the original scope; live collection does not.
+            sources = [
+                source for source in sources
+                if source.country is None or source.country in payload.countries or source.country == "RU"
+            ]
+            require_valid(bool(sources), "No enabled source matches the selected countries.")
+            payload = payload.model_copy(update={"source_ids": [source.id for source in sources]})
         parameters = payload.model_dump(mode="json")
         versions = self._capture_versions(disease)
         parameters["disease_dictionary"] = DiseaseRead.model_validate(
