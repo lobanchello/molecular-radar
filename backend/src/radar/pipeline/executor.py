@@ -926,6 +926,7 @@ class RadarPipelineExecutor:
                     bool(j.get("russia")) for j in (state or {}).get("jobs", [])
                 ),
                 "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in (state or {}).get("jobs", [])},
+                "agent_validation": {j["name"]: j.get("section_validation", {}) for j in (state or {}).get("jobs", [])},
                 "market_candidates_with_observations": sum(
                     bool(result["market_observations"].get(c["name"])) or any(
                         label.get("observations") for label in result["candidate_facts"][c["id"]]["labels"]

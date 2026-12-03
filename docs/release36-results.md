@@ -32,3 +32,12 @@ Base: feat/radar-3.5-ux (f36373c4).
 - ClinicalTrials.gov uses LocationCountry advanced filter for US/JP/CN selections; gap search domains are bounded. PubMed remains international; unknown or multi-country observations are still identified as such and require contextual interpretation.
 - All changes use existing JSON statistics; no migration or modification of earlier records.
 - Live collection and recall remain dependent on provider quota, relevant publications, jurisdiction and date evidence. A zero result is not proof of no events in the world.
+
+
+## Analyst validation follow-up
+
+- Keep source UUIDs in structured references rather than requiring them in prose.
+- Recognize exact measurement/unit pairs in complete quoted registry outcome JSON objects. Only matching measurement groups and original units; no conversion, truncated JSON repair or relaxation of verbatim source checks.
+- Allow a single grounded retry for an empty clinical answer when the packet contains posted result/safety fields.
+- Persist per-candidate section validation counts and rejection categories in run statistics.
+- Live provider quotas and actual answer quality require a real run; this is not a guarantee of accepted AI claims or medical semantic correctness.

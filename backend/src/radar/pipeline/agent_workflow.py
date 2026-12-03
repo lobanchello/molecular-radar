@@ -274,6 +274,7 @@ async def checkpoint(attempt, state, collected, *, stage):
             ),
             "agent_candidates_analyzed_russia": sum(bool(j.get("russia")) for j in state["jobs"]),
             "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in state["jobs"]},
+            "agent_validation": {j["name"]: j.get("section_validation", {}) for j in state["jobs"]},
             "regional_search_progress": {j["name"]: {"finished_searches": j.get("search_round", 0), "regions": j.get("search_regions", [])} for j in state["jobs"]},
             "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in state["jobs"]),
             "russia_disease_observations": len(state.get("russia_common", {}).get("observations", [])),
@@ -331,10 +332,14 @@ def market_observations(answer, name, corpus, *, scope="candidate"):
     return kept
 
 
-def section_assessment(answer, job, corpus, sections):
+def section_assessment(answer, job, corpus, sections, *, diagnostics=None):
     value = answer.get("result")
+    if diagnostics is not None:
+        diagnostics.update(received=0, accepted=0, rejected={}, limitations=answer.get("limitations", []))
     if not isinstance(value, dict) or canonical_text(value.get("candidate_name", "")) != canonical_text(job["name"]):
         log.info("section_validation candidate=%s identity_mismatch=true", job["name"])
+        if diagnostics is not None:
+            diagnostics["identity_mismatch"] = True
         return None
     clean = empty_assessment(job["name"])
     dropped = {}
@@ -353,6 +358,8 @@ def section_assessment(answer, job, corpus, sections):
             dropped[index] = "numbers"
             continue
         clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
+    if diagnostics is not None:
+        diagnostics.update(received=len(value.get("claims", [])), accepted=sum(len(clean[s]) for s in sections), rejected=dict(dropped))
     log.info("section_validation candidate=%s sections=%s received=%d accepted=%d rejected_items=%s", job["name"], sections, len(value.get("claims", [])), sum(len(clean[s]) for s in sections), dropped)
     if not any(clean[s] for s in sections):
         return None
@@ -540,7 +547,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             task = (f"Candidate: {job['name'][:120]}. Market: {'Russia only' if russian else 'international only'}. "
                     f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence." + identity_hint)
             if job.get("section_retry") == "grounding":
-                task += " Retry: use one short exact quote per claim. Do not add any number absent from that quote."
+                task += " Retry: one literal result or safety claim. Copy a complete exact quote. No extra numbers or reference UUID in statement."
             if "clinical" in sections:
                 hints = normalized_result_hints(job, rows, corpus, limit=max(0, 460 - len(task)))
                 if hints:
@@ -548,7 +555,9 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             answer = await ai.analyze("candidate-section", context, corpus, task[:500])
             state["outputs"].append({"role": "russia_analyst" if russian else "global_analyst",
                 "candidate": job["name"], "section": label, "response": answer})
-            assessment = section_assessment(answer, job, corpus, sections)
+            diagnostic = {}
+            assessment = section_assessment(answer, job, corpus, sections, diagnostics=diagnostic)
+            job.setdefault("section_validation", {}).setdefault(label, []).append(diagnostic)
             if assessment:
                 target = "russia" if russian else "analysis"
                 job[target] = merge_analysis(job.get(target), assessment)
@@ -564,6 +573,10 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             elif not job.get("section_retry") and (
                 (answer.get("result") or {}).get("claims")
                 or any(str(code).startswith("UNGROUNDED_ITEMS_DROPPED:") for code in answer.get("limitations", []))
+                or (label == "global_clinical" and any(
+                    any(marker in fragment.get("text", "") for marker in ('"measurements"', '"seriousNumAffected"'))
+                    for fragment in corpus
+                ))
             ):
                 job["section_retry"] = "grounding"
             else:

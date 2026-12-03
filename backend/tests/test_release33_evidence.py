@@ -301,3 +301,25 @@ def test_joint_retrieval_reserves_published_safety_and_clinical_outcomes():
     for fragment in fragments:
         start, end = map(int, fragment["locator"].removeprefix("content[").removesuffix("]").split(":"))
         assert row.content[start:end] == fragment["text"]
+
+
+def test_registry_json_quote_supports_exact_measurement_and_unit():
+    from radar.pipeline.numeric_evidence import registry_numeric_facts
+    payload = {"title": "Outcome", "unitOfMeasure": "mg/dL",
+               "groups": [{"id": "OG000", "title": "Treatment"}],
+               "classes": [{"categories": [{"measurements": [{"groupId": "OG000", "value": "12.5"}]}]}]}
+    quote = json.dumps(payload, sort_keys=True)
+    evidence = [{"quote": quote}]
+    assert supports_numbers({"statement": "Значение 12,5 мг/дл", "evidence": evidence})
+    assert not supports_numbers({"statement": "Значение 12,5 г/дл", "evidence": evidence})
+    assert not supports_numbers({"statement": "Значение 125 мг/дл", "evidence": evidence})
+    assert not registry_numeric_facts(quote[1:])
+    payload["classes"][0]["categories"][0]["measurements"][0]["groupId"] = "OG999"
+    assert not registry_numeric_facts(json.dumps(payload))
+
+
+def test_source_uuid_is_not_a_medical_numeric_fact():
+    rid = str(uuid4())
+    evidence = [{"source_record_id": rid, "quote": "12 mg"}]
+    assert supports_numbers({"statement": f"12 мг (источник {rid})", "evidence": evidence})
+    assert not supports_numbers({"statement": f"13 мг (источник {rid})", "evidence": evidence})
