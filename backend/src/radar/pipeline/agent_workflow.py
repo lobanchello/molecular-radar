@@ -19,16 +19,16 @@ from radar.pipeline.collection_stage import CollectedRun
 from radar.pipeline.durable_ai import BudgetExhausted
 from radar.pipeline.extraction import ai_context, validate_refs
 from radar.pipeline.logic import canonical_candidate, canonical_text, in_window
+from radar.pipeline.numeric_evidence import quoted_scalar, supports_numbers
 from radar.pipeline.research_web import (
-    BROWSER_DOMAIN_LIMIT,
     BROWSER_ROUND_LIMIT,
     regional_key,
-    domains_for,
     retrieve,
 )
 from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
-from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, regional_task
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, gap_task
 from radar.pipeline.search_budget import disable_search, search_time_available
+from radar.pipeline.search_planner import publication_gap_query
 from radar.pipeline.regulatory_documents import fda_document_urls
 
 log = logging.getLogger(__name__)
@@ -46,7 +46,7 @@ SECTIONS = (
 
 def rank_candidates(context, studies, events, molecules, limit):
     grouped = defaultdict(
-        lambda: {"name": "", "records": set(), "score": 0, "events": set()}
+        lambda: {"name": "", "records": set(), "score": 0, "events": set(), "aliases": set(), "study_identifiers": set()}
     )
     for e in events:
         include, _ = in_window(
@@ -85,10 +85,14 @@ def rank_candidates(context, studies, events, molecules, limit):
         key = canonical_text(canonical_candidate(s.candidate, s.aliases, molecules))
         if key in grouped:
             grouped[key]["records"].add(str(s.record_id))
+            grouped[key]["aliases"].update(a for a in s.aliases if a and canonical_text(a) != key)
+            grouped[key]["study_identifiers"].add(s.external_id)
     return [
         {
             "name": x["name"],
             "records": sorted(x["records"]),
+            "aliases": sorted(x["aliases"]),
+            "study_identifiers": sorted(x["study_identifiers"]),
             "step": "api",
             "baseline_first": True,
             "round": 0,
@@ -179,20 +183,6 @@ def validate_analysis(answer, job, corpus):
     return clean
 
 
-def supports_numbers(claim):
-    """A numeric assertion needs the same number in its cited text."""
-    pattern = r"(?<![\w.,])[-+−]?[0-9]+(?:[.,][0-9]+)?(?!\w|[.,][0-9])"
-    statement = {
-        value.replace(",", ".").replace("−", "-").lstrip("+") for value in re.findall(pattern, claim["statement"])
-    }
-    evidence = {
-        value.replace(",", ".").replace("−", "-").lstrip("+")
-        for ref in claim.get("evidence", [])
-        for value in re.findall(pattern, ref["quote"])
-    }
-    return statement <= evidence
-
-
 def merge_analysis(previous, incoming):
     if not previous:
         return incoming
@@ -248,6 +238,16 @@ def browser_available(attempt, state):
     )
 
 
+def grounded_record_ids(state):
+    shared = state.get("russia_common") or {}
+    groups = [shared.get("observations", []), (shared.get("assessment") or {}).get("alternatives", [])]
+    for job in state.get("jobs", []):
+        groups.append(job.get("market_observations", []))
+        for assessment in (job.get("analysis"), job.get("russia")):
+            groups.extend((assessment or {}).get(section, []) for section in SECTIONS)
+    return {ref["source_record_id"] for group in groups for item in group for ref in item.get("evidence", [])}
+
+
 async def checkpoint(attempt, state, collected, *, stage):
     state["collection"] = pack_collection(collected)
     outputs = state["outputs"]
@@ -258,6 +258,7 @@ async def checkpoint(attempt, state, collected, *, stage):
             "stage": stage,
             "raw_record_count": len(collected.all_record_ids),
             "eligible_record_count": len(collected.eligible_record_ids),
+            "grounded_record_count": len(grounded_record_ids(state)),
             "ai_responses_count": len(outputs),
             "ai_completed_count": sum(
                 x.get("response", {}).get("status") == "completed" for x in outputs
@@ -304,26 +305,29 @@ def empty_assessment(name):
 def market_observations(answer, name, corpus, *, scope="candidate"):
     value = answer.get("result") or {}
     if not isinstance(value, dict) or canonical_text(value.get("candidate_name", "")) != canonical_text(name):
-        log.info("market_validation identity_mismatch=true limitations=%s", answer.get("limitations", []))
+        log.info("market_validation identity_mismatch=true")
         return []
     kept = []
-    dropped = defaultdict(int)
-    for item in value.get("observations", []):
+    dropped = {}
+    documents = {(ref["source_record_id"], ref["locator"]): ref for ref in corpus}
+    for index, item in enumerate(value.get("observations", []), 1):
         if not isinstance(item, dict) or not validate_refs(item.get("evidence"), corpus):
-            dropped["citation"] += 1
+            dropped[index] = "citation"
             continue
-        token = item.get("value")
-        if not isinstance(token, str) or not re.fullmatch(r"[0-9][0-9 .,\u00a0\u202f]*", token):
-            dropped["numeric_shape"] += 1
+        if not quoted_scalar(item.get("value"), [ref["quote"] for ref in item["evidence"]]):
+            dropped[index] = "numeric_quote"
             continue
-        if not any(re.search(r"(?<![0-9.,])" + re.escape(token) + r"(?![0-9]|[.,][0-9])", ref.get("quote", "")) for ref in item["evidence"]):
-            dropped["numeric_quote"] += 1
+        if scope == "disease" and (item.get("country") != "RU" or item.get("key") not in {"population", "prevalence", "incidence", "access_share", "eligibility_share",
+            "price_reference", "age_structure", "procurement_volume", "treatment_duration"}):
+            dropped[index] = "scope"
             continue
-        if scope == "disease" and (item.get("country") != "RU" or item.get("key") not in {"population", "prevalence", "incidence", "access_share", "eligibility_share", "price_reference"}):
-            dropped["scope"] += 1
-            continue
-        kept.append({**item, "review_status": "unverified", "observation_scope": scope})
-    log.info("market_validation scope=%s accepted=%d rejected=%s limitations=%s", scope, len(kept), dict(dropped), answer.get("limitations", []))
+        reference = item["evidence"][0]
+        record = documents[(reference["source_record_id"], reference["locator"])]
+        known_date = record.get("published_at") or record.get("updated_at")
+        kept.append({**item, "review_status": "unverified", "observation_scope": scope,
+                     "date": known_date[:10] if known_date else None,
+                     "observed_date": record["fetched_at"][:10] if record.get("fetched_at") else None})
+    log.info("market_validation scope=%s accepted=%d rejected_items=%s", scope, len(kept), dropped)
     return kept
 
 
@@ -333,23 +337,23 @@ def section_assessment(answer, job, corpus, sections):
         log.info("section_validation candidate=%s identity_mismatch=true", job["name"])
         return None
     clean = empty_assessment(job["name"])
-    dropped = defaultdict(int)
-    for claim in value.get("claims", []):
+    dropped = {}
+    for index, claim in enumerate(value.get("claims", []), 1):
         if not isinstance(claim, dict):
-            dropped["shape"] += 1
+            dropped[index] = "shape"
             continue
         key = claim.get("section")
         if key not in sections:
-            dropped["section"] += 1
+            dropped[index] = "section"
             continue
         if not validate_refs(claim.get("evidence"), corpus):
-            dropped["citation"] += 1
+            dropped[index] = "citation"
             continue
         if not isinstance(claim.get("statement"), str) or not supports_numbers(claim):
-            dropped["numbers"] += 1
+            dropped[index] = "numbers"
             continue
         clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
-    log.info("section_validation candidate=%s sections=%s received=%d accepted=%d rejected=%s limitations=%s", job["name"], sections, len(value.get("claims", [])), sum(len(clean[s]) for s in sections), dict(dropped), answer.get("limitations", []))
+    log.info("section_validation candidate=%s sections=%s received=%d accepted=%d rejected_items=%s", job["name"], sections, len(value.get("claims", [])), sum(len(clean[s]) for s in sections), dropped)
     if not any(clean[s] for s in sections):
         return None
     clean["limitations"] = list(dict.fromkeys(value.get("limitations", [])))
@@ -435,11 +439,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
         return
     job = jobs[idx]
     job.pop("retry_at", None)
-    aliases = list(dict.fromkeys(
+    aliases = list(dict.fromkeys([*job.get("aliases", []), *(
         alias for molecule in molecules
         if canonical_text(molecule["name"]) == canonical_text(job["name"])
         for alias in molecule.get("aliases", []) if alias
-    ))
+    )]))
     alias_hint = ", ".join(aliases)[:100]
     identity_hint = f" Known aliases: {alias_hint}." if alias_hint else ""
     context = ai_context(attempt)
@@ -484,7 +488,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             else:
                 region = regions[round_no]
                 dictionary = attempt.run.parameters["disease_dictionary"]
-                task = regional_task(dictionary, region, " ".join([job["name"], *aliases[:2]]))
+                statuses = job.get("section_status", {})
+                gap = "russia_market" if region == "RU" else (
+                    "global_regulatory" if statuses.get("global_regulatory") != "grounded" else "global_clinical"
+                )
+                task = gap_task(dictionary, {**job, "aliases": aliases}, gap, region)
                 domains = list(REGIONAL_DOMAINS[region])
                 answer = await ai.request("research/search", {
                     "context": {**context, "countries": [] if region == "RU" else [region]},
@@ -614,16 +622,35 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["step"] = "rag"
                 await checkpoint(attempt, state, collected, stage="analyzing")
                 raise StageDeferred(0)
-            missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
-                            if job.get("section_status", {}).get(label) != "grounded"), None)
+            missing = next((i for i in (0, 1, 3, 2, 4, 5)
+                            if job.get("section_status", {}).get(ANALYSIS_TASKS[i][0]) in
+                            {"no_evidence", "partial", "invalid_or_insufficient"}), None)
             from radar.core.config import settings
+            if (
+                settings.pipeline_gap_search and missing == 0 and not job.get("pubmed_gap_attempted")
+                and registry is not None and "pubmed" in pairs and pairs["pubmed"][2]
+                and attempt.run.as_of == datetime.now(UTC).date()
+                and search_time_available(attempt.run, state)
+            ):
+                job["pubmed_gap_attempted"] = True
+                executor = AIToolExecutor(attempt, registry, collected, allowed_tools=["search_publications"], max_calls=1)
+                query = publication_gap_query(attempt.run.parameters["disease_dictionary"], {**job, "aliases": aliases})
+                await executor({"id": "pubmed-gap", "name": "search_publications", "arguments": {"query": query, "limit": 4}})
+                ids = {rid for entry in executor.journal for rid in entry["record_ids"]}
+                new_ids = ids - set(job["extra"]) - set(job["records"])
+                if new_ids:
+                    job["extra"] = sorted(set(job["extra"]) | ids)
+                    job["section_cursor"] = 0
+                    job["gap_retry_active"] = True
+                    job["step"] = "rag"
+                    state["cursor"] = (idx + 1) % len(jobs)
+                    await checkpoint(attempt, state, collected, stage="researching")
+                    raise StageDeferred(0)
             if settings.pipeline_gap_search and missing is not None and not job.get("gap_attempted") and browser_available(attempt, state):
                 job["gap_attempted"] = True
                 job["gap_index"] = missing
-                label, sections, russian = ANALYSIS_TASKS[missing]
-                task = f"{job['name'][:120]}: find primary documents for missing sections {', '.join(sections)}."
-                if russian:
-                    task += " Россия: регистрация, клинические рекомендации, пациенты, закупки, патенты."
+                label, _, russian = ANALYSIS_TASKS[missing]
+                task = gap_task(attempt.run.parameters["disease_dictionary"], {**job, "aliases": aliases}, label)
                 answer = await ai.request("research/search", {
                     "context": {**context, "countries": []} if russian else context,
                     "domains": [], "task": task[:500], "mode": "search",

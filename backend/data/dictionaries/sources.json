@@ -32,6 +32,14 @@
       "enabled": true
     },
     {
+      "name": "dailymed",
+      "base_url": "https://dailymed.nlm.nih.gov",
+      "country": "US",
+      "kind": "regulator",
+      "access_method": "api",
+      "enabled": true
+    },
+    {
       "name": "pubchem",
       "base_url": "https://pubchem.ncbi.nlm.nih.gov",
       "country": null,

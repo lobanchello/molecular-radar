@@ -1,9 +1,13 @@
+import logging
 from datetime import UTC, datetime, time
 
 from pydantic import BaseModel
 
 from radar_ai.core.errors import AIError
 from radar_ai.schemas.contracts import CandidateSection, Event, MarketEvidence, Recommendation, Reference, Relevance, Request
+
+
+log = logging.getLogger(__name__)
 
 
 def check_input(req: Request):
@@ -67,7 +71,7 @@ def filter_grounded(output, req):
         return verify_output(output, req), 0
     values = getattr(output, field)
     kept = []
-    for value in values:
+    for index, value in enumerate(values, 1):
         # Repair only a wrong locator when the exact original quote occurs in
         # exactly one supplied fragment of the SAME record. Never change UUID or quote.
         if isinstance(output, (CandidateSection, MarketEvidence)):
@@ -86,6 +90,16 @@ def filter_grounded(output, req):
         except AIError as exc:
             if exc.code != "UNGROUNDED_OUTPUT":
                 raise
+            reasons = []
+            for ref in value.evidence:
+                record = records.get((ref.source_record_id, ref.locator))
+                if record is None:
+                    reasons.append("locator_not_in_packet")
+                elif not ref.quote.strip():
+                    reasons.append("empty_quote")
+                elif ref.quote not in record.text:
+                    reasons.append("quote_not_in_fragment")
+            log.info("evidence_rejected field=%s item=%d reasons=%s", field, index, reasons)
         else:
             kept.append(value)
     changes = {field: kept}

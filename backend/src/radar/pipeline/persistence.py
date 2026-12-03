@@ -19,6 +19,7 @@ from radar.pipeline.logic import (
     phases,
     stable_id,
 )
+from radar.pipeline.structured_facts import registry_safety
 from radar.schemas.candidates import CandidateDetail
 from radar.schemas.dossiers import AlternativeRead, PatentRead
 from radar.schemas.events import EventRead
@@ -228,6 +229,10 @@ def raw_results(row, study_id, cohort_id):
                                 "class": klass.get("title"),
                                 "category": category.get("title"),
                                 "parameter_type": m.get("paramType"),
+                                "comparisons": [
+                                    a for a in m.get("analyses", [])
+                                    if v.get("groupId") in a.get("groupIds", [])
+                                ],
                                 "dispersion_type": m.get("dispersionType"),
                                 "denominator_label": next(
                                     (d.get("units") for d in denoms), None
@@ -277,6 +282,7 @@ async def build_release(
     candidate_studies = defaultdict(set)
     candidate_records = defaultdict(set)
     study_results = {}
+    safety = {}
     cohorts = {}
     event_rows = {}
     event_extras = {}
@@ -398,6 +404,7 @@ async def build_release(
                 session.add(Cohort(**c.model_dump()))
                 await session.flush()
             cohorts[cohort_id] = dump(c)
+            safety[sid] = registry_safety(row, sid, run.as_of)
             for r in raw_results(row, sid, cohort_id):
                 if r.published_at and r.published_at.date() > run.as_of:
                     continue
@@ -650,6 +657,7 @@ async def build_release(
             ],
             key=lambda x: x["id"],
         ),
+        "study_safety": [item for sid in sorted(selected_studies, key=str) for item in safety.get(sid, [])],
         "patents": patents,
         "alternatives": alternatives,
         "record_ids": sorted(records),

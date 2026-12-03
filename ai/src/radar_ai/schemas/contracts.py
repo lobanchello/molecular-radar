@@ -283,7 +283,7 @@ class MarketObservation(DTO):
         "population", "prevalence", "incidence", "eligibility_share",
         "access_share", "uptake_share", "annual_dropout_share",
         "daily_dose", "package_amount", "net_price", "price_reference",
-        "launch_year", "launch_month",
+        "launch_year", "launch_month", "age_structure", "treatment_duration", "procurement_volume",
     ]
     value: Short
     unit: Short

@@ -7,6 +7,7 @@ from radar.core.exceptions.snapshots import (
 )
 from radar.core.security.principal import CurrentUser
 from radar.db.models import Snapshot
+from radar.pipeline.logic import REPLAYABLE_PIPELINE_VERSIONS
 from radar.repositories.runs import RunRepository
 from radar.repositories.snapshots import SnapshotRepository
 from radar.repositories.source_records import SourceRecordRepository
@@ -194,11 +195,11 @@ class SnapshotService:
             )
             for run in runs:
                 p = run.parameters or {}
-                if run.statistics.get("pipeline_version") in {
-                    "radar-release-1",
-                    "radar-release-1.1",
-                    "radar-release-2",
-                }:
+                if run.statistics.get("pipeline_version") in REPLAYABLE_PIPELINE_VERSIONS:
+                    # An exact replay preserves the same gaps and failed sources.
+                    # It never uses partial coverage for a different filter set.
+                    if run.statistics.get("test_only"):
+                        continue
                     if (
                         run.status in {"completed", "partial"}
                         and run.period_start == payload.period_start

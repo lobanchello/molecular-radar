@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from radar.clients.ai_tools import evidence_fragment
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
+from radar.normalization.identifiers import candidate_pattern
 from radar.pipeline.logic import canonical_text, disease_match
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches
 
@@ -100,6 +101,23 @@ def structured_outcomes(row, sections):
     return spans
 
 
+
+def document_windows(text):
+    """Prefer paragraph and row boundaries while preserving overlapping context."""
+    start = 0
+    while start < len(text):
+        end = min(start + CHUNK, len(text))
+        if end < len(text):
+            paragraph = text.rfind("\n", start + STRIDE, end)
+            if paragraph >= 0:
+                end = paragraph + 1
+        yield start, end
+        if end == len(text):
+            break
+        overlap = end - (CHUNK - STRIDE)
+        paragraph = text.rfind("\n", max(start + 1, overlap - 150), overlap)
+        start = paragraph + 1 if paragraph >= 0 else overlap
+
 def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     name = canonical_text(job["name"])
     terms = {job["name"].casefold()}
@@ -107,11 +125,7 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
         if name in {canonical_text(molecule["name"]), *(canonical_text(a) for a in molecule.get("aliases", []) if a)}:
             terms.update(a.casefold() for a in [molecule["name"], *molecule.get("aliases", [])] if a)
     terms.update(a.casefold() for a in job.get("aliases", []) if a)
-    # Hyphen/space variations in investigational codes are equivalent for matching only.
-    normalized_terms = {re.sub(r"[^\w]", "", t) for t in terms if len(re.sub(r"[^\w]", "", t)) >= 4}
-    def mentions_candidate(text):
-        normalized = re.sub(r"[^\w]", "", text)
-        return any(t in text for t in terms) or any(t in normalized for t in normalized_terms)
+    candidate = candidate_pattern(terms)
     dictionary = job.get("disease_scope")
     keywords = tuple(k for section in sections for k in KEYWORDS.get(section, ()))
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
@@ -120,13 +134,10 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     structured_keys = set()
     for row in rows:
         folded = row.content.casefold()
-        identity = disease_match([row.content], dictionary) if dictionary else mentions_candidate(folded)
+        identity = disease_match([row.content], dictionary) if dictionary else bool(candidate.search(folded))
         if dictionary and not identity:
             continue
         if not identity and str(row.id) not in attributable:
-            continue
-        # Search leads are not attribution. Never admit a drug-specific document solely because a search returned it.
-        if not dictionary and str(row.id) not in attributable and not mentions_candidate(folded):
             continue
         if set(sections) <= {"patents", "technology"}:
             # A clinical protocol's copyright or trial claim is not a patent or production disclosure.
@@ -159,19 +170,19 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
                 scored.append((score + rank, str(row.id), at, size, row))
                 structured_keys.add((str(row.id), at, size))
         chunks = []
-        for start in range(0, len(row.content), STRIDE):
-            fragment = row.content[start:start + CHUNK]
+        for start, end in document_windows(row.content):
+            fragment = row.content[start:end]
             if not fragment.strip():
                 continue
             value = fragment.casefold()
-            mentions = mentions_candidate(value)
+            mentions = bool(candidate.search(value))
             matches = sum(k in value for k in keywords)
             if not matches:
                 continue
             if set(sections) & {"demand", "market_economics", "disease_economics", "dose_economics"} and not re.search(r"\d", value):
                 continue
             score = rank + 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
-            chunks.append((score, start, min(CHUNK, len(row.content) - start)))
+            chunks.append((score, start, end - start))
         for score, at, size in sorted(chunks, key=lambda x: (-x[0], x[1]))[:2]:
             scored.append((score, str(row.id), at, size, row))
     ranked = sorted(scored, key=lambda x: (-x[0], x[1], x[2]))

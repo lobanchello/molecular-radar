@@ -16,6 +16,7 @@ _DEFAULT_RATES = {
     "clinicaltrials.gov": 2,
     "eutils.ncbi.nlm.nih.gov": 2,
     "api.fda.gov": 1,
+    "dailymed.nlm.nih.gov": 1,
     "pubchem.ncbi.nlm.nih.gov": 2,
 }
 _SHARED = WeakKeyDictionary()

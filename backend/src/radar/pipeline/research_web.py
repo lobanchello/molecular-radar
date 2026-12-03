@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -10,6 +11,8 @@ import sys
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
+from uuid import UUID
+from xml.etree import ElementTree
 
 import httpx
 from sqlalchemy import select
@@ -24,11 +27,14 @@ from radar.pipeline.collection_stage import _store
 RUSSIA_SOURCE_KEYS = frozenset({"grls"})
 BROWSER_DOMAIN_LIMIT = 6
 BROWSER_ROUND_LIMIT = 18
+MAX_DOCUMENT_TEXT = 480_000
+OMISSION = "[Часть документа превышает бюджет обработки]"
 log = logging.getLogger(__name__)
 
 HOSTS = {
     "clinicaltrials": ("clinicaltrials.gov",),
     "pubmed": ("pubmed.ncbi.nlm.nih.gov",),
+    "dailymed": ("dailymed.nlm.nih.gov",),
     "jrct": ("jrct.mhlw.go.jp", "jrct.niph.go.jp"),
     "pmda": ("www.pmda.go.jp", "pmda.go.jp"),
     "mhlw": ("www.mhlw.go.jp", "mhlw.go.jp"),
@@ -188,40 +194,87 @@ async def record_failed_fetch(attempt, pairs, collected, host, key, reason, *, m
 
 
 class PageText(HTMLParser):
+    block_tags = {"p", "article", "div", "section", "li", "tr", "h1", "h2", "h3", "h4", "br"}
+    hidden_tags = {"script", "style", "noscript", "svg", "template"}
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.hidden = 0
         self.parts = []
-        self.skip = {"script", "style", "noscript", "svg", "template"}
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.skip:
+        if tag in self.hidden_tags:
             self.hidden += 1
+        elif not self.hidden and tag in self.block_tags:
+            self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in self.skip and self.hidden:
+        if tag in self.hidden_tags and self.hidden:
             self.hidden -= 1
+        elif not self.hidden and tag in {"td", "th"}:
+            self.parts.append(" | ")
+        elif not self.hidden and tag in self.block_tags:
+            self.parts.append("\n")
 
     def handle_data(self, data):
-        if not self.hidden and data.strip():
-            self.parts.append(data.strip())
+        if not self.hidden:
+            self.parts.append(data)
 
     def text(self):
-        return "\n".join(self.parts)
+        return "\n".join(line for part in "".join(self.parts).splitlines() if (line := " ".join(part.split())))
+
+
+def normalize_document(text, content_type):
+    if content_type in {"text/html", "application/xhtml+xml"}:
+        parser = PageText()
+        parser.feed(text)
+        return parser.text()
+    if content_type == "application/json" or content_type.endswith("+json"):
+        try:
+            return json.dumps(json.loads(text), ensure_ascii=False, indent=2, allow_nan=False)
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid JSON document") from None
+    if content_type in {"text/xml", "application/xml"} or content_type.endswith("+xml"):
+        if re.search(r"<!\s*(?:DOCTYPE|ENTITY)", text, re.I):
+            raise ValueError("XML declarations are unsupported")
+        try:
+            return ElementTree.tostring(ElementTree.fromstring(text), encoding="unicode")
+        except (ElementTree.ParseError, RecursionError):
+            raise ValueError("Invalid XML document") from None
+    return text
+
+
+def bounded_document_text(text):
+    if len(text) <= MAX_DOCUMENT_TEXT:
+        return text
+    # Keep both the introduction and end sections, and report omitted material.
+    half = (MAX_DOCUMENT_TEXT - len(OMISSION) - 2) // 2
+    return f"{text[:half]}\n{OMISSION}\n{text[-half:]}"
 
 
 async def pdf_text(data):
     # Isolate parsing of untrusted PDFs; bounded pages, address space, output and runtime.
-    script = """
+    script = r"""
 import io, sys, resource
 resource.setrlimit(resource.RLIMIT_AS, (512*1024*1024, 512*1024*1024))
 resource.setrlimit(resource.RLIMIT_CPU, (8, 8))
 from pypdf import PdfReader
 reader = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
-parts = []
-for i in range(min(len(reader.pages), 12)):
-    parts.append(reader.pages[i].extract_text() or '')
-sys.stdout.buffer.write(('\\n'.join(parts))[:120000].encode('utf-8'))
+total = len(reader.pages)
+pages = range(total) if total <= 60 else [*range(40), None, *range(total - 20, total)]
+remaining = 960_000
+for i in pages:
+    if remaining <= 0 or i is None:
+        sys.stdout.write("\n[Часть документа превышает бюджет обработки]\n")
+        if remaining <= 0:
+            break
+        continue
+    text = reader.pages[i].extract_text() or ''
+    if len(text) > 40000:
+        text = text[:20000] + '\n[Часть документа превышает бюджет обработки]\n' + text[-20000:]
+    if text.strip():
+        sys.stdout.write(f"\n[page:{i+1}]\n" + text)
+        remaining -= len(text)
 """
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -286,15 +339,14 @@ async def read_document(http, url):
                     response.headers.get("content-type", "").split(";")[0].strip().lower()
                 )
                 if content_type not in {
-                    "text/html",
-                    "text/plain",
-                    "application/xhtml+xml",
-                    "application/pdf",
-                }:
+                    "text/html", "text/plain", "application/xhtml+xml", "application/pdf",
+                    "application/json", "application/xml", "text/xml",
+                } and not content_type.endswith(("+json", "+xml")):
                     raise ValueError("Document format unsupported")
+                limit = 6_000_000 if content_type == "application/pdf" else 2_000_000
                 data = bytearray()
                 async for chunk in response.aiter_raw():
-                    if len(data) + len(chunk) > 2_000_000:
+                    if len(data) + len(chunk) > limit:
                         raise ValueError("Document size limit reached")
                     data.extend(chunk)
                 text = (
@@ -305,11 +357,8 @@ async def read_document(http, url):
             break
         else:
             raise ValueError("Document redirect limit")
-    if "html" in content_type:
-        parser = PageText()
-        parser.feed(text)
-        text = parser.text()
-    return text.replace("\x00", "")[:120000], hashlib.sha256(data).hexdigest()
+    text = normalize_document(text, content_type).replace("\x00", "")
+    return bounded_document_text(text), hashlib.sha256(data).hexdigest()
 
 
 def api_identity(host, url):
@@ -320,6 +369,16 @@ def api_identity(host, url):
     if host in {"clinicaltrials.gov", "www.clinicaltrials.gov"}:
         match = re.fullmatch(r"/(?:study|api/v2/studies)/(NCT\d{8})/?", path, re.I)
         return ("clinicaltrials", match[1].upper()) if match else None
+    if host == "dailymed.nlm.nih.gov":
+        if path == "/dailymed/drugInfo.cfm":
+            set_id = dict(parse_qsl(urlsplit(url).query)).get("setid", "")
+        else:
+            match = re.fullmatch(r"/dailymed/services/v2/spls/([0-9a-f-]{36})\.xml", path, re.I)
+            set_id = match[1] if match else ""
+        try:
+            return "dailymed", str(UUID(set_id))
+        except ValueError:
+            pass
     return None
 
 
@@ -428,6 +487,7 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                             "publisher_unverified": key.startswith("web:"),
                             "publication_date": "unknown",
                             "original_sha256": original_hash,
+                            "document_truncated": OMISSION in text,
                         },
                         date_precision={"published_at": "unknown"},
                     )
@@ -495,6 +555,10 @@ async def retrieve(attempt, pairs, collected, urls, *, registry=None):
                     "checked_at": datetime.now(UTC).isoformat(),
                 }
             )
+            if original_hash is not None and OMISSION in text:
+                coverage.setdefault("document_limits", {})[url] = "document_text_budget"
+                status = "partial"
+                warning += "; extracted document text is incomplete"
             coverage.update(
                 status=status,
                 browser_record_ids=sorted(ids),

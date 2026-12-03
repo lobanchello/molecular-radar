@@ -8,9 +8,13 @@ from datetime import date
 from hashlib import sha256
 from uuid import UUID, uuid5
 
-from radar.normalization.identifiers import canonical_text
+from radar.normalization.identifiers import canonical_text, research_code
 
-VERSION = "radar-release-3.2"
+VERSION = "radar-release-3.3"
+REPLAYABLE_PIPELINE_VERSIONS = frozenset({
+    "radar-release-1", "radar-release-1.1", "radar-release-2", "radar-release-3",
+    "radar-release-3.1", "radar-release-3.2", VERSION,
+})
 NAMESPACE = UUID("7db00e40-22e8-44b9-9ac4-1e1dc67237e5")
 COUNTRIES = {"United States": "US", "Japan": "JP", "China": "CN"}
 CLINICAL = {
@@ -142,10 +146,10 @@ def canonical_candidate(name, aliases, dictionary):
 
     for entry in dictionary:
         for value in [entry["name"], *entry.get("aliases", [])]:
-            index.setdefault(canonical_text(value), set()).add(entry["name"])
+            index.setdefault(research_code(value) or canonical_text(value), set()).add(entry["name"])
 
     def match(value):
-        exact = index.get(canonical_text(value), set())
+        exact = index.get(research_code(value) or canonical_text(value), set())
 
         if exact:
             return exact
@@ -167,6 +171,12 @@ def canonical_candidate(name, aliases, dictionary):
 
     primary = match(name)
 
+    if not primary and research_code(name):
+        # Only structured aliases passed by the caller can identify an otherwise
+        # unknown code. Ambiguous names and drug combinations stay separate.
+        known_aliases = set().union(*(match(alias) for alias in aliases))
+        if len(known_aliases) == 1:
+            primary = known_aliases
     if len(primary) != 1:
         return name.strip()
 
@@ -243,25 +253,31 @@ def clinical_observations(row, dictionary, molecules):
     countries = sorted({COUNTRIES[x] for x in all_countries if x in COUNTRIES})
     studies, events, notes = [], [], []
     for i in interventions:
-        name = i.get("name", "").strip()
-        labels = i.get("armGroupLabels", [])
-        # The registry does not identify roles reliably in multi-intervention arms.
-        if (
-            not name
-            or i.get("type") not in {"DRUG", "BIOLOGICAL", "GENETIC"}
-            or "placebo" in name.casefold()
-        ):
+        raw_name = (i.get("name") or "").strip()
+        labels = i.get("armGroupLabels") or []
+        if not raw_name or i.get("type") not in {"DRUG", "BIOLOGICAL", "GENETIC"}:
             continue
-        only_experimental = bool(labels) and all(
-            by_label.get(x, {}).get("type") == "EXPERIMENTAL" for x in labels
+        placebo_pair = re.fullmatch(r"(.+?)\s*/\s*placebo", raw_name, re.I)
+        name = placebo_pair[1].strip() if placebo_pair else raw_name
+        if re.search(r"\bplacebo\b", name, re.I):
+            continue
+        experiment = [label for label in labels if by_label.get(label, {}).get("type") == "EXPERIMENTAL"]
+        placebo = [label for label in labels if by_label.get(label, {}).get("type") == "PLACEBO_COMPARATOR"]
+        if placebo_pair:
+            from radar.normalization.identifiers import candidate_pattern
+
+            identity = candidate_pattern([name])
+            if not placebo or not any(identity.search(canonical_text(label)) for label in experiment):
+                notes.append(f"Intervention role requires review: {row.external_id}/{raw_name}")
+                continue
+        # A product can also be listed in a placebo arm when there is an
+        # open-label extension. Its sole experimental arm identifies the
+        # intervention without attributing exposure to placebo participants.
+        sole_experiment = bool(experiment) and all(
+            sum(label in (v.get("armGroupLabels") or []) for v in interventions) == 1 for label in experiment
         )
-        solo = all(
-            sum(label in v.get("armGroupLabels", []) for v in interventions) == 1
-            for label in labels
-        )
-        # Explicit single-intervention experimental arm is a conservative proposal; review remains required.
-        if not (only_experimental and solo):
-            notes.append(f"Intervention role requires review: {row.external_id}/{name}")
+        if not sole_experiment or set(labels) - set(experiment) - set(placebo):
+            notes.append(f"Intervention role requires review: {row.external_id}/{raw_name}")
             continue
         aliases = [str(x) for x in i.get("otherNames", []) if x]
         candidate = canonical_candidate(name, aliases, molecules)
@@ -283,7 +299,10 @@ def clinical_observations(row, dictionary, molecules):
                 "study_type": dm.get("studyType"),
                 "registry_design": dm,
                 "registry_eligibility": p.get("eligibilityModule", {}),
+                "registry_conditions": p.get("conditionsModule", {}).get("conditions", []),
                 "registry_arms": arms,
+                "registry_intervention": {"name": name, "description": i.get("description"),
+                                          "experimental_arm_labels": experiment},
                 "registry_outcomes": p.get("outcomesModule", {}),
                 "registry_dates": {
                     k: v for k, v in status.items() if k.endswith("DateStruct")
