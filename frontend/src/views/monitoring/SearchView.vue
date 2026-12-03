@@ -231,7 +231,7 @@ function useProfile(profile: DiseaseOption) {
 
 <style scoped>
 .monitor-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin:1.2rem 0; }
-.monitor-filters fieldset { display:grid; align-content:start; gap:.45rem; min-width:0; border:1px solid var(--line,#dce1e8); border-radius:.6rem; padding:.8rem; }
+.monitor-filters fieldset { display:grid; align-content:start; gap:.45rem; min-width:0; border:1px solid var(--line); border-radius:.6rem; padding:.8rem; }
 .monitor-filters legend { padding:0 .3rem; font-weight:650; }
 .monitor-filters label { display:flex; align-items:center; gap:.5rem; font-weight:400; }
 .monitor-filters input { width:auto; min-height:0; }

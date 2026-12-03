@@ -31,8 +31,8 @@ function height(value: number | string | null) {
 figcaption {font-weight:650;margin-bottom:.85rem;}
 .chart-bars {display:grid;gap:clamp(.18rem,1vw,.65rem);}
 .chart-item {min-width:0;text-align:center;}
-.chart-track {height:8rem;display:flex;align-items:end;border-bottom:1px solid var(--line,#dce6e8);background:repeating-linear-gradient(to top,#dce6e8 0 1px,transparent 1px 25%);}
-.chart-track span {display:block;width:100%;min-height:1px;border-radius:4px 4px 0 0;background:#218581;}
+.chart-track {height:8rem;display:flex;align-items:end;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 25%);}
+.chart-track span {display:block;width:100%;min-height:1px;border-radius:4px 4px 0 0;background:var(--accent);}
 .chart-track span.missing {background:none;}
 small {display:block;margin-top:.35rem;font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 </style>

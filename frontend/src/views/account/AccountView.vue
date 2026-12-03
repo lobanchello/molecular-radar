@@ -151,7 +151,7 @@ onMounted(load)
 .avatar-settings { margin-inline-start:auto; }
 .avatar-settings .toolbar { margin-bottom:0; }
 .avatar-dialog { box-sizing:border-box; width:min(30rem, calc(100% - 24px)); padding:1.25rem; border:1px solid var(--line); border-radius:.75rem; color:inherit; }
-.avatar-dialog::backdrop { background:rgb(14 29 41 / 50%); }
+.avatar-dialog::backdrop { background:rgb(60 24 40 / 50%); }
 .avatar-dialog h2 { margin-top:0; }
 .avatar-dialog-actions { display:flex; justify-content:flex-end; margin-top:1rem; }
 .avatar-paste { width:100%; max-width:24rem; margin-top:.45rem; }

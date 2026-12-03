@@ -22,7 +22,7 @@ const labels: Record<string,string> = {name:'Название',status:'Стат�
 
 <style scoped>
 .value-list {display:grid;grid-template-columns:minmax(0, 30%) minmax(0, 1fr);gap:.5rem .8rem;margin:0;}
-.value-list dt {color:var(--muted,#536976);font-size:.86rem;}
+.value-list dt {color:var(--muted);font-size:.86rem;}
  .value-list dd {margin:0;min-width:0;overflow-wrap:anywhere;} .value-list dt {min-width:0;overflow-wrap:anywhere;} .value-items li {min-width:0;overflow-wrap:anywhere;}
 .value-items {margin:0;padding-left:1.2rem;display:grid;gap:.4rem;}
 @media (max-width:480px) { .value-list { grid-template-columns:minmax(0,1fr); } .value-list dd { margin-bottom:.4rem; } }

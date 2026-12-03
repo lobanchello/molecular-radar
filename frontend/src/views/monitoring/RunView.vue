@@ -241,13 +241,13 @@ watch([runId, retry], ([id], _prior, clean) => {
 
 <style scoped>
 .monitor-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 11rem), 1fr)); gap:1rem; }
-.monitor-details dt { color:var(--muted,#657187); }
+.monitor-details dt { color:var(--muted); }
 .monitor-details dd { margin:.25rem 0 0; font-weight:650; }
 .limitations-list { max-height: 24rem; overflow: auto; overflow-wrap: anywhere; }
 .coverage-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.75rem;margin:1rem 0;}
-.coverage-summary > div {border:1px solid var(--line,#dce6e8);padding:.8rem;border-radius:8px;display:grid;gap:.3rem;}
+.coverage-summary > div {border:1px solid var(--line);padding:.8rem;border-radius:8px;display:grid;gap:.3rem;}
 .coverage-summary strong {font-size:1.6rem;}
-.coverage-summary span {color:var(--muted,#657187);}
+.coverage-summary span {color:var(--muted);}
 .run-controls {margin:1rem 0;flex-wrap:wrap;}
 .agent-progress {display:grid;gap:.45rem;margin:1rem 0;}
 .agent-progress progress {width:100%;height:.65rem;}

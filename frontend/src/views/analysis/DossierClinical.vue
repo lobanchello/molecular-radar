@@ -136,7 +136,7 @@ const summaryText = (s?:string|null) => s?.includes('registry publication, not e
 <style scoped>
 .passport-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:1rem;margin:0 0 1rem}
 .passport-facts div {min-width:0}
-dt {color:var(--muted,#536976);font-size:.86rem}
+dt {color:var(--muted);font-size:.86rem}
 dd {margin:.3rem 0 0;overflow-wrap:anywhere;font-weight:600}
 details {margin-top:1rem}
 .plain-evidence {padding-left:1.2rem;overflow-wrap:anywhere}

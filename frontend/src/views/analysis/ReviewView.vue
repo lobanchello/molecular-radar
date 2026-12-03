@@ -246,12 +246,12 @@ async function reject() {
 </template>
 
 <style scoped>
-.review-form {margin:1rem 0;padding:1rem;border:1px solid var(--line,#dce6e8);border-radius:10px;}
-.history {border-top:1px solid var(--line,#dce6e8);padding:1rem 0;}
+.review-form {margin:1rem 0;padding:1rem;border:1px solid var(--line);border-radius:10px;}
+.history {border-top:1px solid var(--line);padding:1rem 0;}
 .history + .history {margin-top:.5rem;}
 .history h3 {margin:1rem 0 .4rem;}
 .duplicate-status {margin-left:.65rem;}
 td strong {display:block;margin-bottom:.35rem;}
 td p {margin:.5rem 0 0;}
-[aria-pressed="true"] {font-weight:700;border-color:#136a6c;}
+[aria-pressed="true"] {font-weight:700;border-color:var(--accent);}
 </style>

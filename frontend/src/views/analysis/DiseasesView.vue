@@ -246,8 +246,8 @@ onMounted(() => {
 form[role="search"] {align-items:end;}
 .dictionary-head {justify-content:space-between;}
 .dictionary-head h2,.term-group h3 {margin:0;}
-.term-group {border-top:1px solid var(--line,#dce6e8);padding:1rem 0;}
-fieldset {margin:0 0 .85rem;min-width:0;border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.75rem;}
+.term-group {border-top:1px solid var(--line);padding:1rem 0;}
+fieldset {margin:0 0 .85rem;min-width:0;border:1px solid var(--line);border-radius:8px;padding:.75rem;}
 legend {padding:0 .35rem;}
 .tick {display:flex;gap:.35rem;align-items:center;}
 .tick input {width:auto;}

@@ -296,7 +296,7 @@ async function createDossier() {
 
 <style scoped>
 .monitor-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 12rem), 1fr)); gap:1rem; }
-.monitor-facts dt { color:var(--muted,#657187); }
+.monitor-facts dt { color:var(--muted); }
 .monitor-facts dd { margin:.25rem 0 0; }
 .monitor-content { max-height:25rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 </style>
