@@ -31,9 +31,9 @@ function turn(n:number) { offset.value = Math.max(0,offset.value+n*20); void loa
     <p v-else-if="error" role="alert">{{ error }} <button @click="load">Повторить</button></p>
     <p v-else-if="!rows.length">Доступных запусков пока нет.</p>
     <div v-else class="table-wrap"><table>
-      <thead><tr><th>Заболевание</th><th>Период</th><th>Срез</th><th>Создан</th><th>Статус</th><th>Действия</th></tr></thead>
+      <thead><tr><th>Выпуск</th><th>Заболевание</th><th>Период</th><th>Срез</th><th>Создан</th><th>Статус</th><th>Действия</th></tr></thead>
       <tbody><tr v-for="r in rows" :key="r.id">
-        <td>{{ names[r.disease_id] || 'Исследование' }}</td><td>{{ displayDate(r.period_start) }} — {{ displayDate(r.period_end) }}</td>
+        <td><RouterLink :to="runPath(r.id)">#{{ r.id.slice(0,8) }}</RouterLink></td><td>{{ names[r.disease_id] || 'Исследование' }}</td><td>{{ displayDate(r.period_start) }} — {{ displayDate(r.period_end) }}</td>
         <td>{{ displayDate(r.as_of) }}</td><td>{{ displayTimestamp(r.created_at) }}</td><td>{{ runStatuses[r.status] }}</td>
         <td><div class="toolbar"><RouterLink :to="runPath(r.id)">Состояние</RouterLink><RouterLink v-if="ready(r.status)" :to="runPath(r.id, '/results')">Открыть выпуск</RouterLink><RouterLink v-if="ready(r.status)" :to="{path:'/dossiers',query:{run_id:r.id}}">Досье</RouterLink></div></td>
       </tr></tbody>

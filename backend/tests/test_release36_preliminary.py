@@ -38,8 +38,9 @@ def test_negative_signal_and_conflicting_positive_signal():
     decision = preliminary_research(d, result, [source])
     assert decision.action == "deprioritize"
     commercial = preliminary_commercial(commercial_decision([], decision, None), decision)
-    assert commercial.action == "insufficient_data"
+    assert commercial.action == "defer"
     assert "неблагоприятный" in commercial.rationale
+    assert commercial.evidence_refs == [source]
     result["events"].append({**event, "signal": "positive"})
     assert preliminary_research(d, result, [source]).action == "monitor"
 
@@ -50,3 +51,15 @@ def test_explicit_expert_conflict_overrides_preliminary():
     conflict = SimpleNamespace(field_path="clinical_evidence.expert_outcome",
                                status="conflicting", source_record_id=source, excerpt="test")
     assert research_decision([conflict], [], preliminary=auto).action == "insufficient_evidence"
+
+def test_published_results_without_numeric_data_do_not_prove_effect():
+    d, result, source = fixture()
+    result["study_results"] = []
+    result["events"] = [{
+        "candidate_id": str(d.candidate_id), "disease_id": str(d.disease_id),
+        "kind": "final_results", "signal": "unknown",
+        "evidence": [{"id": str(source)}],
+    }]
+    decision = preliminary_research(d, result, [source])
+    assert decision.action == "monitor"
+    assert decision.evidence_refs == [source]

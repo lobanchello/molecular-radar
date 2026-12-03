@@ -44,12 +44,14 @@ def preliminary_research(dossier, result, allowed_refs):
     positive = [(e, refs) for e, refs in events
                 if e.get("kind") in {"final_results", "interim_results"}
                 and e.get("signal") == "positive"]
+    publications = [(e, refs) for e, refs in events
+                    if e.get("kind") in {"final_results", "interim_results"}]
     active = set()
     for study in studies.values():
         design = study.get("design") or {}
         if design.get("status_conflict"):
             continue
-        for obs in design.get("status_observations", []):
+        for obs in design.get("status_observations") or []:
             if (obs.get("scope") == "study"
                 and obs.get("normalized_status") in {
                     "recruiting", "active_not_recruiting", "enrolling_by_invitation"
@@ -58,7 +60,7 @@ def preliminary_research(dossier, result, allowed_refs):
                 active.add(str(obs["source_record_id"]))
 
     refs = {str(r["source_record_id"]) for r in rows} | active
-    for _, evidence in negative + stopped + approved + positive:
+    for _, evidence in negative + stopped + approved + positive + publications:
         refs.update(evidence)
     if not refs:
         return None
@@ -66,6 +68,8 @@ def preliminary_research(dossier, result, allowed_refs):
     factors = []
     if rows:
         factors.append(f"Числовые записи клинических конечных точек: {len(rows)} (не число исследований).")
+    if publications:
+        factors.append(f"События публикации результатов: {len(publications)}.")
     if active:
         factors.append(f"Источники сведений об активных исследованиях: {len(active)}.")
     for label, group in (
@@ -92,6 +96,9 @@ def preliminary_research(dossier, result, allowed_refs):
     elif approved or positive or rows:
         action = "continue_research"
         rationale = "В срезе есть клинические результаты или регуляторные события по показанию. Целесообразен следующий этап изучения доказательств."
+    elif publications:
+        action = "monitor"
+        rationale = "Результаты опубликованы, но из среза нельзя надёжно оценить эффект. Требуется изучение первичных документов."
     else:
         action = "monitor"
         rationale = "Есть сведения об активном исследовании; требуется наблюдение за результатами."
@@ -128,7 +135,9 @@ def preliminary_commercial(commercial, research):
     else:
         return commercial
     return commercial.model_copy(update={
+        "action": "defer" if research.action in {"deprioritize", "monitor"} else commercial.action,
         "rationale": rationale,
         "next_step": step,
+        "evidence_refs": sorted(set(commercial.evidence_refs + research.evidence_refs), key=str),
         "factors": [*commercial.factors, "Научная оценка: " + research.rationale],
     })

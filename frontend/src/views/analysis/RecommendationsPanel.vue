@@ -136,7 +136,8 @@ async function create() {
     </div>
     <p v-if="loading" role="status">Загружаем рекомендации и сценарии…</p>
     <div v-if="dataError" class="notice error" role="alert">{{ dataError }} <button type="button" @click="refresh">Повторить</button></div>
-    <p v-if="!loading && !available.length" class="notice">Для текущей когорты пока нет подходящей версии сохранённого сценария.</p>
+    <p v-if="latest?.assessment && latest.assessment.rules_version !== '3.6.0'" class="notice">Эта оценка создана по прежним правилам. Нажмите «Пересмотреть рекомендацию», чтобы получить новую оценку из сохранённого выпуска; история сохранится.</p>
+    <p v-if="!loading && !available.length" class="muted">Экономический прогноз пока не сохранён. Научная рекомендация доступна; коммерческая оценка ограничена.</p>
     <div v-if="scenarios.length" class="table-wrap">
       <table>
         <caption>Последние сохранённые сценарии</caption>

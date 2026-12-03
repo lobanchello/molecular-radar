@@ -37,7 +37,6 @@ const validation = computed(() => {
 })
 const names = ref<Record<string, string>>({})
 const differentPeriods = computed(() => !!fromRun.value && !!toRun.value && (fromRun.value.period_start !== toRun.value.period_start || fromRun.value.period_end !== toRun.value.period_end))
-const differentFilters = computed(() => !!differentPeriods.value)
 
 onMounted(async () => {
   const signal = request.signal
@@ -78,6 +77,19 @@ function coverageTitle(item: Record<string, unknown>) {
   const id = typeof item.source_id === 'string' ? item.source_id : ''
   return (typeof item.source_name === 'string' && item.source_name) || (id && (sourceNames.value[id] || id)) || 'Источник'
 }
+const candidateChanges = computed(() => {
+  const groups = new Map<string, { id: string; added: number; changed: number; missing: number }>()
+  const add = (event: RadarEvent, field: 'added' | 'changed' | 'missing') => {
+    const id = event.candidate_id
+    const row = groups.get(id) ?? { id, added: 0, changed: 0, missing: 0 }
+    row[field]++
+    groups.set(id, row)
+  }
+  for (const event of result.value?.added_events ?? []) add(event, 'added')
+  for (const entry of result.value?.changed_events ?? []) add(entry.after, 'changed')
+  for (const event of result.value?.removed_events ?? []) add(event, 'missing')
+  return [...groups.values()].sort((a,b) => (names.value[a.id] || a.id).localeCompare(names.value[b.id] || b.id))
+})
 const coverageRows = computed(() => (result.value?.coverage_changes ?? []).flatMap((change) => {
   const before = change.before ?? change.from
   const after = change.after ?? change.to
@@ -193,7 +205,7 @@ function eventLabel(event: RadarEvent) {
       <h2>Что изменилось</h2>
       <p class="muted">Сравниваются записи двух сохранённых выпусков, а не новые медицинские факты сами по себе.</p>
       <div class="summary-grid"><div><strong>{{ result.added_candidates.length }}</strong><span>Кандидаты, появившиеся в выдаче</span></div><div><strong>{{ result.added_events.length }}</strong><span>Добавленные записи событий</span></div><div><strong>{{ result.changed_events.length }}</strong><span>Изменённые записи событий</span></div><div><strong>{{ result.removed_events.length }}</strong><span>Не найдены повторно</span></div></div>
-      <p v-if="differentFilters" class="notice">Периоды поиска различаются. Добавленные записи могут относиться к расширенному периоду, а отсутствующие — к исключённому. Сравнение не доказывает появление или отмену событий.</p>
+      <p v-if="differentPeriods" class="notice">Периоды поиска различаются. Добавленные записи могут относиться к расширенному периоду, а отсутствующие — к исключённому. Сравнение не доказывает появление или отмену событий.</p>
       <h3>Информационные срезы</h3>
       <div class="monitor-pair">
         <article v-for="item in selected" :key="item.label">
@@ -233,6 +245,11 @@ function eventLabel(event: RadarEvent) {
 
     <section class="panel">
       <h2>События</h2>
+      <div v-if="candidateChanges.length" class="table-wrap">
+        <table><thead><tr><th>Молекула</th><th>Добавлены записи</th><th>Изменены записи</th><th>Не найдены повторно</th></tr></thead>
+          <tbody><tr v-for="row in candidateChanges" :key="row.id"><td>{{ names[row.id] || 'Кандидат #' + row.id.slice(0,8) }}</td><td>{{ row.added }}</td><td>{{ row.changed }}</td><td>{{ row.missing }}</td></tr></tbody>
+        </table>
+      </div>
       <details open>
         <summary>Добавлены в выдачу · {{ result.added_events.length }}</summary>
         <EventTable v-if="result.added_events.length" :entries="result.added_events" :run-id="toId" :names="names" />
