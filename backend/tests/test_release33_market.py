@@ -105,6 +105,7 @@ def test_three_scenarios_keep_base_and_apply_explicit_assumptions():
         "uptake_share",
         "daily_dose",
         "monthly_dropout_share",
+        "launch_month",
     }
     assert [abs(Decimal(row["delta"])) for row in impacts] == sorted(
         (abs(Decimal(row["delta"])) for row in impacts),

@@ -613,7 +613,7 @@ const charts = computed(() => {
       </div>
       <section v-if="sensitivityResults.length" class="panel market-section">
         <h2>Чувствительность базового сценария</h2>
-        <p class="muted">Параметры изменены по одному на 20% относительно базы. Строки упорядочены по влиянию на выручку.</p>
+        <p class="muted">Числовые параметры изменены по одному на 20% относительно базы. Для даты показан перенос запуска на следующий месяц. Строки упорядочены по влиянию на выручку.</p>
         <div class="table-wrap"><table><thead><tr><th>Параметр</th><th>Значение</th><th>Выручка, ₽</th><th>Отклонение от базы, ₽</th></tr></thead>
           <tbody><tr v-for="(item, i) in sensitivityResults" :key="i">
             <td>{{ observationLabels[item.parameter] || item.parameter }}</td>

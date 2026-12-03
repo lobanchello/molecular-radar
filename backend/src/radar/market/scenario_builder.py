@@ -129,4 +129,22 @@ def sensitivity(base):
                     "delta": str(revenue - reference),
                 }
             )
+    if base.launch_month < 12:
+        changed = with_uniform_plan(
+            MarketInputs.model_validate(
+                {
+                    **base.model_dump(),
+                    "launch_month": base.launch_month + 1,
+                }
+            )
+        )
+        revenue = calculate(changed).results.annual_revenue
+        result.append(
+            {
+                "parameter": "launch_month",
+                "value": str(changed.launch_month),
+                "annual_revenue": str(revenue),
+                "delta": str(revenue - reference),
+            }
+        )
     return sorted(result, key=lambda item: -abs(Decimal(item["delta"])))
