@@ -143,7 +143,7 @@ async function submit() {
   }
   submitting.value = true
   try {
-    const result = await api<{ id: string }>('/runs', { method: 'POST', body: { ...data, source_ids: data.snapshot_id ? data.source_ids : [] } })
+    const result = await api<{ id: string }>('/runs', { method: 'POST', body: { ...data } })
     await router.push(runPath(result.id))
   } catch (cause) {
     error.value = formatError(cause)

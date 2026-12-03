@@ -31,7 +31,7 @@ def plan_queries(run, source_key, *, molecule_terms=(), limit=500):
         as_of=run.as_of,
         limit=limit,
     )
-    if source_key in {"fda", "pubchem"}:
+    if source_key in {"fda", "pubchem", "dailymed"}:
         names = tuple(dict.fromkeys(x.strip() for x in molecule_terms if x.strip()))
         # One molecule per search, bounded by the calling pipeline's enrichment budget.
         return tuple(
@@ -54,3 +54,12 @@ def plan_queries(run, source_key, *, molecule_terms=(), limit=500):
     return tuple(
         SearchQuery(**common, expression=expr) for expr in dict.fromkeys(expressions)
     )
+
+
+def publication_gap_query(dictionary, job):
+    ids = tuple(dict.fromkeys(job.get("study_identifiers", [])))[:3]
+    drugs = tuple(dict.fromkeys((job["name"], *job.get("aliases", [])[:3])))
+    name_part = " OR ".join(_quoted(x) + "[Title/Abstract]" for x in drugs)
+    disease = _quoted(dictionary["name_en"]) + "[Title/Abstract]"
+    clauses = [f"(({name_part}) AND {disease})", *(_quoted(x) + "[Secondary Source ID]" for x in ids)]
+    return " OR ".join(clauses)

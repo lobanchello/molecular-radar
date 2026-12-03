@@ -20,6 +20,7 @@ STATUS = {
     "conflicting": "Противоречие",
     "assumption": "Допущение",
     "not_applicable": "Неприменимо",
+    "completed": "Завершено", "partial": "Частичный выпуск", "failed": "Ошибка",
 }
 ACTION = {
     "monitor": "Наблюдать",
@@ -28,7 +29,36 @@ ACTION = {
     "manufacture": "Производство",
     "deprioritize": "Снижение приоритета",
 }
-KINDS = {"low": "Низкий", "base": "Базовый", "high": "Высокий"}
+KINDS = {"low": "Пессимистичный", "base": "Базовый", "high": "Оптимистичный"}
+PRODUCT_TYPES = {"small_molecule": "Малая молекула", "biologic": "Биопрепарат", "cell": "Клеточный препарат",
+                 "gene": "Генная терапия", "other": "Другое", "unknown": "Тип не установлен"}
+EVENT_KINDS = {
+    "protocol_published": "Опубликован протокол", "recruitment_started": "Начат набор",
+    "target_study_started": "Начато исследование", "first_human_data": "Первые данные у людей",
+    "final_results": "Опубликованы результаты", "interim_results": "Промежуточные результаты",
+    "terminated": "Прекращено", "suspended": "Приостановлено", "withdrawn": "Отозвано",
+    "approved": "Одобрено", "indication_added": "Добавлено показание", "rejected": "Отказ",
+    "application_submitted": "Подана заявка", "application_accepted": "Заявка принята",
+    "administrative_update": "Обновление записи",
+}
+STUDY_STATUS = {
+    "COMPLETED": "Завершено", "ACTIVE_NOT_RECRUITING": "Активно, набор завершён", "RECRUITING": "Набор участников",
+    "TERMINATED": "Прекращено", "SUSPENDED": "Приостановлено", "WITHDRAWN": "Отозвано",
+    "NOT_YET_RECRUITING": "Набор ещё не начат", "ENROLLING_BY_INVITATION": "Набор по приглашению",
+}
+ENDPOINT_TYPES = {"primary": "Первичная", "secondary": "Вторичная", "exploratory": "Поисковая", "other": "Другая"}
+MARKET_FIELDS = {
+    "population": "Исходная популяция", "eligibility_share": "Доля подходящих", "access_share": "Доля с доступом",
+    "uptake_share": "Проникновение", "monthly_dropout_share": "Месячное выбытие", "annual_dropout_share": "Годовое выбытие",
+    "launch_year": "Год запуска", "launch_month": "Месяц запуска", "daily_dose": "Суточная доза",
+    "package_amount": "Количество вещества в упаковке", "dose_unit": "Единица дозировки",
+    "net_price": "Чистая цена упаковки", "price_reference": "Ценовой ориентир", "monthly_new_patients": "План подключений",
+    "prevalence": "Распространённость", "incidence": "Заболеваемость", "age_structure": "Возрастная структура",
+    "treatment_duration": "Длительность терапии", "procurement_volume": "Объём закупок",
+}
+ORIGINS = {"source": "Источник", "user_verified": "Проверено пользователем", "user": "Пользовательское допущение",
+           "expert": "Экспертное допущение", "ai": "Допущение ИИ", "derived": "Расчётное значение",
+           "price_reference": "Ценовой ориентир"}
 
 
 _LABELS = {
@@ -161,7 +191,7 @@ def report_sheet(wb, name, headers, rows, widths, *, url_column=None):
                 elif part and index != 1:
                     value = None
                 header = headers[index - 1]
-                date_column = header in {"Дата", "Дата цены", "Публикация", "Загрузка"}
+                date_column = header in {"Дата", "Дата цены", "Дата источника", "Публикация", "Загрузка"}
                 summary_date = index == 2 and values[0] in {
                     "Дата среза",
                     "Начало периода",
@@ -221,6 +251,24 @@ def _source_rows(records, claims):
             )
 
 
+
+def present_number(value):
+    from radar.pipeline.numeric_evidence import decimal_value
+
+    if isinstance(value, str) and (number := decimal_value(value)) is not None:
+        return number
+    return value
+
+
+def study_plan(study):
+    outcomes = (study.get("design") or {}).get("registry_outcomes") or {}
+    return [
+        f'{label} · {item["measure"]}' + (f' ({item["timeFrame"]})' if item.get("timeFrame") else "")
+        for key, label in (("primaryOutcomes", "Первичная"), ("secondaryOutcomes", "Вторичная"))
+        for item in outcomes.get(key, [])
+        if item.get("measure")
+    ]
+
 def dossier_report(wb, data):
     content = data.get("content") or {}
     passport = content.get("passport") or {}
@@ -228,6 +276,16 @@ def dossier_report(wb, data):
     cohort = content.get("target_cohort") or {}
     clinical = content.get("clinical_evidence") or {}
     recs = _rows(data.get("recommendations"))
+    studies = _rows(clinical.get("studies"))
+    results = _rows(clinical.get("results"))
+    applications = _rows(passport.get("regulatory_applications"))
+    labels = _rows(passport.get("label_products"))
+    source_records = {str(r.get("id")): r for r in _rows(data.get("evidence_records"))}
+    source_urls = {rid: record.get("url") for rid, record in source_records.items()}
+    market = content.get("russian_alternatives")
+    market_data = market if isinstance(market, dict) else {}
+    local = _rows((market_data.get("disease_level_assessment") or {}).get("alternatives"))
+    scenarios = _rows(data.get("market_scenarios"))
     report_sheet(
         wb,
         "Резюме",
@@ -240,6 +298,16 @@ def dossier_report(wb, data):
             ("Конец периода", run.get("period_end")),
             ("Версия", data.get("version")),
             ("Статус", STATUS.get(data.get("status"), "Нет сведений")),
+            ("Тип препарата", PRODUCT_TYPES.get(passport.get("product_type"), EMPTY)),
+            ("Клиническая зрелость", ", ".join(passport.get("phases") or []) or EMPTY),
+            ("Клинические исследования", len(studies)),
+            ("Опубликованные показатели", f"{sum(x.get('value') is not None for x in results)} числовых значений" if results else EMPTY),
+            ("Регуляторные сведения", ", ".join(a["application"] for a in applications) or EMPTY),
+            ("Российские альтернативы", [item.get("statement") for item in local] or
+             [item.get("name") for item in _items(market)] or EMPTY),
+            ("Когорта", cohort.get("name") or "Требуется подтверждение целевой когорты"),
+            ("Экономические сценарии", [KINDS.get(item.get("kind")) for item in scenarios] or "Сценарии ещё не сохранены"),
+            ("Что проверить", "Применимость клинических результатов, регистрацию в России и основания рыночного расчёта."),
             (
                 "Ограничения",
                 content.get("limitations") or run.get("limitations") or EMPTY,
@@ -259,7 +327,7 @@ def dossier_report(wb, data):
     )
     attrs = {
         "name": "Название",
-        "aliases": "Алиасы",
+        "aliases": "Синонимы и коды разработки",
         "product_type": "Тип продукта",
         "targets": "Мишени",
         "mechanism_of_action": "Механизм",
@@ -273,13 +341,18 @@ def dossier_report(wb, data):
         "Паспорт молекулы",
         ["Поле", "Сведения"],
         [
-            (title, passport[key])
-            for key, title in attrs.items()
-            if passport.get(key) is not None
+            (title, PRODUCT_TYPES.get(passport[key], EMPTY) if key == "product_type"
+             else ", ".join(item["alias"] for item in passport[key] if item.get("alias")) if key == "aliases"
+             else passport[key])
+            for key, title in attrs.items() if passport.get(key)
+        ] + [
+            ("Спонсоры клинических исследований", ", ".join(dict.fromkeys(x["sponsor"] for x in studies if x.get("sponsor"))) or EMPTY),
+            ("Заявители FDA", ", ".join(dict.fromkeys(x["applicant"] for x in applications if x.get("applicant"))) or EMPTY),
+            *[("Механизм по инструкции", label.get("mechanism")) for label in labels if label.get("mechanism")],
+            *[("Показания по инструкции США", label.get("indications")) for label in labels if label.get("indications")],
         ],
         [30, 100],
     )
-    studies = _rows(clinical.get("studies"))
     study_labels = {
         s.get("id"): (
             ", ".join(
@@ -292,47 +365,14 @@ def dossier_report(wb, data):
         )
         for s in studies
     }
-    study_rows = [
-        (
-            study_labels[s.get("id")],
-            s.get("phase"),
-            s.get("status"),
-            s.get("enrollment"),
-            s.get("design"),
-            None,
-            None,
-            None,
-        )
-        for s in studies
-    ]
-    for result in _rows(clinical.get("results")):
-        study_rows.append(
-            (
-                study_labels.get(result.get("study_id")),
-                None,
-                None,
-                result.get("sample_size"),
-                result.get("arm"),
-                result.get("endpoint"),
-                result.get("value"),
-                result.get("unit"),
-            )
-        )
     report_sheet(
-        wb,
-        "Исследования",
-        [
-            "Исследование",
-            "Фаза",
-            "Статус",
-            "Численность",
-            "Дизайн / группа",
-            "Конечная точка",
-            "Результат",
-            "Единица",
-        ],
-        study_rows,
-        [28, 12, 18, 15, 45, 40, 15, 16],
+        wb, "Исследования",
+        ["Исследование", "Фаза", "Статус", "Участники", "Спонсор", "Запланированные конечные точки", "URL"],
+        [(study_labels[s.get("id")], ", ".join(s.get("phase_tags") or []) or s.get("phase"),
+          STUDY_STATUS.get(s.get("status"), EMPTY), s.get("enrollment"), s.get("sponsor"), study_plan(s),
+          next((source_urls.get(str(i.get("source_record_id"))) for i in s.get("identifiers", [])
+                if source_urls.get(str(i.get("source_record_id")))), None)) for s in studies],
+        [28, 12, 24, 15, 34, 65, 65], url_column=7,
     )
     report_sheet(
         wb,
@@ -343,9 +383,9 @@ def dossier_report(wb, data):
                 x.get("event_date"),
                 x.get("date_precision"),
                 x.get("country"),
-                x.get("kind"),
+                EVENT_KINDS.get(x.get("kind"), "Событие"),
                 x.get("summary"),
-                x.get("signal"),
+                {"positive": "Положительный", "negative": "Отрицательный"}.get(x.get("signal"), "Не классифицирован"),
                 next(
                     (e.get("url") for e in x.get("evidence", []) if e.get("url")), None
                 ),
@@ -358,30 +398,59 @@ def dossier_report(wb, data):
     report_sheet(
         wb, "Клинические результаты",
         ["Исследование", "Тип", "Конечная точка", "Группа", "Срок",
-         "Численность", "Значение", "Единица", "Источник"],
-        [(study_labels.get(x.get("study_id")), x.get("endpoint_type"),
-          x.get("endpoint"), x.get("arm"), x.get("followup"),
-          x.get("sample_size"), x.get("value"), x.get("unit"),
-          x.get("source_record_id")) for x in _rows(clinical.get("results"))],
-        [25, 16, 48, 40, 20, 15, 18, 18, 40],
+         "Численность", "Значение", "Единица", "Сравнения по реестру", "URL"],
+        [(study_labels.get(x.get("study_id")), ENDPOINT_TYPES.get(x.get("endpoint_type")),
+          x.get("endpoint"), x.get("arm"), x.get("followup"), x.get("sample_size"),
+          present_number(x.get("value")), x.get("unit"),
+          ["p " + str(item.get("pValueModifier") or "=") + " " + str(item["pValue"])
+           for item in (x.get("statistics") or {}).get("comparisons", []) if item.get("pValue")],
+          source_urls.get(str(x.get("source_record_id")))) for x in results],
+        [25, 16, 48, 40, 20, 15, 18, 18, 26, 65], url_column=10,
     )
-    market = content.get("russian_alternatives")
-    market_data = market if isinstance(market, dict) else {}
+    report_sheet(
+        wb, "Безопасность",
+        ["Исследование", "Конечная точка", "Группа", "События у пациентов", "Пациенты под наблюдением", "Срок", "URL"],
+        [(study_labels.get(x.get("study_id")), x.get("measure"), x.get("arm"), x.get("affected"),
+          x.get("at_risk"), x.get("time_frame"), x.get("url")) for x in _rows(clinical.get("safety"))],
+        [26, 32, 38, 22, 24, 28, 65], url_column=7,
+    )
+    report_sheet(
+        wb, "Регуляторные сведения",
+        ["Страна", "Источник", "Заявка или инструкция", "Тип", "Статус", "Дата", "Форма, дозировка или упаковка", "URL"],
+        [
+            ("США", "FDA", app["application"],
+             {"ORIG": "Первичная заявка", "SUPPL": "Дополнение"}.get(action.get("type"), "Действие"),
+             {"AP": "Одобрено действие по заявке", "TA": "Предварительное одобрение"}.get(action.get("status"), "См. первоисточник"),
+             action.get("date"), [" ".join(str(p.get(k) or "") for k in ("brand", "form", "strength")).strip()
+                                  for p in app.get("products", [])], app.get("url"))
+            for app in applications for action in app.get("actions", []) or [{}]
+        ] + [
+            ("США", "DailyMed", label.get("title"), "Инструкция", "Сведения инструкции США", label.get("date"),
+             [f'{p["brand"]} · {p["form"]} · {p["strength"]} {p["unit"]}' +
+              ("/мл" if p["basis"] == "mL" else " на единицу") +
+              "".join(f' | Упаковка: {pack["count"]} {"мл" if pack["container_unit"] == "mL" else "шт."}, NDC {pack["ndc"]}'
+                      for pack in p.get("packages", [])) for p in label.get("products", [])], label.get("url"))
+            for label in labels
+        ],
+        [15, 16, 50, 25, 34, 16, 62, 65], url_column=8,
+    )
+    report_sheet(
+        wb, "Ограничения", ["Ограничение"], [(x,) for x in _rows(content.get("limitations"))], [110],
+    )
     observations = []
-    source_urls = {str(r.get("id")): r.get("url") for r in _rows(data.get("evidence_records"))}
     for item in _rows(market_data.get("market_observations")):
         evidence = _rows(item.get("evidence")) or [{}]
         for ref in evidence:
             observations.append((
-                item.get("observation_scope") or "candidate", item.get("key"),
-                item.get("value"), item.get("unit"), item.get("denominator"),
-                item.get("scope"), item.get("country"), ref.get("source_record_id"),
+                "Заболевание" if item.get("observation_scope") == "disease" else "Молекула", MARKET_FIELDS.get(item.get("key")),
+                present_number(item.get("value")), item.get("unit"), item.get("denominator"),
+                item.get("scope"), item.get("country"), item.get("date"),
                 ref.get("quote"), "Требуется проверка", source_urls.get(str(ref.get("source_record_id"))),
             ))
     report_sheet(
         wb, "Экономические наблюдения",
         ["Уровень", "Параметр", "Значение", "Единица", "Знаменатель",
-         "Контекст", "Страна", "Источник", "Цитата", "Статус", "URL"],
+         "Контекст", "Страна", "Дата источника", "Цитата", "Статус", "URL"],
         observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24, 65], url_column=11,
     )
     draft = market_data.get("target_cohort_draft")
@@ -390,7 +459,7 @@ def dossier_report(wb, data):
             wb, "Черновик когорты", ["Поле", "Значение"],
             [("Статус", "Не утверждено"), ("Название", draft.get("name")),
              ("Исследование", draft.get("study_label")),
-             ("Источник", draft.get("source_record_id")),
+             ("Первоисточник", source_urls.get(str(draft.get("source_record_id")))),
              ("Критерии исследования", draft.get("eligibility_text")),
              ("Возраст от", draft.get("age_min")), ("Возраст до", draft.get("age_max")),
              ("Ограничения", draft.get("limitations"))], [30, 100],
@@ -408,7 +477,11 @@ def dossier_report(wb, data):
             "Ограничения",
         ],
         (
-            [(cohort.get("name"), None, None, None, None, None, cohort.get("criteria"))]
+            [(cohort.get("name"), None, None, None, None, None, {
+                "criteria": (cohort.get("criteria") or {}).get("inclusion"),
+                "Численность": (cohort.get("criteria") or {}).get("population"),
+                "Территория": (cohort.get("criteria") or {}).get("territory"),
+            })]
             if cohort
             else []
         )
@@ -425,6 +498,12 @@ def dossier_report(wb, data):
             for a in _items(market)
         ],
         [36, 36, 28, 16, 14, 17, 60],
+    )
+    report_sheet(
+        wb, "Стандарт терапии в РФ", ["Сведения по заболеванию", "Цитата", "URL"],
+        [(item.get("statement"), ref.get("quote"), source_urls.get(str(ref.get("source_record_id"))))
+         for item in local for ref in _rows(item.get("evidence"))],
+        [65, 68, 65], url_column=3,
     )
     patents = [
         (
@@ -476,7 +555,7 @@ def dossier_report(wb, data):
         [10, 24, 40, 62, 22, 22, 65, 32, 22],
         url_column=4,
     )
-    report_sheet(
+    ws = report_sheet(
         wb,
         "Сценарии",
         ["Сценарий", "Версия", "Пациенты", "Упаковки", "Выручка, руб.", "Формула"],
@@ -493,6 +572,15 @@ def dossier_report(wb, data):
         ],
         [20, 12, 16, 18, 22, 38],
     )
+    if len(scenarios) > 1:
+        from openpyxl.chart import BarChart, Reference
+
+        chart = BarChart()
+        chart.title = "Годовая выручка по сценариям"
+        chart.y_axis.title = "Рубли"
+        chart.add_data(Reference(ws, min_col=5, min_row=1, max_row=ws.max_row), titles_from_data=True)
+        chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=ws.max_row))
+        ws.add_chart(chart, "A7")
 
 
 def comparison_report(wb, data):

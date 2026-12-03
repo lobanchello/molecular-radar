@@ -1,5 +1,6 @@
 """Bounded collection; persistence is injected, not owned by adapters."""
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time
 from typing import Protocol
@@ -59,7 +60,7 @@ def observed_at(record, as_of):
 
 
 async def collect_query(
-    adapter, query: SearchQuery, store: StorePage, *, max_pages=100
+    adapter, query: SearchQuery, store: StorePage, *, max_pages=100, deadline=None
 ):
     if adapter.key != query.source_key or not adapter.capabilities.search:
         raise ValueError("Adapter/query mismatch")
@@ -69,7 +70,17 @@ async def collect_query(
     remaining = query.limit
     for _ in range(max_pages):
         try:
-            page = await adapter.search(query, cursor)
+            if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError
+            # Bound the external request, rather than cancelling persistence of
+            # pages that were already fetched and validated.
+            async with asyncio.timeout_at(deadline):
+                page = await adapter.search(query, cursor)
+        except TimeoutError:
+            out.complete = False
+            out.error = "COLLECTION_TIME_BUDGET"
+            out.warnings.append("Source collection reached its time budget")
+            break
         except (TemporaryError, PermanentError) as exc:
             out.complete = False
             out.error = type(exc).__name__

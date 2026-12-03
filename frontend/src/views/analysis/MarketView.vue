@@ -3,11 +3,13 @@ import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, api, currentUser, download, type Page } from '../../api/client'
+import { listAll } from '../../api/monitoring'
 import BarChart from './BarChart.vue'
+import EvidenceRecord from './EvidenceRecord.vue'
 import FieldIssue from './FieldIssue.vue'
 import TargetCohortForm from './TargetCohortForm.vue'
 import PageNav from './PageNav.vue'
-import { dateLabel, fieldIssues, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
+import { dateLabel, fieldIssues, message, scenarioKinds, usePage, type Dossier, type Scenario, type Schema } from './data'
 
 const route = useRoute()
 const dossierId = computed(() => String(route.params.dossierId))
@@ -15,9 +17,9 @@ type Kind = Scenario['kind']
 type Inputs = Schema<'MarketInputs-Input'>
 type Evidence = Schema<'ParameterEvidence'>
 type Outcome = Schema<'CalculationResult'>
-type NumericKey = Exclude<keyof Inputs, 'currency' | 'monthly_new_patients' | 'parameter_evidence'>
+type NumericKey = Exclude<keyof Inputs, 'mode' | 'currency' | 'monthly_new_patients' | 'parameter_evidence'>
 const parameters: { key: NumericKey; label: string; inputMode: 'text' | 'numeric' | 'decimal'; share?: boolean }[] = [
-  { key: 'population', label: 'Численность пациентов', inputMode: 'numeric' },
+  { key: 'population', label: 'Исходная популяция', inputMode: 'numeric' },
   { key: 'eligibility_share', label: 'Доля подходящих пациентов', inputMode: 'decimal', share: true },
   { key: 'access_share', label: 'Доля имеющих доступ', inputMode: 'decimal', share: true },
   { key: 'uptake_share', label: 'Доля проникновения', inputMode: 'decimal', share: true },
@@ -32,8 +34,38 @@ const parameters: { key: NumericKey; label: string; inputMode: 'text' | 'numeric
 const evidenceParameters = [...parameters, { key: 'monthly_new_patients', label: 'План новых пациентов' } as const]
 const values = reactive(Object.fromEntries(parameters.map(({ key }) => [key, ''])) as Record<NumericKey, string>)
 const months = reactive(Array<string>(12).fill(''))
-const emptyEvidence = () => ({ source_record_id: '', assumption: '', date: '', range: '', responsible: '', unit: '', denominator: '' })
-const evidence = reactive(Object.fromEntries(evidenceParameters.map(({ key }) => [key, emptyEvidence()])) as Record<(typeof evidenceParameters)[number]['key'], ReturnType<typeof emptyEvidence>>)
+type Origin = NonNullable<Evidence['origin']>
+type EvidenceKey = NumericKey | 'monthly_new_patients'
+type Bound = { min: string; max: string; basis: string }
+const ranged = parameters.filter(p => !['package_amount', 'dose_unit'].includes(p.key))
+const freshRange = (): Bound => ({ min: '', max: '', basis: '' })
+const ranges = reactive(Object.fromEntries(ranged.map(({ key }) => [key, freshRange()]))) as Partial<Record<NumericKey, Bound>>
+const emptyEvidence = () => ({
+  source_record_id: '', assumption: '', date: '', responsible: '', unit: '', denominator: '',
+  origin: 'user' as Origin, confirmed: false, source_date: '', geography: '', context: '',
+})
+const evidence = reactive(Object.fromEntries(evidenceParameters.map(({ key }) => [key, emptyEvidence()]))) as Record<EvidenceKey, ReturnType<typeof emptyEvidence>>
+const mode = ref<NonNullable<Inputs['mode']>>('forecast')
+const autoPlan = ref(true)
+const forecastConfirmation = ref(false)
+const originLabels: Record<Origin, string> = {
+  source: 'Сведения источника', user_verified: 'Проверено пользователем', user: 'Пользовательское допущение',
+  expert: 'Экспертное допущение', ai: 'Допущение ИИ', derived: 'Расчётное значение',
+  price_reference: 'Ценовой ориентир', legacy: 'Сохранённое обоснование',
+}
+const hints: Record<NumericKey, string> = {
+  population: 'Начальная численность в заданной географии до применения долей. Если оценка уже относится к целевой когорте, доля подходящих составляет 100%.',
+  eligibility_share: 'Доля исходной популяции, соответствующая критериям целевой когорты.',
+  access_share: 'Доля подходящих пациентов, имеющих доступ к терапии.',
+  uptake_share: 'Доля пациентов с доступом, которых планируется подключить за год.',
+  monthly_dropout_share: 'Доля лечащихся в течение месяца, прекративших лечение к его концу.',
+  launch_year: 'Календарный год, за который считается выручка.',
+  launch_month: 'Первый месяц подключения пациентов. Январь — 1, декабрь — 12.',
+  daily_dose: 'Расход действующего вещества на пациента за сутки.',
+  package_amount: 'Общее количество вещества в упаковке в той же единице, что и суточная доза.',
+  dose_unit: 'Единица учёта действующего вещества, например мг. Для двух полей используется одна и та же единица.',
+  net_price: 'Выручка за упаковку в рублях. Отметьте ценовой ориентир или собственное допущение отдельно.',
+}
 const monthLabels = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
 const kinds = Object.keys(scenarioKinds) as Kind[]
 const kind = ref<Kind>('base')
@@ -54,45 +86,76 @@ const conflict = ref(false)
 const draftChanged = ref(false)
 const reason = ref('')
 const submitMode = ref<'calculate' | 'save'>('calculate')
-type EconomicObservation = { key: string; value: string; unit: string; denominator: string | null; scope: string; country: string; observation_scope?: string; evidence: { source_record_id: string; quote: string; locator: string }[] }
+type EconomicObservation = {
+  key: string; value: string; unit: string; denominator: string | null; scope: string; country: string;
+  observation_scope?: string; origin?: Origin; date?: string | null; observed_date?: string | null;
+  evidence: { source_record_id: string; quote: string }[];
+}
 const observations = computed<EconomicObservation[]>(() => {
-  const block = dossier.value?.content.russian_alternatives
-  const values = block?.market_observations
+  const values = dossier.value?.content.russian_alternatives?.market_observations
   return Array.isArray(values) ? values as unknown as EconomicObservation[] : []
 })
-type ParameterDraft = { value: string; dose_unit: string; unit: string; source_record_id: string; quote: string; scope: string; status: string }
-const parameterDrafts = computed<Partial<Record<'daily_dose' | 'package_amount', ParameterDraft>>>(() => {
+type ParameterDraft = {
+  value: string; dose_unit?: string | null; unit: string; source_record_id: string; quote: string; scope: string;
+  status?: string; date?: string | null; country?: string; denominator?: string | null; origin?: Origin;
+}
+type PrefillKey = 'population' | 'daily_dose' | 'package_amount' | 'net_price'
+const parameterDrafts = computed<Partial<Record<PrefillKey, ParameterDraft>>>(() => {
   const value = dossier.value?.content.russian_alternatives?.parameter_drafts
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return value as unknown as Partial<Record<'daily_dose' | 'package_amount', ParameterDraft>>
+  return value as unknown as Partial<Record<PrefillKey, ParameterDraft>>
 })
 const missingParameters = computed(() => parameters.filter(p => !values[p.key].trim()).map(p => p.label))
-function prefillParameters() {
-  for (const key of ['daily_dose', 'package_amount'] as const) {
-    const item = parameterDrafts.value[key]
-    if (!item || values[key]) continue
-    if (values.dose_unit && values.dose_unit !== item.dose_unit) continue
-    values[key] = item.value
-    values.dose_unit = item.dose_unit
-    Object.assign(evidence[key], emptyEvidence(), {
-      source_record_id: item.source_record_id, unit: item.unit,
-      range: item.value,
-      assumption: 'Черновое наблюдение, требуется проверка применимости: ' + item.scope,
-    })
-    Object.assign(evidence.dose_unit, emptyEvidence(), {
-      source_record_id: item.source_record_id, unit: item.dose_unit, range: item.dose_unit,
-      assumption: 'Единица из чернового наблюдения; проверить обе размерности.',
-    })
-  }
-}
-const sensitivityResults = ref<{ parameter: string; value: string; annual_revenue: string }[]>([])
+const missingVerification = computed(() => parameters.filter(({key}) => {
+  const item = evidence[key]
+  return !item.confirmed || !['source','derived','user_verified'].includes(item.origin)
+    || (['source','derived'].includes(item.origin) && !item.source_record_id)
+    || (['population','net_price'].includes(key) && item.geography !== 'RU')
+}).map(p => p.label))
+const evidenceFields = computed(() => evidenceParameters.filter(({key}) => !autoPlan.value || key !== 'monthly_new_patients'))
+const sensitivityResults = ref<{ parameter: string; value: string; annual_revenue: string; delta: string }[]>([])
 const scenarioNotes = ref<string[]>([])
 const observationLabels: Record<string, string> = {
-  population: 'Численность', prevalence: 'Распространённость', incidence: 'Заболеваемость',
-  eligibility_share: 'Доля подходящих', access_share: 'Доступ', uptake_share: 'Назначения',
-  annual_dropout_share: 'Годовое выбытие', daily_dose: 'Суточная доза',
-  package_amount: 'Упаковка', net_price: 'Чистая цена', price_reference: 'Ценовой ориентир',
-  launch_year: 'Год запуска', launch_month: 'Месяц запуска',
+  ...Object.fromEntries(parameters.map(({key, label}) => [key, label])),
+  prevalence: 'Распространённость', incidence: 'Заболеваемость', age_structure: 'Возрастная структура',
+  annual_dropout_share: 'Годовое выбытие', price_reference: 'Ценовой ориентир',
+  treatment_duration: 'Длительность терапии', procurement_volume: 'Объём закупок',
+}
+const day = () => new Date().toISOString().slice(0, 10)
+const sourceLabel = (recordId: string) => {
+  const record = sourceRecords.value.find(item => item.id === recordId)
+  return record?.title || record?.external_id || 'Документ из среза'
+}
+const hasRecord = (recordId: string) => sourceRecords.value.some(item => item.id === recordId)
+const countryLabel = (value: string) => ({RU: 'Россия', US: 'США', JP: 'Япония', CN: 'Китай', unknown: 'География неизвестна', other: 'Другая страна'} as Record<string, string>)[value] ?? 'География неизвестна'
+function markEdited(key: EvidenceKey, valueChanged = false) {
+  const item = evidence[key]
+  item.confirmed = false
+  forecastConfirmation.value = false
+  if (valueChanged && item.source_record_id) {
+    Object.assign(item, { source_record_id: '', origin: 'user', assumption: '', source_date: '', context: '' })
+  }
+  draftChanged.value = true
+}
+
+function applyDraft(key: PrefillKey, item: ParameterDraft) {
+  const actor = currentUser.value?.username ?? ''
+  if (item.dose_unit && values.dose_unit && values.dose_unit !== item.dose_unit) {
+    error.value = 'Приведите дозу и количество в упаковке к одной единице перед переносом.'
+    return
+  }
+  values[key] = item.value
+  Object.assign(evidence[key], emptyEvidence(), {
+    source_record_id: item.source_record_id, unit: item.unit, date: day(),
+    source_date: item.date ?? '', origin: item.origin || 'source', geography: item.country ?? '',
+    context: item.scope, denominator: item.denominator ?? '', responsible: actor,
+  })
+  if (item.dose_unit) {
+    values.dose_unit = item.dose_unit
+    Object.assign(evidence.dose_unit, evidence[key], { unit: item.dose_unit })
+  }
+  if (ranges[key]) Object.assign(ranges[key], freshRange())
+  forecastConfirmation.value = false
 }
 const histories = usePage<Scenario>(() => '/market/scenarios', () => ({ dossier_id: dossierId.value, kind: kind.value }))
 const { items: versions, pending: versionsLoading, error: versionsError, offset, total, limit } = histories
@@ -128,71 +191,98 @@ function share(key: NumericKey) {
   return scaledDecimal(text, -2)
 }
 
-function parameterEvidence(autoPlan = false) {
-  return Object.fromEntries(evidenceParameters.map(({ key, label }) => {
-    if (autoPlan && key === 'monthly_new_patients') {
-      const source = evidence.uptake_share
-      return [key, { assumption: 'Равномерное внедрение после запуска; расчёт программой.',
-        date: source.date, responsible: source.responsible, range: 'План по доступной популяции',
-        unit: 'чел./мес.', source_record_id: null, denominator: null }]
-    }
+function parameterRange(key: EvidenceKey, label: string) {
+  if (key === 'monthly_new_patients') return 'План по 12 месяцам'
+  const value = values[key].trim().replace(',', '.')
+  if (mode.value !== 'forecast') return value
+  const range = ranges[key]
+  if (!range?.min && !range?.max) return value
+  if (!range?.min || !range.max) throw new Error(`Укажите обе границы для поля «${label}».`)
+  const isShare = parameters.some(p => p.key === key && p.share)
+  const lower = numberText(range.min, label)
+  const upper = numberText(range.max, label)
+  if (Number(lower) > Number(value) || Number(upper) < Number(value) || (isShare && Number(upper) > 100)) {
+    throw new Error(`Базовое значение «${label}» должно лежать внутри диапазона.`)
+  }
+  return isShare ? { min: scaledDecimal(lower, -2), max: scaledDecimal(upper, -2) } : { min: lower, max: upper }
+}
+
+function parameterEvidence(automatic: boolean) {
+  return Object.fromEntries(evidenceParameters.filter(({key}) => !automatic || key !== 'monthly_new_patients').map(({ key, label }) => {
     const source = evidence[key]
-    if (!source.source_record_id.trim() && !source.assumption.trim()) throw new Error(`Добавьте источник или допущение: ${label}.`)
-    if (!source.date || !source.responsible.trim() || !source.unit.trim() || !source.range.trim()
+    if (!source.source_record_id && !source.assumption.trim()) throw new Error(`Добавьте источник или допущение для поля «${label}».`)
+    if (!source.date || !source.responsible.trim() || !source.unit.trim()
       || (key.endsWith('_share') && !source.denominator.trim())) {
       throw new Error(`Заполните обоснование параметра «${label}».`)
     }
-    let range: unknown = source.range.trim()
-    try { range = JSON.parse(source.range) } catch { /* Free-text ranges are valid JSON strings. */ }
-    const item: Evidence = { source_record_id: source.source_record_id.trim() || null,
-      assumption: source.assumption.trim() || null, date: source.date, range,
-      responsible: source.responsible.trim(), unit: source.unit.trim(), denominator: source.denominator.trim() || null }
+    const item: Evidence = {
+      source_record_id: source.source_record_id || null, source_date: source.source_date || null,
+      assumption: source.assumption.trim() || null, date: source.date, range: parameterRange(key, label),
+      responsible: source.responsible.trim(), unit: source.unit.trim(), denominator: source.denominator.trim() || null,
+      origin: source.origin, confirmed: source.confirmed, geography: source.geography.trim() || null,
+      context: source.context.trim() || null,
+      range_basis: key !== 'monthly_new_patients' && mode.value === 'forecast' && ranges[key]?.min
+        ? (ranges[key]?.basis || 'Диапазон задан пользователем') : null,
+    }
     return [key, item]
   }))
 }
 
 function prepareAssumptions() {
-  // Explicit action only: complete metadata for user-entered values, never invent a value.
-  const units: Record<NumericKey, string> = {
+  const units: Record<EvidenceKey, string> = {
     population: 'чел.', eligibility_share: 'доля', access_share: 'доля', uptake_share: 'доля',
     monthly_dropout_share: 'доля/мес.', launch_year: 'год', launch_month: 'месяц',
     daily_dose: values.dose_unit.trim() ? values.dose_unit.trim() + '/сут' : '',
     package_amount: values.dose_unit.trim(), dose_unit: values.dose_unit.trim(), net_price: 'RUB/упаковка',
+    monthly_new_patients: 'чел./мес.',
   }
-  const denominators: Partial<Record<NumericKey, string>> = {
+  const denominators: Partial<Record<EvidenceKey, string>> = {
     eligibility_share: 'Исходная популяция', access_share: 'Подходящие пациенты',
     uptake_share: 'Пациенты с доступом', monthly_dropout_share: 'Пациенты на терапии в течение месяца',
   }
-  const day = new Date().toISOString().slice(0, 10)
-  const actor = currentUser.value?.username ?? ''
-  for (const { key, share: isShare } of parameters) {
-    if (!values[key].trim()) continue
+  for (const { key } of evidenceFields.value) {
+    if (key === 'monthly_new_patients' ? months.some(value => value.trim() === '') : !values[key].trim()) continue
     const e = evidence[key]
-    if (!e.source_record_id && !e.assumption) e.assumption = 'Экспертное сценарное допущение; значение введено пользователем, не подтверждено источником.'
-    if (!e.date) e.date = day
-    if (!e.responsible) e.responsible = actor
+    if (!e.source_record_id && !e.assumption) e.assumption = 'Значение введено пользователем для прогноза.'
+    if (!e.date) e.date = day()
+    if (!e.responsible) e.responsible = currentUser.value?.username ?? ''
     if (!e.unit) e.unit = units[key]
     if (!e.denominator) e.denominator = denominators[key] ?? ''
-    if (!e.range) {
-      const value = values[key].trim().replace(',', '.')
-      const parsed = Number(value)
-      e.range = isShare && Number.isFinite(parsed) ? String(parsed / 100) : values[key].trim()
-    }
-  }
-  if (months.every(value => value.trim() !== '')) {
-    const e = evidence.monthly_new_patients
-    if (!e.source_record_id && !e.assumption) e.assumption = 'План новых пациентов задан пользователем.'
-    if (!e.date) e.date = day
-    if (!e.responsible) e.responsible = actor
-    if (!e.unit) e.unit = 'чел./мес.'
-    if (!e.range) e.range = 'Введённый план по 12 месяцам'
+    if (!e.geography && !e.source_record_id) e.geography = 'RU'
   }
   draftChanged.value = true
 }
 
-function marketInputs(autoPlan = false): Inputs {
-  if (!values.dose_unit.trim()) throw new Error('Укажите единицу дозировки и упаковки.')
+function proposeRanges() {
+  for (const { key, share: isShare } of ranged) {
+    const range = ranges[key]
+    if (!range || range.min || range.max || !values[key].trim() || key === 'launch_year' || key === 'launch_month') continue
+    const base = Number(values[key].replace(',', '.'))
+    if (!Number.isFinite(base) || base < 0 || (isShare && base > 100)) continue
+    const low = base * .8
+    const high = isShare ? Math.min(100, base * 1.2) : base * 1.2
+    range.min = String(key === 'population' ? Math.floor(low) : Number(low.toPrecision(10)))
+    range.max = String(key === 'population' ? Math.ceil(high) : Number(high.toPrecision(10)))
+    range.basis = 'Сценарное отклонение ±20% от базы с учётом допустимых границ'
+  }
+  draftChanged.value = true
+  forecastConfirmation.value = false
+}
+
+function marketInputs(automatic = autoPlan.value): Inputs {
+  if (missingParameters.value.length) throw new Error('Заполните параметры: ' + missingParameters.value.join(', ') + '.')
+  if (mode.value === 'evidence' && missingVerification.value.length) {
+    throw new Error('Нужны проверенные исходные данные: ' + missingVerification.value.join(', ') + '.')
+  }
+  if (mode.value === 'forecast' && !forecastConfirmation.value) throw new Error('Подтвердите параметры и допущения прогнозного расчёта.')
+  const basis = parameterEvidence(automatic)
+  if (automatic && basis.uptake_share) basis.monthly_new_patients = {
+    ...basis.uptake_share, source_record_id: null, denominator: null, origin: 'derived', unit: 'чел./мес.',
+    range: 'Равномерное подключение в месяцы после запуска',
+    assumption: 'План рассчитывается из численности, долей доступа и проникновения.',
+  }
   return {
+    mode: mode.value,
     population: integer(values.population, 'Численность пациентов'),
     eligibility_share: share('eligibility_share'), access_share: share('access_share'),
     uptake_share: share('uptake_share'), monthly_dropout_share: share('monthly_dropout_share'),
@@ -201,8 +291,8 @@ function marketInputs(autoPlan = false): Inputs {
     daily_dose: numberText(values.daily_dose, 'Суточная дозировка', 0, true),
     package_amount: numberText(values.package_amount, 'Количество вещества в упаковке', 0, true),
     dose_unit: values.dose_unit.trim(), net_price: numberText(values.net_price, 'Чистая цена упаковки'),
-    currency: 'RUB', monthly_new_patients: autoPlan ? Array<number>(12).fill(0) : months.map((value, i) => integer(value, `Новые пациенты: ${monthLabels[i]}`)),
-    parameter_evidence: parameterEvidence(autoPlan),
+    currency: 'RUB', monthly_new_patients: automatic ? Array<number>(12).fill(0) : months.map((value, i) => integer(value, `Новые пациенты: ${monthLabels[i]}`)),
+    parameter_evidence: basis,
   }
 }
 
@@ -210,34 +300,66 @@ function fill(scenario?: Scenario) {
   selected.value = scenario
   outcome.value = scenario && { formula_version: scenario.formula_version, results: scenario.results }
   const input = scenario?.inputs
+  mode.value = input?.mode ?? 'forecast'
+  autoPlan.value = !input || input.parameter_evidence.monthly_new_patients?.origin === 'derived'
+  forecastConfirmation.value = false
   for (const { key, share: isShare } of parameters) {
     values[key] = !input ? '' : isShare ? scaledDecimal(String(input[key]), 2) : String(input[key])
+    const range = ranges[key]
+    if (!range) continue
+    Object.assign(range, freshRange())
+    const raw = input?.parameter_evidence[key]?.range
+    range.basis = input?.parameter_evidence[key]?.range_basis ?? ''
+    const convert = (value: unknown) => typeof value === 'string' || typeof value === 'number'
+      ? isShare ? scaledDecimal(String(value), 2) : String(value) : ''
+    if (Array.isArray(raw)) Object.assign(range, {min: convert(raw[0]), max: convert(raw[1])})
+    else if (raw && typeof raw === 'object' && 'min' in raw && 'max' in raw) {
+      Object.assign(range, {min: convert(raw.min), max: convert(raw.max)})
+    }
   }
   months.splice(0, 12, ...Array.from({ length: 12 }, (_, index) => String(input?.monthly_new_patients[index] ?? '')))
   for (const { key } of evidenceParameters) {
     const item = input?.parameter_evidence[key]
     Object.assign(evidence[key], emptyEvidence(), item && {
-      ...item, source_record_id: item.source_record_id ?? '', assumption: item.assumption ?? '',
-      denominator: item.denominator ?? '', range: typeof item.range === 'string' ? item.range : toJson(item.range),
+      source_record_id: item.source_record_id ?? '', assumption: item.assumption ?? '',
+      origin: item.origin ?? 'legacy', confirmed: item.confirmed ?? false,
+      source_date: item.source_date ?? '', geography: item.geography ?? '', context: item.context ?? '',
+      date: item.date, responsible: item.responsible, unit: item.unit, denominator: item.denominator ?? '',
     })
   }
-  const criteria = dossier.value?.content.target_cohort?.criteria
-  if (!input && criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
-    const { population, population_min, population_max, source_record_id, assumption, assessment_date, responsible } = (criteria as Record<string, unknown>)
-    if (typeof population === 'number' && Number.isSafeInteger(population) && population >= 0) {
-      values.population = String(population)
-      Object.assign(evidence.population, {
-        source_record_id: typeof source_record_id === 'string' ? source_record_id : '',
-        assumption: typeof assumption === 'string' ? assumption : '',
-        date: typeof assessment_date === 'string' ? assessment_date : '',
-        responsible: typeof responsible === 'string' ? responsible : '',
-        unit: 'чел.',
-        range: typeof population_min === 'number' && typeof population_max === 'number'
-          ? JSON.stringify([population_min, population_max]) : String(population),
-      })
+  if (!input) {
+    for (const key of ['population', 'daily_dose', 'package_amount'] as const) {
+      const draft = parameterDrafts.value[key]
+      if (draft) applyDraft(key, draft)
+    }
+    const cohort = dossier.value?.content.target_cohort
+    const criteria = cohort?.criteria
+    if (criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
+      const {population, population_min, population_max, population_source_record_id,
+             population_assumption, assessment_date, responsible} = criteria as Record<string, unknown>
+      if (typeof population === 'number' && Number.isSafeInteger(population) && population >= 0) {
+        values.population = String(population)
+        if (ranges.population && typeof population_min === 'number' && typeof population_max === 'number') {
+          Object.assign(ranges.population, { min: String(population_min), max: String(population_max), basis: 'Границы оценки сохранённой когорты' })
+        }
+        Object.assign(evidence.population, emptyEvidence(), {
+          source_record_id: typeof population_source_record_id === 'string' ? population_source_record_id : '',
+          assumption: typeof population_assumption === 'string' ? population_assumption : '',
+          origin: population_source_record_id ? 'source' : 'expert',
+          date: typeof assessment_date === 'string' ? assessment_date : '',
+          responsible: typeof responsible === 'string' ? responsible : '',
+          geography: 'RU', unit: 'чел.', context: 'Оценка сохранённой целевой когорты',
+        })
+        values.eligibility_share = '100'
+        Object.assign(evidence.eligibility_share, emptyEvidence(), {
+          unit: 'доля', geography: 'RU', denominator: 'Сохранённая целевая когорта',
+          origin: 'derived', source_record_id: evidence.population.source_record_id,
+          date: evidence.population.date, responsible: evidence.population.responsible,
+          assumption: 'Исходная популяция уже соответствует сохранённой когорте.',
+        })
+      }
     }
   }
-  if (!input) prefillParameters()
   error.value = ''
   issues.value = []
   draftChanged.value = false
@@ -292,10 +414,8 @@ async function load() {
     const result = await api<Dossier>(`/dossiers/${current}`)
     if (current !== dossierId.value) return
     dossier.value = result
-    void api<Page<Schema<'SourceRecordSummary'>>>(`/snapshots/${result.snapshot_id}/records`, {
-      query: { limit: 100 },
-    }).then(
-      result => { if (dossierId.value === current) sourceRecords.value = result.items },
+    void listAll<Schema<'SourceRecordSummary'>>(`/snapshots/${result.snapshot_id}/records`).then(
+      records => { if (dossierId.value === current) sourceRecords.value = records },
       () => undefined,
     )
     await comparison()
@@ -321,12 +441,12 @@ async function submit() {
     const inputs = marketInputs()
     if (mode === 'calculate') {
       outcome.value = await api<Outcome>('/market/calculate', { method: 'POST',
-        body: { dossier_id: dossierId.value, kind: kind.value, inputs } })
+        body: { dossier_id: dossierId.value, kind: kind.value, inputs, auto_plan: autoPlan.value } })
       draftChanged.value = false
     } else {
       const current = selected.value
-      const body = current ? { inputs, reason: reason.value.trim() }
-        : { dossier_id: dossierId.value, kind: kind.value, inputs }
+      const body = current ? { inputs, auto_plan: autoPlan.value, reason: reason.value.trim() }
+        : { dossier_id: dossierId.value, kind: kind.value, inputs, auto_plan: autoPlan.value }
       const result = await api<Scenario>(current ? `/market/scenarios/${current.id}` : '/market/scenarios', {
         method: current ? 'PATCH' : 'POST', body,
       })
@@ -341,13 +461,13 @@ async function submit() {
 }
 
 async function prepareScenarios() {
-  if (!canWrite.value || !dossier.value?.cohort_id) return
+  if (!canWrite.value || !dossier.value?.cohort_id || mode.value !== 'forecast') return
   pending.value = true
   error.value = ''
   issues.value = []
   try {
     const inputs = marketInputs(true)
-    const result = await api<{ scenarios: Scenario[]; sensitivity: typeof sensitivityResults.value; limitations: string[] }>(
+    const result = await api<Schema<'ScenarioPlanResult'>>(
       '/market/scenarios/prepare', { method: 'POST', body: {
         dossier_id: dossierId.value, inputs,
         reason: reason.value.trim() || 'Формирование трёх сценариев по введённым диапазонам и равномерному плану внедрения',
@@ -363,26 +483,33 @@ async function prepareScenarios() {
   } finally { pending.value = false }
 }
 
+function observationKey(item: EconomicObservation): PrefillKey | undefined {
+  if (item.observation_scope === 'disease' && ['daily_dose', 'package_amount'].includes(item.key)) return
+  if (['daily_dose', 'package_amount'].includes(item.key)) return item.key as 'daily_dose' | 'package_amount'
+  if (mode.value === 'forecast' && item.country === 'RU' && ['price_reference','net_price'].includes(item.key)
+    && /^(?:rub|руб[.]?|₽)\s*(?:\/|за)\s*(?:упаков(?:ка|ку)|pack)$/i.test(item.unit)) return 'net_price'
+}
+
 function applyObservation(item: EconomicObservation) {
-  // The user explicitly selects a draft. Do not equate references with confirmed parameters.
-  const key = item.key as NumericKey
-  if (!parameters.some(p => p.key === key) || !item.evidence[0]) return
-  if (!['daily_dose', 'package_amount'].includes(key) && item.country !== 'RU') {
-    error.value = 'Зарубежное значение нельзя автоматически переносить на российский рынок.'
+  const key = observationKey(item)
+  if (!key || !item.evidence[0]) return
+  const raw = item.value.trim()
+  const value = raw.replace(/[ \u00a0\u202f]/g, '').replace(',', '.')
+  if (!/^\d+(\.\d+)?$/.test(value) || /^\d{1,3},\d{3}$/.test(raw)) {
+    error.value = 'Уточните десятичный разделитель по первоисточнику.'
     return
   }
-  if (['population','eligibility_share','access_share','uptake_share','net_price','launch_year','launch_month'].includes(key)) {
-    error.value = 'Для данного параметра требуется вручную подтвердить соответствие когорте, знаменатель или сценарное допущение.'
+  const mass = /^\s*(mg|мг|mcg|мкг|ug|[µμ]g|g|г)(?:\s*\/\s*(?:day|день|сутки|сут|d|pack|упаковка))?\s*$/i.exec(item.unit)?.[1]?.toLowerCase()
+  const daily = /\/(?:day|день|сутки|сут|d)$/i.test(item.unit.replace(/\s/g,''))
+  if (key !== 'net_price' && (!mass || (key === 'daily_dose') !== daily)) {
+    error.value = 'Для переноса требуются сопоставимые единицы суточного расхода и упаковки.'
     return
   }
-  const value = item.value.replace(/[ \u00a0\u202f]/g, '').replace(',', '.')
-  if (!/^\d+(\.\d+)?$/.test(value)) return
-  values[key] = value
-  Object.assign(evidence[key], emptyEvidence(), {
-    source_record_id: item.evidence[0].source_record_id,
-    assumption: 'Черновое извлечение из источника; требуется экспертная сверка: ' + item.scope,
-    unit: item.unit, denominator: item.denominator ?? '',
-    range: value,
+  const doseUnit = mass && (({мг: 'mg', мкг: 'mcg', 'µg': 'mcg', 'μg': 'mcg', ug: 'mcg', г: 'g'} as Record<string,string>)[mass] ?? mass)
+  applyDraft(key, {
+    ...item, value, dose_unit: key === 'net_price' ? null : doseUnit, ...item.evidence[0],
+    unit: key === 'net_price' ? 'RUB/упаковка' : item.unit,
+    origin: key === 'net_price' ? 'price_reference' : item.origin || 'source',
   })
   draftChanged.value = true
 }
@@ -395,6 +522,12 @@ async function exportFile(format: 'xlsx') {
   try { await download('market_scenario', selected.value.id, format) }
   catch (cause) { error.value = message(cause) }
   finally { pending.value = false }
+}
+
+function savedValue(kind: Kind, key: NumericKey, isShare: boolean) {
+  const value = latest[kind]?.inputs[key]
+  if (value === undefined) return '—'
+  return isShare ? exact(scaledDecimal(String(value), 2)) + ' %' : key === 'dose_unit' ? value : exact(value)
 }
 
 function exact(value: number | string) {
@@ -419,16 +552,25 @@ const charts = computed(() => {
     <p v-if="loading" class="notice" role="status">Загружаем сценарии…</p>
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
-      <div v-if="!dossier.cohort_id" class="notice">
-        <p>Для сохранения расчёта нужна российская целевая когорта. Можно подготовить её прямо здесь.</p>
-        <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">{{ showCohort ? 'Скрыть форму' : 'Подготовить целевую когорту' }}</button>
+      <div class="notice">
+        <p v-if="!dossier.cohort_id">Для расчёта требуется сохранить российскую целевую когорту.</p>
+        <p v-else>Целевая когорта · {{ dossier.content.target_cohort?.name || 'Сохранена' }}</p>
+        <div class="toolbar">
+          <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">
+            {{ showCohort ? 'Скрыть форму' : dossier.cohort_id ? 'Изменить целевую когорту' : 'Подготовить целевую когорту' }}
+          </button>
+          <a v-if="canWrite" href="#market-parameters">К параметрам расчёта</a>
+        </div>
       </div>
       <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier" @saved="value => { dossier = value; showCohort = false; if (!draftChanged) fill(selected) }" />
       <section class="panel market-section">
         <h2>Готовность расчёта</h2>
         <p v-if="!observations.length" class="muted">В этом выпуске нет подтверждаемых числовых экономических наблюдений. Это пробел данных, не нулевая потребность.</p>
         <p v-if="missingParameters.length" class="muted">Не заполнены: {{ missingParameters.join(', ') }}.</p>
-        <p v-if="Object.keys(parameterDrafts).length" class="muted">Однозначные дозы и упаковки перенесены в редактируемый черновик. Проверьте источник, дату, применимость и ответственного перед расчётом.</p>
+        <p v-if="Object.keys(parameterDrafts).length" class="muted">
+          Предзаполнено из источников · {{ Object.keys(parameterDrafts).map(key => observationLabels[key]).join(', ') }}.
+          Проверьте применимость к выбранной когорте.
+        </p>
       </section>
       <section v-if="observations.length" class="panel market-section">
         <h2>Экономические сведения из исследования</h2>
@@ -437,11 +579,12 @@ const charts = computed(() => {
           <thead><tr><th>Параметр</th><th>Значение</th><th>Контекст и источник</th><th>Действие</th></tr></thead>
           <tbody><tr v-for="(item, index) in observations" :key="index">
             <td>{{ observationLabels[item.key] || item.key }}</td>
-            <td>{{ item.value }} {{ item.unit }} · {{ item.country }}</td>
+            <td>{{ item.value }} {{ item.unit }} · {{ countryLabel(item.country) }}</td>
             <td><span v-if="item.observation_scope === 'disease'" class="muted">Общее по заболеванию · </span>{{ item.scope }}<span v-if="item.denominator"> · {{ item.denominator }}</span>
-              <details><summary>Цитата</summary><p>{{ item.evidence[0]?.quote }}</p><small>{{ item.evidence[0]?.source_record_id }}</small></details>
+              <p class="muted">Дата источника {{ dateLabel(item.date) }} · {{ originLabels[item.origin || 'source'] }} · Черновик</p>
+              <details v-if="item.evidence[0]"><summary>Цитата</summary><p>{{ item.evidence[0].quote }}</p><EvidenceRecord :id="item.evidence[0].source_record_id" /></details>
             </td>
-            <td><button v-if="canWrite && ['daily_dose', 'package_amount'].includes(item.key)" type="button" @click="applyObservation(item)">В черновик</button><span v-else class="muted">Проверить</span></td>
+            <td><button v-if="canWrite && observationKey(item)" type="button" @click="applyObservation(item)">{{ observationKey(item) === 'net_price' ? 'Выбрать ориентир' : 'В черновик' }}</button></td>
           </tr></tbody>
         </table></div>
       </section>
@@ -470,9 +613,13 @@ const charts = computed(() => {
       </div>
       <section v-if="sensitivityResults.length" class="panel market-section">
         <h2>Чувствительность базового сценария</h2>
-        <p class="muted">Меняется только один параметр, остальные фиксированы. Оценки не являются прогнозом цен.</p>
-        <div class="table-wrap"><table><thead><tr><th>Параметр</th><th>Значение</th><th>Выручка, ₽</th></tr></thead>
-          <tbody><tr v-for="(item, i) in sensitivityResults" :key="i"><td>{{ observationLabels[item.parameter] || item.parameter }}</td><td>{{ item.value }}</td><td>{{ exact(item.annual_revenue) }}</td></tr></tbody></table></div>
+        <p class="muted">Числовые параметры изменены по одному на 20% относительно базы. Для даты показан перенос запуска на следующий месяц. Строки упорядочены по влиянию на выручку.</p>
+        <div class="table-wrap"><table><thead><tr><th>Параметр</th><th>Значение</th><th>Выручка, ₽</th><th>Отклонение от базы, ₽</th></tr></thead>
+          <tbody><tr v-for="(item, i) in sensitivityResults" :key="i">
+            <td>{{ observationLabels[item.parameter] || item.parameter }}</td>
+            <td>{{ item.parameter.endsWith('_share') ? exact(scaledDecimal(item.value, 2)) + ' %' : exact(item.value) }}</td>
+            <td>{{ exact(item.annual_revenue) }}</td><td>{{ exact(item.delta) }}</td>
+          </tr></tbody></table></div>
         <p v-for="note in scenarioNotes" :key="note" class="muted">{{ note }}</p>
       </section>
       <section v-if="outcome" class="panel market-section" aria-live="polite">
@@ -508,56 +655,109 @@ const charts = computed(() => {
         <p v-if="!Object.values(latest).some(Boolean)" class="muted">Сохраните результаты хотя бы одного сценария для сравнения.</p>
         <template v-else>
           <BarChart title="Годовая выручка по актуальным версиям" :items="charts.comparison" />
-          <div class="market-metrics scenario-metrics"><div v-for="item in charts.comparison" :key="item.label"><small>{{ item.label }}</small><strong>{{ item.description }}</strong></div></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Параметр</th><th v-for="item in kinds" :key="item">{{ scenarioKinds[item] }}</th></tr></thead>
+            <tbody><tr v-for="param in parameters" :key="param.key">
+              <td>{{ param.label }}</td>
+              <td v-for="item in kinds" :key="item">{{ savedValue(item, param.key, Boolean(param.share)) }}</td>
+            </tr></tbody>
+          </table></div>
         </template>
       </section>
-      <section class="panel">
+      <section id="market-parameters" class="panel">
         <h2>Параметры расчёта</h2>
         <p v-if="!canWrite" class="notice">Доступ только для чтения. Изменять и пересчитывать сценарии может владелец исследования.</p>
         <form v-if="canWrite" @submit.prevent="submit" @input="draftChanged = true">
+          <fieldset class="calculation-mode" @change="forecastConfirmation = false">
+            <legend>Режим расчёта</legend>
+            <label><input v-model="mode" type="radio" value="forecast"> Прогнозные сценарии</label>
+            <label><input v-model="mode" type="radio" value="evidence"> Доказательный расчёт</label>
+          </fieldset>
+          <p v-if="mode === 'evidence' && missingVerification.length" class="notice">
+            Требуется подтверждение · {{ missingVerification.join(', ') }}. Откройте обоснование поля для проверки.
+          </p>
           <div class="fields">
             <label v-for="param in parameters" :key="param.key">
-              {{ param.label }}<span v-if="param.share" class="muted">, % от 0 до 100</span>
-              <input v-model="values[param.key]" :inputmode="param.inputMode" required>
+              <span>{{ param.label }}<template v-if="param.share">, %</template></span>
+              <input v-model="values[param.key]" :inputmode="param.inputMode" @input="markEdited(param.key, true)">
+              <small class="muted">{{ hints[param.key] }}</small>
               <FieldIssue :issues="issues" :path="param.key" />
             </label>
           </div>
-          <div class="notice">
-            <p>Для автоматической подготовки трёх сценариев заполните основные параметры, источники и диапазоны вида {"min":0.1,"max":0.4} (доли от 0 до 1). План новых пациентов будет рассчитан равномерно после запуска. Если диапазон не задан численно, значение останется одинаковым во всех сценариях.</p>
-            <button type="button" :disabled="pending || !dossier.cohort_id" @click="prepareScenarios">Сформировать и сохранить 3 сценария</button>
+          <div v-if="mode === 'forecast'" class="scenario-ranges">
+            <h3>Диапазоны трёх сценариев</h3>
+            <p class="muted">Оставьте обе границы пустыми, чтобы использовать одно значение во всех сценариях. Кнопка предлагает диапазон ±20% для заполненных параметров, кроме даты запуска.</p>
+            <button type="button" @click="proposeRanges">Предложить диапазоны</button>
+            <div class="table-wrap"><table class="range-table">
+              <thead><tr><th>Параметр</th><th>Минимум</th><th>Базовое значение</th><th>Максимум</th><th>Обоснование</th></tr></thead>
+              <tbody><template v-for="param in ranged" :key="param.key">
+                <tr v-if="ranges[param.key]">
+                  <td>{{ param.label }}<span v-if="param.share">, %</span></td>
+                  <td><input v-model="ranges[param.key]!.min" :aria-label="param.label + ', минимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; forecastConfirmation = false"></td>
+                  <td>{{ values[param.key] || '—' }} {{ param.share && values[param.key] ? '%' : evidence[param.key].unit }}</td>
+                  <td><input v-model="ranges[param.key]!.max" :aria-label="param.label + ', максимум'" :inputmode="param.inputMode" @input="ranges[param.key]!.basis = ''; forecastConfirmation = false"></td>
+                  <td>{{ ranges[param.key]?.basis || (evidence[param.key].source_record_id ? sourceLabel(evidence[param.key].source_record_id) : originLabels[evidence[param.key].origin]) }}</td>
+                </tr>
+              </template></tbody>
+            </table></div>
           </div>
-          <h3>Новые пациенты по месяцам</h3>
-          <div class="month-inputs">
+          <h3>План новых пациентов</h3>
+          <label class="inline-field"><input v-model="autoPlan" type="checkbox" @change="forecastConfirmation = false"> Рассчитать равномерное подключение пациентов после запуска</label>
+          <div v-if="!autoPlan" class="month-inputs">
             <label v-for="(month, index) in monthLabels" :key="month">{{ month }}
-              <input v-model="months[index]" inputmode="numeric" required>
+              <input v-model="months[index]" inputmode="numeric" @input="markEdited('monthly_new_patients', true)">
               <FieldIssue :issues="issues" :path="['monthly_new_patients', index]" />
             </label>
           </div>
           <h3>Источники и допущения</h3>
-          <div class="notice">
-            <p>Если подтверждённых рыночных данных нет, можно вручную ввести сценарные предположения. Программа не подставляет вымышленные значения; заполните числа и явно отметьте их как экспертные допущения.</p>
-            <button type="button" :disabled="pending" @click="prepareAssumptions">Заполнить недостающие обоснования введённых значений</button>
+          <div v-if="mode === 'forecast'" class="notice">
+            <button type="button" :disabled="pending" @click="prepareAssumptions">Оформить введённые значения как допущения</button>
           </div>
-          <datalist id="market-evidence-records"><option v-for="record in sourceRecords" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
-          <details v-for="param in evidenceParameters" :key="param.key" class="parameter">
-            <summary>{{ param.label }} <span v-if="evidence[param.key].date" class="muted">· {{ dateLabel(evidence[param.key].date) }}</span></summary>
-            <div class="fields">
-              <label>Источник из среза (ID)<input v-model="evidence[param.key].source_record_id" list="market-evidence-records"></label>
-              <label>Экспертное допущение<input v-model="evidence[param.key].assumption"></label>
+          <details v-for="param in evidenceFields" :key="param.key" class="parameter">
+            <summary>{{ param.label }} · {{ originLabels[evidence[param.key].origin] }}<span v-if="evidence[param.key].confirmed"> · Проверено</span></summary>
+            <div class="fields" @input="markEdited(param.key)">
+              <label>Обоснование
+                <select v-model="evidence[param.key].origin">
+                  <option v-for="(label, name) in originLabels" :key="name" :value="name">{{ label }}</option>
+                </select>
+              </label>
+              <label>Документ из среза
+                <select v-model="evidence[param.key].source_record_id">
+                  <option value="">Не выбран</option>
+                  <option v-if="evidence[param.key].source_record_id && !hasRecord(evidence[param.key].source_record_id)" :value="evidence[param.key].source_record_id">Документ из среза</option>
+                  <option v-for="record in sourceRecords" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option>
+                </select>
+              </label>
+              <label>Допущение или основание проверки<input v-model="evidence[param.key].assumption"></label>
               <label>Дата оценки<input v-model="evidence[param.key].date" type="date"></label>
-              <label>Диапазон<input v-model="evidence[param.key].range"></label>
+              <label>Дата источника, если известна<input v-model="evidence[param.key].source_date" type="date"></label>
+              <label>География
+                <select v-model="evidence[param.key].geography">
+                  <option value="">Не указана</option>
+                  <option v-for="country in ['RU','US','JP','CN','other','unknown']" :key="country" :value="country">{{ countryLabel(country) }}</option>
+                </select>
+              </label>
+              <label>Контекст<input v-model="evidence[param.key].context"></label>
               <label>Единица измерения<input v-model="evidence[param.key].unit"></label>
               <label>Ответственный<input v-model="evidence[param.key].responsible"></label>
               <label v-if="param.key.endsWith('_share')">Знаменатель доли<input v-model="evidence[param.key].denominator"></label>
             </div>
+            <EvidenceRecord v-if="evidence[param.key].source_record_id" :id="evidence[param.key].source_record_id" />
+            <label class="inline-field"><input v-model="evidence[param.key].confirmed" type="checkbox" @change="forecastConfirmation = false"> Подтверждаю значение и его применимость к расчёту</label>
           </details>
+          <label v-if="mode === 'forecast'" class="inline-field">
+            <input v-model="forecastConfirmation" type="checkbox"> Я проверил параметры, происхождение значений и принял сценарные допущения.
+          </label>
           <div v-if="selected && !activeVersionIsOld" class="fields revision-fields">
             <label>Причина изменения<input v-model="reason"></label>
           </div>
           <p v-if="activeVersionIsOld" class="muted">Для сохранения новой версии откройте последнюю версию сценария.</p>
           <div v-if="error" class="notice error" role="alert">{{ error }}</div>
+          <p v-if="!dossier.cohort_id" class="muted">Сохраните когорту, чтобы выполнить расчёт.</p>
+          <p v-else-if="selected && !reason.trim() && !activeVersionIsOld" class="muted">Укажите причину, чтобы сохранить новую версию.</p>
           <div class="toolbar market-actions">
-            <button class="primary" type="submit" :disabled="pending || !dossier.cohort_id" @click="submitMode = 'calculate'">{{ pending ? 'Обрабатываем…' : 'Пересчитать' }}</button>
+            <button v-if="mode === 'forecast'" class="primary" type="button" :disabled="pending || !dossier.cohort_id" @click="prepareScenarios">Сформировать и сохранить 3 сценария</button>
+            <button type="submit" :disabled="pending || !dossier.cohort_id" @click="submitMode = 'calculate'">{{ pending ? 'Обрабатываем…' : 'Пересчитать' }}</button>
             <button type="submit" :disabled="pending || !dossier.cohort_id || activeVersionIsOld || (selected && !reason.trim())"
               @click="submitMode = 'save'">{{ selected ? 'Сохранить новую версию' : 'Сохранить сценарий' }}</button>
           </div>
@@ -572,13 +772,18 @@ const charts = computed(() => {
 .market-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));gap:.7rem;margin:1rem 0;}
 .market-metrics div {background:#f3f8f8;border-radius:8px;padding:.8rem;display:grid;gap:.4rem;}
 .market-metrics strong {font-size:1.18rem;}
-.scenario-metrics strong {font-size:.95rem;}
 .chart-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr));gap:1.25rem;margin:1.25rem 0;}
 .month-inputs {display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:.65rem;margin-bottom:1rem;}
 .month-inputs label {display:grid;gap:.3rem;}
 .parameter {border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.6rem .75rem;margin-bottom:.5rem;}
 .parameter summary {cursor:pointer;}
 .parameter .fields {margin-top:.75rem;}
-.revision-fields,.market-actions {margin-top:1rem;}
+.revision-fields,.market-actions,.scenario-ranges {margin-top:1rem;}
+.calculation-mode {min-inline-size:0;display:flex;flex-wrap:wrap;gap:.8rem;border:1px solid var(--line);margin:0 0 1rem;padding:.65rem;}
+.inline-field {display:flex;align-items:flex-start;gap:.45rem;margin:.75rem 0;}
+.inline-field input {flex:none;}
+.range-table {min-width:42rem;}
+.range-table input {width:6.5rem;max-width:100%;}
+.fields:has(small) {align-items:start;}
 [aria-pressed="true"] {font-weight:700;border-color:#136a6c;}
 </style>

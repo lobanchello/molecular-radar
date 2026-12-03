@@ -27,18 +27,18 @@ def calculate(inputs: MarketInputs) -> CalculationResult:
         opening = unique = 0
         months = []
         assumptions = [
-            "Calendar year of launch; zero treated patients at January start.",
-            "Daily treatment only; new patients start on first day; dropout at month end; no re-entry.",
-            "Fractional package equivalents; monthly revenue rounded HALF_UP to kopecks, annual revenue sums months.",
+            "Горизонт — календарный год запуска. В январе исходно нет пациентов на терапии.",
+            "Ежедневный приём. Подключение в начале месяца, выбытие в конце. Повторное подключение не учитывается.",
+            "Упаковки — дробные эквиваленты потребления. Годовая выручка складывается из месячных сумм, округлённых до копеек.",
         ]
         for month, plan in enumerate(p.monthly_new_patients, 1):
             new = min(plan, cap - unique) if month >= p.launch_month else 0
             if month >= p.launch_month and new < plan:
                 assumptions.append(
-                    f"Month {month}: new patients capped by annual unique-patient limit."
+                    f"Месяц {month}: число подключений ограничено годовым пределом уникальных пациентов."
                 )
             if month < p.launch_month and plan:
-                assumptions.append(f"Month {month}: pre-launch plan ignored.")
+                assumptions.append(f"Месяц {month}: подключения до даты запуска исключены.")
             unique += new
             discontinued = floor(Decimal(opening + new) * p.monthly_dropout_share)
             closing = opening + new - discontinued

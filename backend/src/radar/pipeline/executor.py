@@ -1,6 +1,7 @@
 """Production release executor. Analytics/dossier edits remain independent API operations."""
 
 import asyncio
+from collections import defaultdict
 import json
 import time
 from copy import deepcopy
@@ -21,6 +22,7 @@ from radar.pipeline.agent_workflow import (
 from radar.pipeline.agent_workflow import (
     agent_step,
     finish_incomplete,
+    grounded_record_ids,
     checkpoint,
     rank_candidates,
     unpack_collection,
@@ -31,6 +33,7 @@ from radar.pipeline.discovery import discovery_domains, discovery_step, saved_ev
 from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
 from radar.pipeline.logic import (
+    REPLAYABLE_PIPELINE_VERSIONS,
     VERSION,
     canonical_text,
     clinical_observations,
@@ -39,7 +42,7 @@ from radar.pipeline.logic import (
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
 from radar.pipeline.russia_common import shared_russia_step
-from radar.market.parameter_resolver import cohort_proposal, proposed_dose_inputs
+from radar.pipeline.structured_facts import candidate_facts
 from radar.pipeline.research_web import domains_for
 from radar.pipeline.search_planner import plan_queries
 from radar.repositories.source_records import SourceRecordRepository
@@ -60,6 +63,13 @@ def same_filters(run, previous):
             for k in ("source_ids", "countries", "event_kinds")
         )
     )
+
+
+def collection_deadline(run, fraction):
+    started = run.started_at or run.created_at
+    elapsed = (datetime.now(UTC) - started).total_seconds()
+    run_budget = min(settings.pipeline_live_budget_seconds, settings.job_timeout, settings.job_retry_window_seconds)
+    return asyncio.get_running_loop().time() + max(0, run_budget * fraction - elapsed)
 
 
 class RadarPipelineExecutor:
@@ -115,14 +125,7 @@ class RadarPipelineExecutor:
                 raise PermanentError("Exact authorized release replay required")
             previous_version = previous.statistics.get("pipeline_version")
 
-            if previous.statistics.get("test_only") or previous_version not in {
-                "radar-release-1",
-                "radar-release-1.1",
-                "radar-release-2",
-                "radar-release-3",
-                "radar-release-3.1",
-                VERSION,
-            }:
+            if previous.statistics.get("test_only") or previous_version not in REPLAYABLE_PIPELINE_VERSIONS:
                 raise PermanentError("This snapshot is not a production release")
             old = {
                 x.source_id: x
@@ -272,12 +275,12 @@ class RadarPipelineExecutor:
                     }
                 )
 
-    async def enrich(self, context, registry, pairs, out, names):
+    async def enrich(self, context, registry, pairs, out, names, *, deadline):
         # Enrich only actually discovered names, never the expected golden dataset.
         # Trademark markers are display metadata, not distinct search terms.
         names = list(dict.fromkeys(n.replace("®", "").replace("™", "").strip() for n in names if n.strip()))
         names = [name for name in names if name]
-        for key in ("fda", "pubchem"):
+        for key in ("fda", "dailymed", "pubchem"):
             if key not in pairs or not pairs[key][2] or not names:
                 continue
             srid, sid, _, method = pairs[key]
@@ -295,20 +298,21 @@ class RadarPipelineExecutor:
             async def store(records, source_id=sid):
                 return await _store(self.attempt, source_id, records)
 
-            for query in plan_queries(context, key, molecule_terms=names[:8], limit=20):
-                if time.monotonic() - self.started > settings.job_timeout - 180:
+            limit = 2 if key == "dailymed" else 20
+            for query in plan_queries(context, key, molecule_terms=names[:8], limit=limit):
+                if asyncio.get_running_loop().time() >= deadline:
                     complete = False
                     details["warnings"].append("Enrichment time budget reached")
                     break
                 response = await collect_query(
-                    registry.get(key), query, store, max_pages=3
+                    registry.get(key), query, store, max_pages=3, deadline=deadline
                 )
                 ids.update(response.record_ids)
                 eligible.update(response.eligible_ids)
                 complete &= response.complete
                 details["queries"].append(response.query_log(query))
                 details["warnings"].extend(response.warnings)
-                if response.temporary:
+                if response.temporary or response.error == "COLLECTION_TIME_BUDGET":
                     complete = False
                     break
             if len(names) > 8:
@@ -419,6 +423,22 @@ class RadarPipelineExecutor:
                 and (not entry or entry.get("public_for_ai") is True)
             ):
                 unstructured.append(row)
+        from radar.normalization.identifiers import research_code
+
+        owners = defaultdict(set)
+        for study in studies:
+            if not research_code(study.candidate):
+                for alias in study.aliases:
+                    if code := research_code(alias):
+                        owners[code].add(study.candidate)
+        configured = {
+            code for entry in molecules for value in [entry["name"], *entry.get("aliases", [])]
+            if (code := research_code(value))
+        }
+        for item in [*studies, *events]:
+            code = research_code(item.candidate)
+            if code and code not in configured and len(owners[code]) == 1:
+                item.candidate = next(iter(owners[code]))
         return studies, events, unstructured
 
     async def execute(self, context):
@@ -476,14 +496,14 @@ class RadarPipelineExecutor:
             else:
                 # Collector persists exact versioned source data; source failures remain partial.
                 try:
-                    async with asyncio.timeout(max(1, settings.job_timeout - 300)):
-                        collected = await collect_run(
-                            self.attempt,
-                            registry,
-                            limit_per_query=settings.pipeline_record_limit,
-                            manual_record_ids=manual_ids,
-                            allow_empty=bool(browser_ready),
-                        )
+                    collected = await collect_run(
+                        self.attempt,
+                        registry,
+                        limit_per_query=settings.pipeline_record_limit,
+                        manual_record_ids=manual_ids,
+                        allow_empty=bool(browser_ready),
+                        deadline=collection_deadline(context, 0.5),
+                    )
                 except (TemporaryError, TimeoutError):
                     if not manual_ids:
                         raise
@@ -505,7 +525,7 @@ class RadarPipelineExecutor:
                 names = sorted(
                     {x.candidate for x in [*studies, *events]}, key=canonical_text
                 )
-                await self.enrich(context, registry, pairs, collected, names)
+                await self.enrich(context, registry, pairs, collected, names, deadline=collection_deadline(context, 0.6))
                 rows = await self.rows(collected.eligible_record_ids)
                 studies, events, unstructured = self.normalize(
                     rows, pairs, annotations, dictionary, molecules
@@ -606,9 +626,9 @@ class RadarPipelineExecutor:
                         self.attempt, state, collected, stage="researching"
                     )
                     raise StageDeferred(0)
-                if not stopped and browser_ready and state["jobs"] and state.get("russia_common", {}).get("step") != "done":
+                if not stopped and state["jobs"] and state.get("russia_common", {}).get("step") != "done":
                     async with DurableAIClient(self.attempt, settings.ai_service_url, ai_token, timeout=settings.pipeline_ai_timeout) as ai:
-                        await shared_russia_step(self.attempt, ai, state, collected, pairs, public_rows, registry=registry)
+                        await shared_russia_step(self.attempt, ai, state, collected, pairs, public_rows, registry=registry, search=bool(browser_ready))
                 if any(j["step"] != "done" for j in state["jobs"]):
                     async with DurableAIClient(
                         self.attempt,
@@ -732,6 +752,11 @@ class RadarPipelineExecutor:
             if not result["events"]:
                 self.notes.append("Release has no events matching selected filters")
             # Distinguish algorithm and input dictionary versions, do not imply exhaustive search.
+            structured_source_ids = {pair[1] for key, pair in pairs.items() if key in {"fda", "dailymed"}}
+            structured_rows = [r for r in rows if r.source_id in structured_source_ids and r.id not in annotations]
+            result["candidate_facts"] = {
+                c["id"]: candidate_facts(c, structured_rows, context.as_of) for c in result["candidates"]
+            }
             result.update(
                 coverage=collected.coverage,
                 limitations=sorted(set(self.notes)),
@@ -781,6 +806,13 @@ class RadarPipelineExecutor:
                 "pipeline_version": VERSION,
                 "raw_record_count": len(collected.all_record_ids),
                 "eligible_record_count": len(rows),
+                "grounded_record_count": len(grounded_record_ids(state or {})),
+                "structured_record_count": len({
+                    str(ref["id"]) for candidate in result["candidates"] for ref in candidate.get("evidence", [])
+                } | {
+                    fact["source_record_id"] for facts in result["candidate_facts"].values()
+                    for fact in [*facts["applications"], *facts["labels"]]
+                }),
                 "candidate_count": len(result["candidates"]),
                 "event_count": len(result["events"]),
                 "elapsed_seconds": round(
@@ -804,7 +836,11 @@ class RadarPipelineExecutor:
                     bool(j.get("russia")) for j in (state or {}).get("jobs", [])
                 ),
                 "agent_section_progress": {j["name"]: j.get("section_status", {}) for j in (state or {}).get("jobs", [])},
-                "market_candidates_with_observations": sum(bool(j.get("market_observations")) for j in (state or {}).get("jobs", [])),
+                "market_candidates_with_observations": sum(
+                    bool(result["market_observations"].get(c["name"])) or any(
+                        label.get("observations") for label in result["candidate_facts"][c["id"]]["labels"]
+                    ) for c in result["candidates"]
+                ),
                 "russia_disease_observations": len((state or {}).get("russia_common", {}).get("observations", [])),
                 "russia_disease_stage": (state or {}).get("russia_common", {}).get("step", "not_evaluated"),
                 "ai_state": ai_state,
@@ -939,20 +975,6 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
                         content["limitations"] + assessment.get("limitations", [])
                     )
                 )
-        observations = next(
-            (v for k, v in result.get("market_observations", {}).items() if canonical_text(k) in names), []
-        )
-        shared = result.get("russia_disease_evidence") or {}
-        common_observations = shared.get("observations", [])
-        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") in {"radar-release-3.1", VERSION} else None
-        if observations or common_observations or shared.get("assessment") or cohort_draft:
-            content["russian_alternatives"] = {
-                **(content.get("russian_alternatives") or {}),
-                "market_observations": [*observations, *common_observations],
-                "disease_level_assessment": shared.get("assessment"),
-                "target_cohort_draft": cohort_draft,
-                "parameter_drafts": proposed_dose_inputs(observations),
-            }
         if not russian:
             content["limitations"].append(
                 "Недостаточно сверенных российских источников для оценки регистрации, терапии и спроса."

@@ -1,4 +1,5 @@
 from .clinicaltrials import ClinicalTrialsAdapter
+from .dailymed import DailyMedAdapter
 from .errors import UnsupportedOperation
 from .fda import FDAAdapter
 from .manual import ManualImportAdapter
@@ -42,7 +43,7 @@ class AdapterRegistry:
 
 def build_registry(http, manual_batches=None, *, ncbi_email=None):
     registry = AdapterRegistry()
-    for cls in (ClinicalTrialsAdapter, FDAAdapter, PubChemAdapter):
+    for cls in (ClinicalTrialsAdapter, FDAAdapter, DailyMedAdapter, PubChemAdapter):
         registry.register(cls(http))
     registry.register(PubMedAdapter(http, email=ncbi_email))
     for key in MANUAL_KEYS:

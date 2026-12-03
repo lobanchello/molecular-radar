@@ -24,9 +24,9 @@ SEARCHES = (
 )
 
 
-async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, registry=None):
+async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, registry=None, search=True):
     """One bounded stage. Shared observations are not candidate-specific inputs."""
-    shared = state.setdefault("russia_common", {"step": "search", "index": 0, "records": []})
+    shared = state.setdefault("russia_common", {"step": "baseline", "index": 0, "records": []})
     step = shared["step"]
     if step == "done":
         return
@@ -36,8 +36,15 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
     job = {"name": name, "records": shared["records"], "extra": [], "disease_scope": dictionary}
     index = shared["index"]
     try:
-        if step == "search":
-            if (index >= len(SEARCHES) or state.get("browser_searches", 0) >= BROWSER_ROUND_LIMIT
+        if step == "baseline":
+            local = region_rows(rows, pairs, True)
+            sufficient = all(
+                lexical_shortlist(job, local, [], (section,), limit=1)
+                for section in ("disease_economics", "alternatives")
+            )
+            shared["step"] = "market" if sufficient or not search else "search"
+        elif step == "search":
+            if (not search or index >= len(SEARCHES) or state.get("browser_searches", 0) >= BROWSER_ROUND_LIMIT
                     or not search_time_available(attempt.run, state)):
                 shared["step"] = "market"
             else:
@@ -61,7 +68,7 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
             corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("disease_economics",), limit=2 if shared.get("market_retry") else 3)
             if corpus:
                 answer = await ai.analyze("market-evidence", context, corpus,
-                    f"Candidate_name must be {name[:120]}. Analyze the DISEASE in Russia, not a drug. Extract explicitly reported Russian patient counts, prevalence and access observations. Preserve denominator, age, form and exact quotes; no extrapolation.")
+                    f"Candidate_name must be {name[:120]}. Analyze the DISEASE in Russia, not a drug. Extract explicit Russian patient counts, prevalence, age groups, access, procurement volumes and alternative prices. Preserve denominator, population, currency and exact quotes; no extrapolation.")
                 state["outputs"].append({"role": "russia_disease_market", "response": answer})
                 shared["observations"] = market_observations(answer, name, corpus, scope="disease")
             if not shared.get("observations"):

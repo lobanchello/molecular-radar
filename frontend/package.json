@@ -9,6 +9,7 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
+    "test:e2e": "playwright test",
     "generate:api": "openapi-typescript openapi.json -o src/api/openapi.d.ts"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
     "vue-router": "^4.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.58.2",
     "@vitejs/plugin-vue": "^6.0.0",
     "openapi-typescript": "^7.10.0",
     "typescript": "~5.9.0",

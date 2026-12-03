@@ -1,8 +1,9 @@
-name: Radar 3.2 regression
+name: Radar regression
 on:
   push:
     branches:
       - feat/radar-3.2-stability
+      - feat/radar-3.3-final
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +51,7 @@ jobs:
       - run: uv sync --locked
       - run: docker exec ${{ job.services.postgres.id }} psql -U test -d radar_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector"
       - run: uv run --locked alembic upgrade head
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libreoffice-calc
       - run: uv run --locked python -m compileall -q src tests
       - run: uv run --locked pytest -q tests -rs
   ai:
