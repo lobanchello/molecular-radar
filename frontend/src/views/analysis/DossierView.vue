@@ -3,7 +3,7 @@ import { useRunWrite } from '../../api/ownership'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, demoMode, download, type Page } from '../../api/client'
-import { displayDate, displayTimestamp, type RunSummary } from '../../api/monitoring'
+import { displayDate, displayTimestamp, type RunDetail } from '../../api/monitoring'
 import { claimField } from './claimFields'
 import DossierClinical from './DossierClinical.vue'
 import EvidenceRecord from './EvidenceRecord.vue'
@@ -25,7 +25,7 @@ const blockLabels = {
   technology: 'Технологические особенности производства', world_context: 'Международный контекст',
 } as const
 const dossier = ref<Dossier>()
-const release = ref<RunSummary>()
+const release = ref<RunDetail>()
 const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const pending = ref(false)
 const error = ref('')
@@ -50,6 +50,38 @@ const title = computed(() => {
   const name = dossier.value?.content.passport?.name
   return typeof name === 'string' && name ? name : 'Досье кандидата'
 })
+type ValidationAttempt = { received?: number; accepted?: number; rejected?: Record<string, string>; limitations?: string[]; identity_mismatch?: boolean }
+const validationLabels: Record<string,string> = {
+  global_clinical: 'Клиника и безопасность', global_regulatory: 'Регуляторика',
+  russia_access: 'Доступ в России', russia_market: 'Рынок России',
+  global_legal: 'Права и технология', russia_legal: 'Права в России',
+}
+const validationReasons: Record<string,string> = { shape: 'Некорректный формат', section: 'Не тот раздел', citation: 'Цитата не подтверждена', numbers: 'Числа или единицы не подтверждены', identity: 'Не совпало название кандидата' }
+const analystValidation = computed(() => {
+  const data = release.value?.statistics.agent_validation
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return []
+  const candidate = Object.entries(data).find(([name]) => name.trim().toLowerCase() === title.value.trim().toLowerCase())?.[1]
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+  return Object.entries(candidate).flatMap(([section, attempts]) => {
+    if (!Array.isArray(attempts) || !attempts.length) return []
+    const values = attempts as ValidationAttempt[]
+    const reasons = new Set<string>()
+    let serviceRejected = 0
+    for (const attempt of values) {
+      for (const reason of Object.values(attempt.rejected || {})) reasons.add(validationReasons[reason] || 'Отклонено проверкой')
+      if (attempt.identity_mismatch) reasons.add(validationReasons.identity)
+      for (const code of attempt.limitations || []) {
+        const match = /^UNGROUNDED_ITEMS_DROPPED:(\d+)$/.exec(code)
+        if (match) serviceRejected += Number(match[1])
+      }
+    }
+    return [{ label: validationLabels[section] || section,
+      attempts: values.length,
+      received: values.reduce((n, a) => n + (a.received || 0), 0),
+      accepted: values.reduce((n, a) => n + (a.accepted || 0), 0),
+      serviceRejected, reasons: [...reasons] }]
+  })
+})
 const countryAssessment = computed(() => {
   const value = dossier.value?.content.russian_alternatives?.disease_level_assessment
   if (!value || typeof value !== 'object' || Array.isArray(value)) return []
@@ -73,7 +105,7 @@ async function load() {
     const result = await api<Dossier>(`/dossiers/${current}`)
     if (id.value === current) {
       dossier.value = result
-      void api<RunSummary>('/runs/' + encodeURIComponent(result.run_id)).then(value => {
+      void api<RunDetail>('/runs/' + encodeURIComponent(result.run_id)).then(value => {
         if (id.value === current) release.value = value
       }).catch(() => undefined)
       if (route.hash === '#dossier-recommendations') {
@@ -216,7 +248,7 @@ async function exportFile(format: 'xlsx') {
       <section class="panel agent-analysis">
         <h2>Заключение ИИ-аналитика</h2>
         <p class="muted">Предварительные выводы. Цитаты проверены на наличие в сохранённых документах; медицинская и правовая интерпретация требует эксперта.</p>
-        <p v-if="!agentClaims.length" class="notice">ИИ не сформировал проверяемых утверждений. Ниже доступны фактические данные реестров, включая опубликованные численные результаты.</p>
+        <p v-if="!agentClaims.length" class="notice">Подтверждённые цитатами утверждения ИИ не получены. Это не означает отсутствия клинических данных: факты реестров представлены ниже отдельно.</p>
         <div v-else class="agent-grid">
           <article v-for="(label, section) in aiSections" :key="section">
             <h3>{{ label }}</h3>
@@ -229,6 +261,11 @@ async function exportFile(format: 'xlsx') {
             </div>
           </article>
         </div>
+        <details v-if="analystValidation.length" class="muted"><summary>Почему выводы приняты или отклонены</summary>
+          <div class="table-wrap"><table><thead><tr><th>Раздел</th><th>Попытки</th><th>Передано на проверку</th><th>Принято</th><th>Отклонено сервисом ИИ</th><th>Причины серверной проверки</th></tr></thead>
+          <tbody><tr v-for="row in analystValidation" :key="row.label"><td>{{ row.label }}</td><td>{{ row.attempts }}</td><td>{{ row.received }}</td><td>{{ row.accepted }}</td><td>{{ row.serviceRejected }}</td><td>{{ row.reasons.join('; ') || '—' }}</td></tr></tbody></table></div>
+          <p>Счётчики относятся к попыткам анализа, а не к уникальным утверждениям. Ошибки запроса без ответа здесь не учитываются.</p>
+        </details>
       </section>
       <div class="dossier-grid">
         <section v-for="(label, key) in blockLabels" :key="key" v-show="key !== 'world_context' || !agentClaims.length" class="panel" :class="{ 'wide-block': key === 'passport' || key === 'clinical_evidence' }">

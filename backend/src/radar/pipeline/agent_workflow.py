@@ -359,7 +359,7 @@ def section_assessment(answer, job, corpus, sections, *, diagnostics=None):
             continue
         clean[key].append({k: v for k, v in claim.items() if k != "section"} | {"requires_review": True})
     if diagnostics is not None:
-        diagnostics.update(received=len(value.get("claims", [])), accepted=sum(len(clean[s]) for s in sections), rejected=dict(dropped))
+        diagnostics.update(received=len(value.get("claims", [])), accepted=sum(len(clean[s]) for s in sections), rejected={str(k): v for k, v in dropped.items()})
     log.info("section_validation candidate=%s sections=%s received=%d accepted=%d rejected_items=%s", job["name"], sections, len(value.get("claims", [])), sum(len(clean[s]) for s in sections), dropped)
     if not any(clean[s] for s in sections):
         return None

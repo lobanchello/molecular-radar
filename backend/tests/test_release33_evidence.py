@@ -323,3 +323,14 @@ def test_source_uuid_is_not_a_medical_numeric_fact():
     evidence = [{"source_record_id": rid, "quote": "12 mg"}]
     assert supports_numbers({"statement": f"12 мг (источник {rid})", "evidence": evidence})
     assert not supports_numbers({"statement": f"13 мг (источник {rid})", "evidence": evidence})
+
+
+def test_malformed_registry_quote_does_not_break_validation():
+    from radar.pipeline.numeric_evidence import registry_numeric_facts
+    for invalid in [
+        {"title": "Outcome", "unitOfMeasure": "mg", "groups": None},
+        {"title": "Outcome", "unitOfMeasure": "mg", "classes": 3},
+        {"title": "Outcome", "unitOfMeasure": "mg",
+         "classes": [{"categories": [{"measurements": [{"groupId": []}]}]}]},
+    ]:
+        assert not registry_numeric_facts(json.dumps(invalid))

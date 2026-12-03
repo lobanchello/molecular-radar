@@ -131,17 +131,21 @@ def registry_numeric_facts(quote):
     unit = obj.get("unitOfMeasure")
     if not isinstance(unit, str) or not re.fullmatch(UNIT, unit.strip(), re.I):
         return set()
-    groups = {g["id"] for g in obj.get("groups", [])
+    def entries(value):
+        return value if isinstance(value, list) else []
+
+    groups = {g["id"] for g in entries(obj.get("groups"))
               if isinstance(g, dict) and isinstance(g.get("id"), str) and g.get("title")}
     facts = set()
-    for klass in obj.get("classes", []):
+    for klass in entries(obj.get("classes")):
         if not isinstance(klass, dict):
             continue
-        for category in klass.get("categories", []):
+        for category in entries(klass.get("categories")):
             if not isinstance(category, dict):
                 continue
-            for measurement in category.get("measurements", []):
-                if not isinstance(measurement, dict) or measurement.get("groupId") not in groups:
+            for measurement in entries(category.get("measurements")):
+                if (not isinstance(measurement, dict) or not isinstance(measurement.get("groupId"), str)
+                    or measurement["groupId"] not in groups):
                     continue
                 value = measurement.get("value")
                 if isinstance(value, str) and re.fullmatch(NUMBER, value.strip()):
@@ -154,7 +158,7 @@ def supports_numbers(claim):
     text = claim["statement"]
     # Only UUIDs already present in the claim's own structured references.
     for ref in refs:
-        rid = ref.get("source_record_id", "")
+        rid = str(ref.get("source_record_id") or "")
         if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", rid):
             text = text.replace(rid, "")
     statement = numeric_facts(text)
