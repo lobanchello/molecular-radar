@@ -32,6 +32,10 @@ export function fieldIssues(error: unknown) {
 }
 
 export function message(error: unknown) {
+  if (error instanceof ApiError && error.status === 422) {
+    const issues = [...new Set(fieldIssues(error).map(issue => issue.message))]
+    if (issues.length) return issues.join(' ')
+  }
   return error instanceof Error ? error.message : 'Не удалось выполнить запрос.'
 }
 export function toJson(value: unknown): string {

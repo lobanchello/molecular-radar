@@ -28,7 +28,7 @@ async function toggle() {
 
 <template>
   <div class="evidence">
-    <button type="button" :aria-expanded="expanded" :title="id" @click="toggle">
+    <button type="button" :aria-expanded="expanded" @click="toggle">
       {{ expanded ? 'Скрыть источник' : 'Посмотреть источник' }}
     </button>
     <div v-if="expanded" class="evidence__content">

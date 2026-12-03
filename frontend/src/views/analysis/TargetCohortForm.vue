@@ -9,7 +9,7 @@ import { fieldIssues, message } from './data'
 import FieldIssue from './FieldIssue.vue'
 
 const props = defineProps<{ dossier: Dossier }>()
-const emit = defineEmits<{ saved: [dossier: Dossier] }>()
+const emit = defineEmits<{ saved: [dossier: Dossier]; dirty: [] }>()
 const emptyForm = () => ({
   name: '', assessment_date: new Date().toISOString().slice(0, 10), source_record_id: '', assumption: '',
   disease_form: '', line_of_therapy: '', severity: '', territory: 'Россия',
@@ -39,7 +39,8 @@ const proposal = computed<CohortDraft | undefined>(() => {
     age_max: ageText(age_max),
   }
 })
-function applyProposal() {
+function applyProposal(changed = false) {
+  if (changed) emit('dirty')
   const draft = proposal.value
   if (!draft) return
   form.name = draft.name
@@ -73,7 +74,7 @@ watch(() => [props.dossier.id, props.dossier.cohort_id], () => {
     line_of_therapy: text(cohort.prior_therapy || criteria.line_of_therapy),
     severity: text(criteria.severity), territory: text(criteria.territory) || 'Россия',
     inclusion: criteriaText(criteria.inclusion), exclusion: criteriaText(criteria.exclusion),
-    source_record_id: text(criteria.source_record_id), assumption: text(criteria.assumption),
+    source_record_id: text(criteria.source_record_id), assumption: text(criteria.assumption), assessment_date: text(criteria.assessment_date) || form.assessment_date,
     population: text(criteria.population), population_min: text(criteria.population_min), population_max: text(criteria.population_max),
     population_source_record_id: text(criteria.population_source_record_id),
     population_assumption: text(criteria.population_assumption),
@@ -82,6 +83,10 @@ watch(() => [props.dossier.id, props.dossier.cohort_id], () => {
 const busy = ref(false)
 const error = ref('')
 const issues = ref<ReturnType<typeof fieldIssues>>([])
+function clearField(event: Event) {
+  const name = (event.target as HTMLInputElement).name
+  if (name) issues.value = issues.value.filter(issue => issue.field.at(-1) !== name)
+}
 const records = ref<Schema<'SourceRecordSummary'>[]>([])
 const evidenceError = ref('')
 watch(() => props.dossier.snapshot_id, async (id, before, cleanup) => {
@@ -95,10 +100,12 @@ watch(() => props.dossier.snapshot_id, async (id, before, cleanup) => {
   } catch (cause) { if (!request.signal.aborted) evidenceError.value = message(cause) }
 }, { immediate: true })
 const optional = (value: string | number) => String(value).trim() || null
+const age = (value: string | number) => optional(value)?.replace(',', '.') ?? null
 const count = (value: string | number) => String(value).trim() === '' ? null : Number(value)
 const lines = (value: string) => value.split('\n').map(item => item.trim()).filter(Boolean)
 
 async function save() {
+  if (busy.value) return
   error.value = ''
   issues.value = []
   if (!form.source_record_id && !form.assumption.trim()) {
@@ -120,8 +127,8 @@ async function save() {
         reason: form.reason.trim(), disease_form: optional(form.disease_form),
         line_of_therapy: optional(form.line_of_therapy), severity: optional(form.severity), territory: optional(form.territory),
         population_source_record_id: optional(form.population_source_record_id),
-        population_assumption: optional(form.population_assumption), age_min: optional(form.age_min),
-        age_max: optional(form.age_max), inclusion: lines(form.inclusion), exclusion: lines(form.exclusion),
+        population_assumption: optional(form.population_assumption), age_min: age(form.age_min),
+        age_max: age(form.age_max), inclusion: lines(form.inclusion), exclusion: lines(form.exclusion),
         population: count(form.population), population_min: count(form.population_min) ?? count(form.population), population_max: count(form.population_max) ?? count(form.population),
       },
     })
@@ -132,29 +139,29 @@ async function save() {
 </script>
 
 <template>
-  <form class="panel" @submit.prevent="save">
+  <form class="panel" @submit.prevent="save" @input="emit('dirty'); clearField($event)">
     <h2>Российская целевая когорта</h2>
     <p class="muted">Оценка применяется к текущему досье. Численность и критерии можно уточнять отдельно.</p>
     <div v-if="proposal" class="notice">
       <strong>Подготовлен черновик по {{ proposal.study_label || 'клиническому исследованию' }}</strong>
       <p>Проверьте применимость критериев исследования к российской популяции. Численность оставлена открытой для отдельной оценки.</p>
-      <button type="button" @click="applyProposal">Восстановить критерии из исследования</button>
+      <button type="button" @click="applyProposal(true)">Восстановить критерии из исследования</button>
       <EvidenceRecord :id="proposal.source_record_id" />
     </div>
     <div class="fields">
-      <label>Название когорты<input v-model="form.name" required><FieldIssue :issues="issues" path="name" /></label>
+      <label>Название когорты<input v-model="form.name" name="name" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'name')" aria-describedby="cohort-error-name" required><span id="cohort-error-name"><FieldIssue :issues="issues" path="name" /></span></label>
       <label>Подтип или форма заболевания<input v-model="form.disease_form"></label>
       <label>Предшествующая терапия<input v-model="form.line_of_therapy"></label>
       <label>Тяжесть заболевания<input v-model="form.severity"></label>
       <label>Территория<input v-model="form.territory"></label>
-      <label>Возраст от, лет<input v-model="form.age_min" type="number" min="0" step="any"><FieldIssue :issues="issues" path="age_min" /></label>
-      <label>Возраст до, лет<input v-model="form.age_max" type="number" min="0" step="any"><FieldIssue :issues="issues" path="age_max" /></label>
+      <label>Возраст от, лет<input v-model="form.age_min" name="age_min" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'age_min')" aria-describedby="cohort-error-age_min" inputmode="decimal"><span id="cohort-error-age_min"><FieldIssue :issues="issues" path="age_min" /></span></label>
+      <label>Возраст до, лет<input v-model="form.age_max" name="age_max" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'age_max')" aria-describedby="cohort-error-age_max" inputmode="decimal"><span id="cohort-error-age_max"><FieldIssue :issues="issues" path="age_max" /></span></label>
       <label>Дата оценки<RussianDateInput v-model="form.assessment_date" required /><FieldIssue :issues="issues" path="assessment_date" /></label>
       <label>Критерии включения<textarea v-model="form.inclusion" placeholder="По одному критерию на строку" /></label>
       <label>Критерии исключения<textarea v-model="form.exclusion" placeholder="По одному критерию на строку" /></label>
-      <label>Оценка численности, чел.<input v-model="form.population" type="number" min="0" step="1"><FieldIssue :issues="issues" path="population" /></label>
-      <label>Нижняя граница, чел.<input v-model="form.population_min" type="number" min="0" step="1"><FieldIssue :issues="issues" path="population_min" /></label>
-      <label>Верхняя граница, чел.<input v-model="form.population_max" type="number" min="0" step="1"><FieldIssue :issues="issues" path="population_max" /></label>
+      <label>Оценка численности, чел.<input v-model="form.population" name="population" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'population')" aria-describedby="cohort-error-population" type="number" min="0" step="1"><span id="cohort-error-population"><FieldIssue :issues="issues" path="population" /></span></label>
+      <label>Нижняя граница, чел.<input v-model="form.population_min" name="population_min" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'population_min')" aria-describedby="cohort-error-population_min" type="number" min="0" step="1"><span id="cohort-error-population_min"><FieldIssue :issues="issues" path="population_min" /></span></label>
+      <label>Верхняя граница, чел.<input v-model="form.population_max" name="population_max" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'population_max')" aria-describedby="cohort-error-population_max" type="number" min="0" step="1"><span id="cohort-error-population_max"><FieldIssue :issues="issues" path="population_max" /></span></label>
       <label>Источник из среза
         <select v-model="form.source_record_id"><option value="">Без ссылки</option>
           <option v-if="form.source_record_id && !records.some(record => record.id === form.source_record_id)" :value="form.source_record_id">Документ, на котором основаны критерии</option>
@@ -169,7 +176,7 @@ async function save() {
         </select>
       </label>
       <label>Допущение о численности<textarea v-model="form.population_assumption" /></label>
-      <label>Причина изменения<input v-model="form.reason" required><FieldIssue :issues="issues" path="reason" /></label>
+      <label>Причина изменения<input v-model="form.reason" name="reason" :aria-invalid="issues.some(issue => issue.field.at(-1) === 'reason')" aria-describedby="cohort-error-reason" required><span id="cohort-error-reason"><FieldIssue :issues="issues" path="reason" /></span></label>
     </div>
     <p v-if="evidenceError" class="muted">Список источников недоступен: {{ evidenceError }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
