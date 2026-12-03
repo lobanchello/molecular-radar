@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, ApiError, type FieldError } from '../../api/client'
@@ -183,9 +184,9 @@ function useProfile(profile: DiseaseOption) {
         </select>
         <small v-if="fieldError('disease_id')" class="monitor-error">{{ fieldError('disease_id') }}</small>
       </label>
-      <label>Начало периода<input v-model="data.period_start" type="date" :max="today" required><small v-if="fieldError('period_start')" class="monitor-error">{{ fieldError('period_start') }}</small></label>
-      <label>Конец периода<input v-model="data.period_end" type="date" :min="data.period_start" :max="today" required><small v-if="fieldError('period_end')" class="monitor-error">{{ fieldError('period_end') }}</small></label>
-      <label>Дата информационного среза<input v-model="data.as_of" type="date" :min="data.period_end" :max="today" :disabled="Boolean(currentSnapshot)" required><small v-if="fieldError('as_of')" class="monitor-error">{{ fieldError('as_of') }}</small></label>
+      <label>Начало периода<RussianDateInput v-model="data.period_start" :max="today" required /><small v-if="fieldError('period_start')" class="monitor-error">{{ fieldError('period_start') }}</small></label>
+      <label>Конец периода<RussianDateInput v-model="data.period_end" :min="data.period_start" :max="today" required /><small v-if="fieldError('period_end')" class="monitor-error">{{ fieldError('period_end') }}</small></label>
+      <label>Дата информационного среза<RussianDateInput v-model="data.as_of" :min="data.period_end" :max="today" :disabled="Boolean(currentSnapshot)" required /><small v-if="fieldError('as_of')" class="monitor-error">{{ fieldError('as_of') }}</small></label>
       <label>Существующий срез
         <select v-model="data.snapshot_id" :disabled="!data.disease_id || loadingSnapshots">
           <option :value="null">{{ loadingSnapshots ? 'Загружаем список…' : 'Создать новый срез' }}</option>

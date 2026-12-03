@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -729,8 +730,8 @@ const charts = computed(() => {
                 </select>
               </label>
               <label>Допущение или основание проверки<input v-model="evidence[param.key].assumption"></label>
-              <label>Дата оценки<input v-model="evidence[param.key].date" type="date"></label>
-              <label>Дата источника, если известна<input v-model="evidence[param.key].source_date" type="date"></label>
+              <label>Дата оценки<RussianDateInput v-model="evidence[param.key].date" /></label>
+              <label>Дата источника, если известна<RussianDateInput v-model="evidence[param.key].source_date" /></label>
               <label>География
                 <select v-model="evidence[param.key].geography">
                   <option value="">Не указана</option>

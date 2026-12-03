@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api, download, type Page } from '../../api/client'
@@ -189,8 +190,8 @@ async function exportRun(format: 'xlsx') {
         <label>Тип события<select v-model="eventFilters.kind"><option value="">Все</option><option v-for="(item, key) in eventKinds" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Фазы исследования<select v-model="eventFilters.phase" multiple size="3"><option v-for="(item, key) in phases" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Статус исследования<input v-model="eventFilters.study_status" type="text" placeholder="Код статуса"></label>
-        <label>Дата от<input v-model="eventFilters.date_from" type="date"></label>
-        <label>Дата до<input v-model="eventFilters.date_to" type="date"></label>
+        <label>Дата от<RussianDateInput v-model="eventFilters.date_from" /></label>
+        <label>Дата до<RussianDateInput v-model="eventFilters.date_to" /></label>
         <label>Сигнал<select v-model="eventFilters.signal"><option value="">Все</option><option v-for="(item, key) in signals" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Точность даты<select v-model="eventFilters.date_precision"><option value="">Любая</option><option v-for="(item, key) in datePrecision" :key="key" :value="key">{{ item }}</option></select></label>
       </div>

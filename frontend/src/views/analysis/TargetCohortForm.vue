@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '../../api/client'
 import { listAll } from '../../api/monitoring'
@@ -148,7 +149,7 @@ async function save() {
       <label>Территория<input v-model="form.territory"></label>
       <label>Возраст от, лет<input v-model="form.age_min" type="number" min="0" step="any"><FieldIssue :issues="issues" path="age_min" /></label>
       <label>Возраст до, лет<input v-model="form.age_max" type="number" min="0" step="any"><FieldIssue :issues="issues" path="age_max" /></label>
-      <label>Дата оценки<input v-model="form.assessment_date" type="date" required><FieldIssue :issues="issues" path="assessment_date" /></label>
+      <label>Дата оценки<RussianDateInput v-model="form.assessment_date" required /><FieldIssue :issues="issues" path="assessment_date" /></label>
       <label>Критерии включения<textarea v-model="form.inclusion" placeholder="По одному критерию на строку" /></label>
       <label>Критерии исключения<textarea v-model="form.exclusion" placeholder="По одному критерию на строку" /></label>
       <label>Оценка численности, чел.<input v-model="form.population" type="number" min="0" step="1"><FieldIssue :issues="issues" path="population" /></label>
