@@ -11,6 +11,7 @@ from radar.db.models import Claim
 from radar.repositories.claims import ClaimRepository
 from radar.repositories.dossiers import DossierRepository
 from radar.repositories.snapshots import SnapshotRepository
+from radar.repositories.source_records import SourceRecordRepository
 from radar.schemas.dossiers import ClaimCreate, ClaimPatch, ClaimRead, DossierContent
 
 from ._common import check_records, operation, page, require, require_valid, utcnow
@@ -35,7 +36,7 @@ class ClaimService:
             raise DossierPublishedError()
         return row
 
-    async def _validate_evidence(self, dossier, data):
+    async def _validate_evidence(self, dossier, data, *, check_quote=False):
         path = data.get("field_path")
         parts = path.split(".") if path else []
         require_valid(
@@ -50,14 +51,20 @@ class ClaimService:
             await check_records(self.session, [rid])
             if not await self.snapshots.contains_record(dossier.snapshot_id, rid):
                 raise EvidenceNotInSnapshotError()
-        if data["status"] == "verified" and (
-            data.get("value") in (None, "", [], {})
-            or not rid
-            or not data.get("excerpt")
-            or not data.get("reviewed_by")
-            or not data.get("reviewed_at")
-        ):
-            raise ClaimVerificationError()
+        if data["status"] == "verified":
+            for key, code, present in (
+                ("source_record_id", "CLAIM_SOURCE", bool(rid)),
+                ("excerpt", "CLAIM_QUOTE", bool(data.get("excerpt"))),
+                ("value", "CLAIM_VALUE", data.get("value") not in (None, "", [], {})),
+            ):
+                if not present:
+                    raise ClaimVerificationError(details={"fields": [{"field": ["body", key], "code": code}]})
+            if not data.get("reviewed_by") or not data.get("reviewed_at"):
+                raise ClaimVerificationError()
+            if check_quote:
+                record = await SourceRecordRepository(self.session).get_by_id(rid)
+                if data["excerpt"] not in record.content:
+                    raise ClaimVerificationError(details={"fields": [{"field": ["body", "excerpt"], "code": "QUOTE_MISMATCH"}]})
 
     async def _sync_dossier_content(self, dossier, claim):
         # Only accepted verified assertions change canonical content. Conflicts are rejected, not silently overwritten.
@@ -145,7 +152,7 @@ class ClaimService:
         data = payload.model_dump(exclude={"actor", "reason"})
         if data["status"] == "verified":
             data.update(reviewed_by=current_user.username, reviewed_at=utcnow())
-        await self._validate_evidence(dossier, data)
+        await self._validate_evidence(dossier, data, check_quote=True)
         row = await self.claims.add(Claim(dossier_id=dossier_id, **data))
         await self._sync_dossier_content(dossier, row)
         dto = ClaimRead.model_validate(row)
@@ -183,7 +190,9 @@ class ClaimService:
             values.update(reviewed_by=current_user.username, reviewed_at=utcnow())
         elif status != "verified":
             values.update(reviewed_by=None, reviewed_at=None)
-        await self._validate_evidence(dossier, {**before.model_dump(), **values})
+        await self._validate_evidence(
+            dossier, {**before.model_dump(), **values}, check_quote=values.get("status") == "verified"
+        )
         row = require(await self.claims.update(claim_id, values), ClaimNotFoundError)
         await self._sync_dossier_content(dossier, row)
         dto = ClaimRead.model_validate(row)

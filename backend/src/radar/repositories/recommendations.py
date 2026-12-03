@@ -24,10 +24,23 @@ class RecommendationRepository(BaseRepository[Recommendation]):
         if action is not None:
             statement = statement.where(Recommendation.action == action)
         return await self._paginate(
-            statement.order_by(Recommendation.created_at.desc(), Recommendation.id),
+            statement.order_by(
+                Recommendation.assessment.is_not(None).desc(),
+                Recommendation.assessment["version"].as_integer().desc().nulls_last(),
+                Recommendation.created_at.desc(), Recommendation.id,
+            ),
             limit,
             offset,
         )
+
+    async def latest_assessment(self, dossier_id: UUID) -> Recommendation | None:
+        statement = (
+            select(Recommendation)
+            .where(Recommendation.dossier_id == dossier_id, Recommendation.assessment.is_not(None))
+            .order_by(Recommendation.assessment["version"].as_integer().desc())
+            .limit(1)
+        )
+        return (await self.session.scalars(statement)).one_or_none()
 
     async def list_by_scenario(self, scenario_id: UUID) -> list[Recommendation]:
         statement = (

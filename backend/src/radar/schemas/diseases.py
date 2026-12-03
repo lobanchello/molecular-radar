@@ -6,6 +6,7 @@ from pydantic import AnyHttpUrl, ConfigDict, Field, model_validator
 
 from .common import NonEmptyStr, Schema, Version
 from .sources import SourceRead
+from .validation import validation_rule
 
 
 class DiseaseTerm(Schema):
@@ -18,7 +19,7 @@ class DiseaseTerm(Schema):
     @model_validator(mode="after")
     def validate_evidence(self) -> Self:
         if self.verified and self.source_record_id is None and self.source_url is None:
-            raise ValueError("A verified disease term requires an evidence source")
+            raise validation_rule("DISEASE_TERM_BASIS")
         return self
 
 

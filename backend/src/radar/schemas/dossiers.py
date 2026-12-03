@@ -7,6 +7,7 @@ from pydantic import Field, JsonValue, model_validator
 
 from .common import Count, NonEmptyStr, NonNegativeDecimal, ReadSchema, Schema, Version
 from .recommendations import RecommendationSummary
+from .validation import validation_rule
 
 DossierStatus = Literal["draft", "reviewed", "published"]
 ClaimStatus = Literal[
@@ -39,6 +40,7 @@ class DossierCreate(Schema):
 
 
 class DossierPatch(ActorReason):
+    limitations: list[NonEmptyStr] | None = None
     content: DossierContent | None = None
     cohort_id: UUID | None = None
     status: DossierStatus | None = None
@@ -47,7 +49,7 @@ class DossierPatch(ActorReason):
     def validate_patch(self) -> Self:
         fields = self.model_fields_set - {"actor", "reason"}
         if not fields or any(
-            getattr(self, f) is None for f in fields & {"content", "status"}
+            getattr(self, f) is None for f in fields & {"content", "status", "limitations"}
         ):
             raise ValueError("Provide valid editable fields")
         return self
@@ -80,26 +82,28 @@ class TargetCohortCreate(ActorReason):
     @model_validator(mode="after")
     def validate_cohort(self) -> Self:
         if self.source_record_id is None and self.assumption is None:
-            raise ValueError("Source or explicit expert assumption required")
+            raise validation_rule("COHORT_BASIS")
         if (
             self.age_min is not None
             and self.age_max is not None
             and self.age_min > self.age_max
         ):
-            raise ValueError("Invalid age range")
+            raise validation_rule("AGE_ORDER")
         bounds = self.population_min, self.population_max
         if self.population is None:
             if any(value is not None for value in bounds):
-                raise ValueError("Population bounds require a population estimate")
+                raise validation_rule("POPULATION_REQUIRED")
         elif any(value is None for value in bounds):
-            raise ValueError("A population estimate requires a range")
-        elif not self.population_min <= self.population <= self.population_max:
-            raise ValueError("Population estimate outside its range")
+            raise validation_rule("POPULATION_BOUNDS_REQUIRED")
+        elif self.population_min > self.population:
+            raise validation_rule("POPULATION_MIN_ORDER", lower=self.population_min, base=self.population)
+        elif self.population_max < self.population:
+            raise validation_rule("POPULATION_MAX_ORDER")
         elif (
             {"population_source_record_id", "population_assumption"} & self.model_fields_set
             and not (self.population_source_record_id or self.population_assumption)
         ):
-            raise ValueError("Population estimate requires its own source or assumption")
+            raise validation_rule("POPULATION_BASIS")
         return self
 
 
@@ -112,15 +116,13 @@ class ClaimCreate(ActorReason):
 
     @model_validator(mode="after")
     def validate_verified(self) -> Self:
-        if self.status == "verified" and (
-            self.value is None
-            or self.value == ""
-            or self.value == []
-            or self.value == {}
-            or not self.source_record_id
-            or not self.excerpt
-        ):
-            raise ValueError("Verified claim requires value and evidence")
+        if self.status == "verified":
+            if not self.source_record_id:
+                raise validation_rule("CLAIM_SOURCE")
+            if not self.excerpt:
+                raise validation_rule("CLAIM_QUOTE")
+            if self.value in (None, "", [], {}):
+                raise validation_rule("CLAIM_VALUE")
         return self
 
 

@@ -1,7 +1,7 @@
 from copy import deepcopy
 from uuid import UUID
 
-from radar.core.exceptions.base import ConflictError
+from radar.core.exceptions.base import BusinessValidationError, ConflictError
 from radar.core.exceptions.candidates import (
     CandidateNotFoundError,
     CandidateNotInRunError,
@@ -20,6 +20,7 @@ from radar.normalization.identifiers import canonical_text
 from radar.repositories.candidates import CandidateRepository
 from radar.repositories.claims import ClaimRepository
 from radar.repositories.dossiers import DossierRepository
+from radar.repositories.market import MarketScenarioRepository
 from radar.repositories.snapshots import SnapshotRepository
 from radar.repositories.studies import StudyRepository
 from radar.schemas.dossiers import (
@@ -34,7 +35,6 @@ from radar.schemas.dossiers import (
     PatentRead,
     TargetCohortCreate,
 )
-from radar.schemas.recommendations import RecommendationSummary
 from radar.schemas.studies import CohortRead
 
 from ._common import (
@@ -50,6 +50,7 @@ from ._common import (
 )
 from .access import AccessService
 from .frozen import project
+from .recommendations import recommendation_reads
 from .reviews import ReviewService
 
 
@@ -81,10 +82,10 @@ class DossierService:
                 ClaimRead.model_validate(x)
                 for x in sorted(row.claims, key=lambda x: x.id)
             ],
-            recommendations=[
-                RecommendationSummary.model_validate(x)
-                for x in sorted(row.recommendations, key=lambda x: x.id)
-            ],
+            recommendations=await recommendation_reads(
+                MarketScenarioRepository(self.session), row,
+                sorted(row.recommendations, key=lambda x: (x.created_at, x.id), reverse=True),
+            ),
         )
 
     @operation
@@ -279,8 +280,10 @@ class DossierService:
         before["content"] = deepcopy(row.content)
         values = {}
         status = payload.status or row.status
-        if "content" in payload.model_fields_set:
-            content = payload.content.model_dump(mode="json")
+        if payload.content is not None or payload.limitations is not None:
+            content = payload.content.model_dump(mode="json") if payload.content is not None else deepcopy(row.content)
+            if payload.limitations is not None:
+                content["limitations"] = payload.limitations
             require_valid(
                 str(content["run_id"]) == str(row.run_id), "Dossier run cannot change."
             )
@@ -363,10 +366,11 @@ class DossierService:
             raise DossierPublishedError()
         if payload.expected_cohort_id != row.cohort_id:
             raise ConflictError("Target cohort changed. Load the current dossier.")
-        require_valid(
-            payload.assessment_date <= utcnow().date(),
-            "Assessment date is in the future.",
-        )
+        if payload.assessment_date > utcnow().date():
+            raise BusinessValidationError(
+                "Assessment date is in the future.",
+                details={"fields": [{"field": ["body", "assessment_date"], "code": "ASSESSMENT_DATE_FUTURE"}]},
+            )
         snapshots = SnapshotRepository(self.session)
         for record_id in {payload.source_record_id, payload.population_source_record_id} - {None}:
             if not await snapshots.contains_record(row.snapshot_id, record_id):

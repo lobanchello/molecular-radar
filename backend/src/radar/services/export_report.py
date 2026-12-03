@@ -282,6 +282,67 @@ def study_plan(study):
         if item.get("measure")
     ]
 
+RESEARCH_ACTION = {
+    "prioritize_research": "Приоритетное изучение", "continue_research": "Продолжить изучение",
+    "monitor": "Наблюдать", "deprioritize": "Рассмотреть снижение приоритета",
+    "insufficient_evidence": "Недостаточно доказательств",
+}
+COMMERCIAL_ACTION = {
+    "consider_development": "Рассмотреть разработку", "consider_licensing": "Рассмотреть лицензирование",
+    "consider_manufacturing": "Рассмотреть производство", "defer": "Отложить решение",
+    "insufficient_data": "Недостаточно данных",
+}
+
+
+def decision_source_ids(recommendations):
+    return {str(ref) for item in recommendations
+            for ref in (item.get("rationale") or {}).get("evidence_refs", [])} | {
+        str(ref) for item in recommendations for level in ("research", "commercial")
+        for ref in ((item.get("assessment") or {}).get(level) or {}).get("evidence_refs", [])
+    }
+
+
+def decision_report(wb, dossiers):
+    rows = []
+    for dossier in dossiers:
+        candidate = (dossier.get("content", {}).get("passport") or {}).get("name") or EMPTY
+        records = {str(item["id"]): item for item in _rows(dossier.get("evidence_records"))}
+        for item in _rows(dossier.get("recommendations")):
+            assessment = item.get("assessment")
+            if not assessment:
+                rows.append((candidate, None, item.get("created_at"), item.get("author"), "Научная",
+                             "Не оценено", "Запись прежней версии", None, None, None, None, None, None, None, None, None))
+                rows.append((candidate, None, item.get("created_at"), item.get("author"), "Коммерческая",
+                             ACTION.get(item.get("action"), EMPTY), "Запись прежней версии", None, item.get("rationale"),
+                             None, item.get("main_risk"), item.get("reconsider_if"), item.get("market_scenario_id"),
+                             None, None, None))
+                continue
+            scenario = KINDS.get(assessment.get("scenario_kind"))
+            for key, label, labels in (("research", "Научная", RESEARCH_ACTION),
+                                       ("commercial", "Коммерческая", COMMERCIAL_ACTION)):
+                level = assessment[key]
+                review = assessment.get(f"{key}_review_status") or assessment["review_status"]
+                state = "Экспертно проверена" if review == "expert_reviewed" else "Предварительная"
+                status = "Требует пересмотра" if key == "commercial" and item.get("commercial_stale") else None
+                context = (candidate, assessment["version"], item.get("created_at"), item.get("author"), label,
+                           labels.get(level["action"]), state, status, [level["rationale"], *level.get("factors", [])],
+                           level["next_step"], level["main_risk"], level["reconsider_if"],
+                           f"{scenario}, версия {assessment['scenario_version']}" if scenario else None,
+                           level.get("limitations"))
+                refs = [records.get(str(ref), {}) for ref in level.get("evidence_refs", [])] or [{}]
+                for record in refs:
+                    rows.append((*context, record.get("title") or record.get("publisher"), record.get("url"),
+                                 assessment["rules_version"], assessment["reason"]))
+    report_sheet(
+        wb, "Оценки исследований и рынка",
+        ["Молекула", "Версия", "Дата", "Автор", "Уровень", "Действие", "Экспертная проверка",
+         "Актуальность", "Основания", "Следующий шаг", "Основной риск", "Условие пересмотра",
+         "Связанный сценарий", "Ограничения", "Источник", "Ссылка", "Версия правил", "Причина версии"],
+        rows, [28, 12, 16, 24, 19, 34, 24, 24, 60, 55, 55, 58, 34, 55, 36, 55, 16, 55],
+        url_column=16,
+    )
+
+
 def dossier_report(wb, data):
     content = data.get("content") or {}
     passport = content.get("passport") or {}
@@ -327,7 +388,7 @@ def dossier_report(wb, data):
             ),
             *[
                 (ACTION.get(r.get("action"), "Рекомендация"), r.get("rationale"))
-                for r in recs
+                for r in recs if not r.get("assessment")
             ],
             *[("Главный риск", r.get("main_risk")) for r in recs if r.get("main_risk")],
             *[

@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from unicodedata import normalize
 
 from radar.core.exceptions.claims import EvidenceNotInSnapshotError
@@ -10,8 +10,13 @@ from radar.core.exceptions.market import (
 )
 from radar.core.security.principal import CurrentUser
 from radar.db.models import MarketScenario
-from radar.market.calculator import calculate
-from radar.market.scenario_builder import build_scenarios, sensitivity, uniform_plan, with_uniform_plan
+from radar.market.calculator import calculate, floor
+from radar.market.scenario_builder import (
+    build_scenarios,
+    sensitivity,
+    uniform_plan,
+    with_uniform_plan,
+)
 from radar.repositories.dossiers import DossierRepository
 from radar.repositories.market import MarketScenarioRepository
 from radar.repositories.snapshots import SnapshotRepository
@@ -42,6 +47,28 @@ def comparable_dose_unit(unit):
     }.get(value, value)
 
 
+def market_error(code, path, *, parameters=None, message=None):
+    return InvalidMarketInputsError(message, details={
+        "fields": [{"field": ["body", *path], "code": code, "parameters": parameters}]
+    })
+
+
+def validate_manual_plan(inputs):
+    with localcontext() as context:
+        context.prec = 50
+        eligible = floor(Decimal(inputs.population) * inputs.eligibility_share)
+        accessible = floor(Decimal(eligible) * inputs.access_share)
+        limit = floor(Decimal(accessible) * inputs.uptake_share)
+    total = 0
+    for index, count in enumerate(inputs.monthly_new_patients):
+        path = ["inputs", "monthly_new_patients", index]
+        if count and index + 1 < inputs.launch_month:
+            raise market_error("BEFORE_LAUNCH", path)
+        total += count
+        if total > limit:
+            raise market_error("PLAN_LIMIT", path, parameters={"limit": limit})
+
+
 def parameter_range(key, evidence, value):
     bounds = evidence.range
     if not isinstance(value, (int, Decimal)):
@@ -57,15 +84,14 @@ def parameter_range(key, evidence, value):
         if not lower.is_finite() or not upper.is_finite() or lower > upper:
             raise ValueError
     except (KeyError, InvalidOperation, ValueError) as exc:
-        raise InvalidMarketInputsError(f"Invalid evidence range for {key}.") from exc
+        raise market_error("INVALID_RANGE", ["inputs", "parameter_evidence", key, "range"]) from exc
     if not lower <= value <= upper:
-        raise InvalidMarketInputsError(
-            f"Value lies outside the evidence range for {key}."
-        )
+        raise market_error("RANGE_EXCLUDES_BASE", ["inputs", "parameter_evidence", key, "range"])
 
 
 def requested_inputs(payload):
     if not payload.auto_plan:
+        validate_manual_plan(payload.inputs)
         return payload.inputs
     if "uptake_share" not in payload.inputs.parameter_evidence:
         raise InvalidMarketInputsError("An automatic plan requires a documented uptake share.")
@@ -89,9 +115,7 @@ class MarketService:
             or str(cohort.get("disease_id")) != str(dossier.disease_id)
             or str(cohort.get("id")) != str(dossier.cohort_id)
         ):
-            raise InvalidMarketInputsError(
-                "Dossier requires a saved Russian target cohort."
-            )
+            raise market_error("MARKET_COHORT", ["dossier_id"])
         # Evidence for numerical and dimensional assumptions, not for constant RUB itself.
         required = set(MarketInputs.model_fields) - {"parameter_evidence", "currency", "mode"}
         missing = required - inputs.parameter_evidence.keys()
@@ -101,7 +125,10 @@ class MarketService:
         for key in required:
             basis = inputs.parameter_evidence[key]
             if basis.origin == "ai" and not basis.confirmed:
-                raise InvalidMarketInputsError(f"AI assumption requires user confirmation: {key}.")
+                raise market_error(
+                    "EVIDENCE_CONFIRMATION", ["inputs", "parameter_evidence", key, "confirmed"],
+                    message=f"AI assumption requires user confirmation: {key}.",
+                )
             if inputs.mode != "evidence":
                 continue
             if key == "monthly_new_patients" and basis.origin == "derived":
@@ -115,7 +142,10 @@ class MarketService:
             if not supported or (key in {"population", "net_price"} and basis.geography != "RU"):
                 insufficient.append(key)
         if insufficient:
-            raise InvalidMarketInputsError("Evidence mode requires confirmed inputs: " + ", ".join(sorted(insufficient)))
+            raise InvalidMarketInputsError("Evidence mode requires confirmed inputs: " + ", ".join(sorted(insufficient)), details={"fields": [
+                {"field": ["body", "inputs", "parameter_evidence", key, "confirmed"], "code": "EVIDENCE_CONFIRMATION"}
+                for key in sorted(insufficient)
+            ]})
         for key, e in inputs.parameter_evidence.items():
             if key.endswith("_share") and not e.denominator:
                 raise InvalidMarketInputsError("Shares require a denominator.")
@@ -154,6 +184,7 @@ class MarketService:
         row = await self.market.add(
             MarketScenario(
                 dossier_id=dossier.id,
+                cohort_id=dossier.cohort_id,
                 kind=kind,
                 version=latest.version + 1 if latest else 1,
                 inputs=inputs.model_dump(mode="json"),

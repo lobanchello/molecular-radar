@@ -40,6 +40,15 @@ class MarketScenarioRepository(BaseRepository[MarketScenario]):
         )
         return (await self.session.scalars(stmt)).one_or_none()
 
+    async def latest_by_kind(self, dossier_id: UUID) -> dict[str, MarketScenario]:
+        stmt = (
+            select(MarketScenario)
+            .where(MarketScenario.dossier_id == dossier_id)
+            .distinct(MarketScenario.kind)
+            .order_by(MarketScenario.kind, MarketScenario.version.desc())
+        )
+        return {row.kind: row for row in await self.session.scalars(stmt)}
+
     async def list_versions(self, dossier_id: UUID, kind: str) -> list[MarketScenario]:
         stmt = (
             select(MarketScenario)

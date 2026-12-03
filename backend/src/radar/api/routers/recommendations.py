@@ -5,7 +5,11 @@ from fastapi import APIRouter, Query
 from radar.dependencies import CurrentUserDep, RecommendationServiceDep
 from radar.schemas.common import Page
 from radar.schemas.filters import RecommendationFilters
-from radar.schemas.recommendations import RecommendationCreate, RecommendationRead
+from radar.schemas.recommendations import (
+    DecisionRevisionCreate,
+    RecommendationCreate,
+    RecommendationRead,
+)
 
 router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
 
@@ -28,3 +32,13 @@ async def create_recommendation(
     current_user: CurrentUserDep,
 ) -> RecommendationRead:
     return await service.create(payload, current_user=current_user)
+
+
+@router.post("/revisions", response_model=RecommendationRead, status_code=201)
+async def revise_recommendation(
+    payload: DecisionRevisionCreate,
+    service: RecommendationServiceDep,
+    *,
+    current_user: CurrentUserDep,
+) -> RecommendationRead:
+    return await service.revise(payload, current_user=current_user)

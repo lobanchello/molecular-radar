@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, ConfigDict, Field, JsonValue, model_validato
 
 from .common import Count, Country, NonEmptyStr, ReadSchema, Schema
 from .events import EventKind
+from .validation import validation_rule
 
 RunStatus = Literal["pending", "running", "completed", "partial", "failed"]
 
@@ -22,13 +23,12 @@ class RunCreate(Schema):
 
     @model_validator(mode="after")
     def validate_run(self) -> Self:
-        if (
-            not self.period_start
-            <= self.period_end
-            <= self.as_of
-            <= datetime.now(UTC).date()
-        ):
-            raise ValueError("Invalid period or snapshot date")
+        if self.period_start > self.period_end:
+            raise validation_rule("PERIOD_ORDER")
+        if self.period_end > self.as_of:
+            raise validation_rule("SNAPSHOT_DATE_ORDER")
+        if self.as_of > datetime.now(UTC).date():
+            raise validation_rule("SNAPSHOT_DATE_FUTURE")
         for values in (self.source_ids, self.countries, self.event_kinds):
             if len(values) != len(set(values)):
                 raise ValueError("Duplicate filter values")
