@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { canResearch, currentUser, demoMode, isAdmin, roleNames, signOut } from './api/client'
+import UserAvatar from './components/UserAvatar.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -70,7 +71,7 @@ const icons: Record<string, string> = {
       <header class="workspace-bar">
         <span>Мониторинг клинических исследований</span>
         <span v-if="demoMode" class="demo-label">Демонстрационные данные</span>
-        <div v-else-if="currentUser" class="session-bar"><RouterLink to="/account">{{ currentUser.username }}</RouterLink><span class="badge">{{ roleNames[currentUser.role] }}</span><button :disabled="leaving" @click="logout">Выйти</button></div>
+        <div v-else-if="currentUser" class="session-bar"><RouterLink class="session-profile" to="/account"><UserAvatar :username="currentUser.username" compact /> {{ currentUser.username }}</RouterLink><span class="badge">{{ roleNames[currentUser.role] }}</span><button :disabled="leaving" @click="logout">Выйти</button></div>
       </header>
       <main id="main-content">
         <p v-if="demoMode" class="notice demo-note">Демонстрационный режим. Записи условные, изменения сохраняются до перезагрузки страницы.</p>
@@ -83,3 +84,7 @@ const icons: Record<string, string> = {
     </div>
   </div>
 </template>
+
+<style scoped>
+.session-profile { display:inline-flex; align-items:center; gap:.45rem; overflow-wrap:anywhere; }
+</style>

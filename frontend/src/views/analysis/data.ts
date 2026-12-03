@@ -1,5 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { ApiError, api, type Page } from '../../api/client'
+import * as labels from '../../api/labels'
+import { displayDate, displayTimestamp } from '../../api/monitoring'
 import type { components } from '../../api/openapi'
 
 export type Schema<Name extends keyof components['schemas']> = components['schemas'][Name]
@@ -13,26 +15,13 @@ export type Scenario = Schema<'ScenarioRead'>
 export type Source = Schema<'SourceRead'>
 export type Disease = Schema<'DiseaseRead'>
 
-export const dossierStatuses: Record<DossierStatus, string> = {
-  draft: 'Черновик', reviewed: 'Проверено', published: 'Опубликовано',
-}
-export const claimStatuses: Record<ClaimStatus, string> = {
-  unverified: 'Не проверено', verified: 'Подтверждено', not_found: 'Сведения не найдены',
-  conflicting: 'Противоречие', not_applicable: 'Неприменимо', assumption: 'Предположение',
-}
-export const actions: Record<Recommendation['action'], string> = {
-  develop: 'Собственная разработка', license: 'Лицензирование', manufacture: 'Производство',
-  monitor: 'Наблюдение', deprioritize: 'Снижение приоритета',
-}
-export const scenarioKinds: Record<Scenario['kind'], string> = {
-  low: 'Пессимистичный', base: 'Базовый', high: 'Оптимистичный',
-}
-export const operations: Record<Schema<'ReviewEntry'>['operation'], string> = {
-  edit: 'Изменение', verify: 'Подтверждение', merge: 'Объединение',
-  unmerge: 'Отмена объединения', reject: 'Отклонение',
-}
+export const dossierStatuses: Record<DossierStatus, string> = labels.dossierStatuses
+export const claimStatuses: Record<ClaimStatus, string> = labels.claimStatuses
+export const actions: Record<Recommendation['action'], string> = labels.actions
+export const scenarioKinds: Record<Scenario['kind'], string> = labels.scenarioKinds
+export const operations: Record<Schema<'ReviewEntry'>['operation'], string> = labels.operations
 
-const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' })
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 export function dateLabel(value: string | null | undefined) {
   if (!value) return '—'
   const date = new Date(value)
@@ -68,6 +57,10 @@ export function shortId(value: string | null | undefined) {
 export function displayValue(value: unknown) {
   if (value === null || value === undefined || value === '') return 'Нет данных'
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return displayDate(value)
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return displayTimestamp(value)
+  }
   return typeof value === 'string' || typeof value === 'number' ? String(value) : toJson(value)
 }
 export function safeLink(value: string) {

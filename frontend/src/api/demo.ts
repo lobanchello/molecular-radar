@@ -10,28 +10,48 @@ const diseaseId = uuid(1), sourceId = uuid(2), recordId = uuid(3)
 const disease: Row = { id: diseaseId, name: 'Демонстрационное показание', name_en: 'Demo indication', subtype: null, aliases: [], related_terms: [], search_queries: {}, version: 1, checked_at: null }
 const diseases = [disease]
 const source = { id: sourceId, name: 'Демонстрационный реестр', base_url: 'https://example.invalid', country: 'US', kind: 'registry', access_method: 'import', enabled: true, adapter_key: 'demo' } satisfies Schemas['SourceRead']
-const sources = [
+// Synthetic restriction marks: one per code, on reserved example.invalid hosts only.
+const restriction = (code: string, label: string, basis_url: string | null) => ({
+  code, label, basis: 'Условное основание для демонстрации пометки.', basis_url, checked_on: '2025-01-20',
+})
+const blocked = restriction('blocked_in_ru', 'Ресурс ограничен на территории РФ', 'https://example.invalid/basis')
+const unavailable = restriction('provider_unavailable_from_ru', 'Сервис недоступен из РФ', null)
+const sources: Row[] = [
   source,
   { ...source, id: uuid(4), name: 'Учебный источник · Япония', country: 'JP' },
   { ...source, id: uuid(5), name: 'Учебный источник · Китай', country: 'CN' },
+  { ...source, id: uuid(6), name: 'Условный ограниченный ресурс', base_url: 'https://blocked.example.invalid', country: null, kind: 'publication', access_method: 'web', ru_restriction: blocked },
+  { ...source, id: uuid(7), name: 'Условный зарубежный сервис', base_url: 'https://provider.example.invalid', country: null, kind: 'other', access_method: 'api', ru_restriction: unavailable },
 ]
 const record: Row = { id: recordId, source_id: sourceId, external_id: 'DEMO-01', url: 'https://example.invalid/demo', title: 'Учебный источник', publisher: 'Демонстрационный реестр', fetched_at: instant, content_hash: '0'.repeat(64), content: 'Синтетическая запись для проверки интерфейса.', date_precision: {} }
-const records = [record]
-const evidence = [{ ...record, content: undefined }]
+const blockedRecord: Row = { ...record, id: uuid(8), source_id: uuid(6), external_id: 'DEMO-02', url: 'https://blocked.example.invalid/demo', title: 'Учебная запись ограниченного ресурса', publisher: 'Условный ограниченный ресурс', ru_restriction: blocked }
+const unavailableRecord: Row = { ...record, id: uuid(9), source_id: uuid(7), external_id: 'DEMO-03', url: 'https://provider.example.invalid/demo', title: 'Учебная запись зарубежного сервиса', publisher: 'Условный зарубежный сервис', ru_restriction: unavailable }
+const records = [record, blockedRecord, unavailableRecord]
+const evidence = records.map(item => ({ ...item, content: undefined }))
+// Synthetic quality checks: an empty draft benchmark and a draft one with every counter filled.
+const quality = [
+  { benchmark_status: 'draft', labeled_records: 0, tp: 0, fp: 0, fn: 0, precision: null, recall: null, missing: [], unexpected: [], unlabeled_release_events: 1 },
+  { benchmark_status: 'draft', labeled_records: 3, tp: 1, fp: 1, fn: 2, precision: 0.5, recall: 0.333, missing: ['DEMO-STUDY|recruitment_started', 'DEMO-STUDY|interim_results'], unexpected: ['DEMO-03|protocol_published'], unlabeled_release_events: 0 },
+]
 const runs: Row[] = dates.map((day, index) => ({
   id: uuid(10 + index), disease_id: diseaseId, snapshot_id: uuid(20 + index),
   period_start: '2025-01-01', period_end: day, as_of: day, status: 'completed',
   created_at: day + 'T09:00:00Z', started_at: day + 'T09:00:10Z', finished_at: day + 'T09:01:00Z',
   parameters: { source_ids: [sourceId], countries: ['US'], event_kinds: ['protocol_published'] },
-  statistics: { candidates_count: index ? 3 : 2, events_count: index ? 2 : 1, records_after: 1 }, versions: { demo: '1' }, errors: [],
+  statistics: { candidates_count: index ? 3 : 2, events_count: index ? 2 : 1, records_after: 1, quality: quality[index] }, versions: { demo: '1' }, errors: [],
 }))
-const snapshots: Row[] = runs.map(run => ({ id: String(run.snapshot_id), as_of: run.as_of, created_at: run.finished_at, kind: 'observed', frozen_at: run.finished_at, limitations: null, record_count: 1, run_ids: [run.id] }))
+const coverageNotes = [
+  'demo: source coverage incomplete', 'demo: enrichment coverage incomplete',
+  ...['a', 'b', 'c', 'd', 'e'].map(host => `web:${host}.example.invalid: targeted documents found; coverage incomplete`),
+  'Условные данные: выпуск собран для показа интерфейса.',
+]
+const snapshots: Row[] = runs.map((run, index) => ({ id: String(run.snapshot_id), as_of: run.as_of, created_at: run.finished_at, kind: 'observed', frozen_at: run.finished_at, limitations: index ? coverageNotes : null, record_count: 1, run_ids: [run.id] }))
 const candidates: Row[] = ['DEMO-A', 'DEMO-B', 'DEMO-C'].map((name, index) => ({
   id: uuid(30 + index), name, product_type: index === 1 ? 'biologic' : 'small_molecule', event_count: index === 1 ? 0 : 1, phases: [], aliases: [],
   latest_event_date: index === 1 ? null : dates[index ? 1 : 0], targets: null, mechanism_of_action: null, developers: [], technology: null, products: [], classification_codes: [],
   disease_ids: [diseaseId], study_ids: [], evidence, events: [],
 }))
-const events: Row[] = [0, 2].map((index, i) => ({ id: uuid(50 + i), candidate_id: candidates[index].id, candidate_name: candidates[index].name, disease_id: diseaseId, kind: 'protocol_published', event_date: dates[i], country: 'US', date_precision: 'day', signal: i ? 'negative' : 'neutral', summary: 'Условное событие для просмотра интерфейса.', evidence, boundary_uncertain: false }))
+const events: Row[] = [0, 2].map((index, i) => ({ id: uuid(50 + i), candidate_id: candidates[index].id, candidate_name: candidates[index].name, disease_id: diseaseId, kind: 'protocol_published', event_date: dates[i], country: 'US', date_precision: 'day', signal: i ? 'negative' : 'neutral', summary: 'Условное событие для просмотра интерфейса.', evidence: [evidence[0], evidence[i + 1]], boundary_uncertain: false }))
 const studyId = uuid(40)
 const study: Row = {
   id: studyId, protocol_number: 'DEMO-PROTOCOL', sponsor: 'Условный спонсор', phase: 'I/II', phase_tags: ['I', 'II'],
@@ -47,7 +67,11 @@ const study: Row = {
 }
 const studyCohort: Row = { id: uuid(41), disease_id: diseaseId, study_id: studyId, kind: 'study', name: 'Условная группа' }
 const result: Row = { id: uuid(42), study_id: studyId, source_record_id: recordId, cohort_id: studyCohort.id, endpoint: 'Условная конечная точка', endpoint_key: 'demo-endpoint', endpoint_type: 'exploratory', arm: 'Условная группа', value: null, unit: null, sample_size: null }
-Object.assign(candidates[0], { phases: ['I', 'II'], study_ids: [studyId], events: [events[0]] })
+Object.assign(candidates[0], {
+  phases: ['I', 'II'], study_ids: [studyId], events: [events[0]],
+  targets: ['Условная мишень'], mechanism_of_action: 'Условный механизм действия', developers: ['Условный разработчик'],
+  technology: { description: 'Условное описание технологии производства' },
+})
 events[0].study_id = studyId
 const claims: Row[] = []
 const reviews: Row[] = []

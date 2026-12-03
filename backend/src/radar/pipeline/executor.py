@@ -16,6 +16,7 @@ from radar.adapters.registry import build_registry
 from radar.core.config import settings
 from radar.core.exceptions.tasks import PermanentError, StageDeferred, TemporaryError
 from radar.core.http import SourceHTTP
+from radar.normalization.identifiers import research_code
 from radar.pipeline.agent_workflow import (
     KEY as AGENT_KEY,
 )
@@ -32,12 +33,17 @@ from radar.pipeline.collector import collect_query
 from radar.pipeline.discovery import discovery_domains, discovery_step, saved_events
 from radar.pipeline.durable_ai import ACCOUNTING_KEY, KEY, DurableAIClient
 from radar.pipeline.extraction import extract_rows
+from radar.pipeline.benchmark import load_benchmark, release_quality, run_scope
 from radar.pipeline.logic import (
     REPLAYABLE_PIPELINE_VERSIONS,
     VERSION,
+    background_therapy,
+    canonical_candidate,
     canonical_text,
     clinical_observations,
+    fda_approval_observations,
     manual_event,
+    molecule_index,
 )
 from radar.pipeline.manifest import archive_verifier, import_manifest, load_manifest
 from radar.pipeline.persistence import build_release
@@ -50,6 +56,33 @@ from radar.services.runs import RunOutput, RunService
 from radar.services.snapshots import SnapshotService
 
 ROOT = Path(__file__).resolve().parents[3]
+ROLE_REVIEW = "Intervention role requires review"
+# Releases whose drafts already applied the negative-signal rule; a replay must draft the same action.
+NEGATIVE_SIGNAL_RULE_VERSIONS = frozenset({"radar-release-3.3", VERSION})
+FDA_INDICATION_NOTE = (
+    "Одобрения FDA взяты из Drugs@FDA; показание по заявке подтверждается инструкцией или документом регулятора"
+)
+
+
+def background_therapies():
+    """Team list of replacement therapies; an absent file excludes nothing."""
+    try:
+        data = json.loads((ROOT / "data/dictionaries/background_therapies.json").read_text(encoding="utf-8"))
+        return [x for x in data["substances"] if isinstance(x, dict) and x.get("name")]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def benchmark_quality(context, result, notes):
+    """Optional self-check against the configured labeled set of the same disease."""
+    if not settings.pipeline_benchmark:
+        return None
+    try:
+        gold = load_benchmark(settings.pipeline_benchmark, context.parameters["disease_dictionary"]["name_en"])
+        return release_quality(result, gold, run_scope(context)) if gold else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        notes.append("Контрольный набор прочитать не удалось, показатели качества не рассчитаны")
+        return None
 
 
 def same_filters(run, previous):
@@ -82,6 +115,7 @@ class RadarPipelineExecutor:
         self.notes = []
         self.outputs = []
         self.started = time.monotonic()
+        self.background = background_therapies()
 
     async def progress(self, stage, **stats):
         await self.attempt.update_progress(
@@ -381,7 +415,9 @@ class RadarPipelineExecutor:
         studies = []
         events = []
         unstructured = []
+        approvals = []
         latest = {}
+        index = molecule_index(molecules)
         for row in rows:
             if keys.get(row.source_id) == "clinicaltrials":
                 k = (row.source_id, row.external_id)
@@ -403,7 +439,7 @@ class RadarPipelineExecutor:
                 and latest[(row.source_id, row.external_id)][1] == row.id
             ):
                 try:
-                    so, eo, notes = clinical_observations(row, dictionary, molecules)
+                    so, eo, notes = clinical_observations(row, dictionary, molecules, self.background, index)
                 except (KeyError, ValueError, TypeError, AttributeError):
                     self.notes.append(f"Unparseable registry record {row.external_id}")
                     continue
@@ -412,19 +448,23 @@ class RadarPipelineExecutor:
                 self.notes.extend(notes)
                 # Ambiguous intervention roles may be extracted by AI from observed records.
                 if (
-                    notes
+                    any(n.startswith(ROLE_REVIEW) for n in notes)
                     and not so
                     and (not entry or entry.get("public_for_ai") is True)
                 ):
                     unstructured.append(row)
             elif (
+                keys.get(row.source_id) == "fda"
+                and isinstance(row.raw_payload, dict)
+                and not entry.get("events")
+            ):
+                approvals.append(row)
+            if (
                 keys.get(row.source_id) in {"pubmed", "fda"}
                 and not entry.get("events")
                 and (not entry or entry.get("public_for_ai") is True)
             ):
                 unstructured.append(row)
-        from radar.normalization.identifiers import research_code
-
         owners = defaultdict(set)
         for study in studies:
             if not research_code(study.candidate):
@@ -439,16 +479,49 @@ class RadarPipelineExecutor:
             code = research_code(item.candidate)
             if code and code not in configured and len(owners[code]) == 1:
                 item.candidate = next(iter(owners[code]))
+        # Approvals attach only to dictionary molecules or candidates already seen in this disease's studies.
+        known = defaultdict(set)
+        for study in studies:
+            for value in [study.candidate, *study.aliases]:
+                known[research_code(value) or canonical_text(value)].add(study.candidate)
+        for row in approvals:
+            try:
+                found, notes = fda_approval_observations(row, molecules, known, self.background, index)
+            except (KeyError, ValueError, TypeError, AttributeError):
+                self.notes.append(f"Unparseable FDA application {row.external_id}")
+                continue
+            events.extend(found)
+            self.notes.extend(notes)
+            if found:
+                self.notes.append(FDA_INDICATION_NOTE)
         return studies, events, unstructured
+
+    def without_background(self, events, molecules):
+        """Extracted events for a listed replacement therapy are reported, not released."""
+        listed = {entry["name"] for entry in molecules}
+        index = molecule_index(molecules)
+        kept = []
+        for e in events:
+            if canonical_candidate(e.candidate, e.aliases, molecules, index) not in listed and background_therapy(
+                e.candidate, self.background
+            ):
+                self.notes.append(
+                    "Известное вещество заместительной терапии, кандидатом не выведено: "
+                    f"{e.candidate} ({e.study_external_id or e.scope or 'источник без идентификатора'})"
+                )
+                continue
+            kept.append(e)
+        return kept
 
     async def execute(self, context):
         if context.snapshot_id is not None:
             return await self.replay(context)
         await self.progress("collecting")
         dictionary = context.parameters["disease_dictionary"]
-        molecules = json.loads(
+        reference = json.loads(
             (ROOT / "data/dictionaries/molecules.json").read_text(encoding="utf-8")
-        )["molecules"]
+        )
+        molecules = reference["molecules"]
         pairs = await self.source_pairs()
         source_map = {key: v[1] for key, v in pairs.items() if v[2]}
         state = context.statistics.get(AGENT_KEY)
@@ -520,7 +593,7 @@ class RadarPipelineExecutor:
                 rows, pairs, annotations, dictionary, molecules
             )
             if state and state.get("discovery"):
-                events.extend(saved_events(state, rows))
+                events.extend(self.without_background(saved_events(state, rows), molecules))
             if not saved and not state:
                 names = sorted(
                     {x.candidate for x in [*studies, *events]}, key=canonical_text
@@ -677,7 +750,7 @@ class RadarPipelineExecutor:
                         rows, pairs, annotations, dictionary, molecules
                     )
                     if state.get("discovery"):
-                        events.extend(saved_events(state, rows))
+                        events.extend(self.without_background(saved_events(state, rows), molecules))
                 self.outputs = state["outputs"]
                 self.notes = list(dict.fromkeys([*self.notes, *state["notes"]]))
                 ai_state = "responses_saved" if self.outputs else "no_responses"
@@ -713,7 +786,7 @@ class RadarPipelineExecutor:
                 studies, events, _ = self.normalize(
                     rows, pairs, annotations, dictionary, molecules
                 )
-                events.extend(ai_events)
+                events.extend(self.without_background(ai_events, molecules))
             elif unstructured:
                 self.notes.append(
                     "Unstructured records were not semantically extracted (offline mode, no AI token or time budget)"
@@ -748,9 +821,11 @@ class RadarPipelineExecutor:
                 self.notes,
                 annotations=annotations,
                 molecules=molecules,
+                reference_meta=reference.get("metadata"),
             )
             if not result["events"]:
                 self.notes.append("Release has no events matching selected filters")
+            quality = benchmark_quality(context, result, self.notes)
             # Distinguish algorithm and input dictionary versions, do not imply exhaustive search.
             structured_source_ids = {pair[1] for key, pair in pairs.items() if key in {"fda", "dailymed"}}
             structured_rows = [r for r in rows if r.source_id in structured_source_ids and r.id not in annotations]
@@ -863,6 +938,8 @@ class RadarPipelineExecutor:
                     for item in self.outputs
                 ),
             }
+            if quality is not None:
+                stats["quality"] = quality
             incomplete = bool(
                 collected.errors
                 or saved
@@ -1033,7 +1110,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
 
         action = (analysis or {}).get("proposed_action") or "monitor"
         # Conditional prioritization from an explicit negative event, not absence of evidence.
-        if result.get("pipeline_version") == VERSION and negative and action == "monitor":
+        if result.get("pipeline_version") in NEGATIVE_SIGNAL_RULE_VERSIONS and negative and action == "monitor":
             action = "deprioritize"
         # Citation matching is insufficient for an actionable investment conclusion.
         if action in {"develop", "license", "manufacture"} and (

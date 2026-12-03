@@ -119,7 +119,18 @@ class BudgetManager:
                 q.popleft()
             if len(q) >= self.s.ai_tavily_daily_limit:
                 raise AIError("SEARCH_DAILY_LIMIT", 422)
-            q.append([now, 0])
+            credit = [now, 0]
+            q.append(credit)
+            return credit
+
+    async def release_search(self, credit):
+        """Return a search credit when the search certainly did not run."""
+        async with self.lock:
+            q = self.events["tavily-credit"]
+            for index, entry in enumerate(q):
+                if entry is credit:
+                    del q[index]
+                    break
 
     async def reconcile(self, reservation, actual):
         async with self.lock:

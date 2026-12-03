@@ -34,7 +34,7 @@ test('published evidence, target cohort, forecasts, XLSX and Exact Replay', asyn
   await page.goto('/search')
   await page.getByLabel('Поиск заболевания').fill('Synthetic browser')
   await page.getByRole('combobox', {name: /^Заболевание/}).selectOption({ label: 'Synthetic browser condition' })
-  await page.getByLabel('Начало периода').fill('2024-01-01')
+  await page.getByLabel('Начало периода').fill('01.01.2024')
   await expect(page.getByRole('button', {name: 'Запустить мониторинг'})).toBeEnabled()
   await verifyLayout(page)
   await page.getByRole('button', {name: 'Запустить мониторинг'}).click()

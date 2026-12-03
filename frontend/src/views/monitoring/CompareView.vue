@@ -3,10 +3,11 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api, demoMode, downloadComparison } from '../../api/client'
 import {
-  countries, displayDate, displayLabel, eventKinds, formatError, listAll, runPath, runStatuses, signals,
+  countryLabel, displayDate, displayLabel, eventKinds, formatError, listAll, listSources, runPath, runStatuses, signals,
   snapshotKinds, sourceStatuses, type CandidateSummary, type DiseaseOption, type RadarEvent,
-  type RunSummary, type Snapshot, type SnapshotComparison, type SourceOption,
+  type RunSummary, type Snapshot, type SnapshotComparison,
 } from '../../api/monitoring'
+import LimitationGroups from './LimitationGroups.vue'
 import EventTable from './EventTable.vue'
 import EvidenceList from './EvidenceList.vue'
 
@@ -48,7 +49,7 @@ onMounted(async () => {
     runs.value = [...completed, ...partial].sort((a, b) => b.as_of.localeCompare(a.as_of) || b.created_at.localeCompare(a.created_at))
     snapshots.value = Object.fromEntries(allSnapshots.map((item) => [item.id, item]))
     void listAll<DiseaseOption>('/diseases', {}, signal).then((value) => { diseaseNames.value = Object.fromEntries(value.map((item) => [item.id, item.name])) }).catch(() => {})
-    void listAll<SourceOption>('/sources', {}, signal).then((value) => { sourceNames.value = Object.fromEntries(value.map((item) => [item.id, item.name])) }).catch(() => {})
+    void listSources().then((value) => { if (!signal.aborted) sourceNames.value = Object.fromEntries(value.map((item) => [item.id, item.name])) }).catch(() => {})
   } catch (cause) {
     if (!signal.aborted) error.value = formatError(cause)
   } finally {
@@ -155,9 +156,9 @@ async function exportComparison(format: 'xlsx') {
 function eventLabel(event: RadarEvent) {
   return [
     displayDate(event.event_date, event.date_precision),
-    eventKinds[event.kind],
-    event.country ? displayLabel(countries, event.country) : '',
-    signals[event.signal],
+    displayLabel(eventKinds, event.kind),
+    event.country ? countryLabel(event.country) : '',
+    displayLabel(signals, event.signal),
     event.boundary_uncertain ? 'Граница периода не определена' : '',
   ].filter(Boolean).join(' · ')
 }
@@ -195,14 +196,14 @@ function eventLabel(event: RadarEvent) {
             <p><RouterLink :to="runPath(item.run.id, '/results')">{{ displayDate(item.run.as_of) }}</RouterLink> · {{ runStatuses[item.run.status] }}</p>
             <template v-if="snapshotFor(item.run)">
               <p>{{ displayLabel(snapshotKinds, snapshotFor(item.run)?.kind) }}</p>
-              <ul v-if="snapshotFor(item.run)?.limitations?.length"><li v-for="itemLimit in snapshotFor(item.run)?.limitations" :key="itemLimit">{{ itemLimit }}</li></ul>
+              <LimitationGroups v-if="snapshotFor(item.run)?.limitations?.length" :items="snapshotFor(item.run)?.limitations ?? []" />
             </template>
           </template>
         </article>
       </div>
       <h3>Ограничения сравнения</h3>
       <p v-if="!result.limitations.length" class="muted">Сервер не указал дополнительных ограничений.</p>
-      <ul v-else><li v-for="item in result.limitations" :key="item">{{ item }}</li></ul>
+      <LimitationGroups v-else :items="result.limitations" />
       <p class="notice">Отсутствие кандидата в новом выпуске само по себе не подтверждает прекращение разработки.</p>
     </section>
 
@@ -276,6 +277,6 @@ function eventLabel(event: RadarEvent) {
 
 <style scoped>
 .monitor-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
-.monitor-pair > * { border-left:2px solid var(--line,#dce1e8); padding-left:1rem; }
+.monitor-pair > * { border-left:2px solid var(--line); padding-left:1rem; }
 @media (max-width:650px) { .monitor-pair { grid-template-columns:minmax(0,1fr); } }
 </style>

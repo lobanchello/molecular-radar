@@ -1,7 +1,7 @@
 [project]
 name = "radar"
 version = "0.1.0"
-description = "Add your description here"
+description = "Molecular Radar backend: collection pipeline, API and market model"
 readme = "README.md"
 authors = [
     { name = "lobanchello", email = "lobanchukcha@gmail.com" }

@@ -140,6 +140,7 @@ services:
     environment:
       <<: *backend-env
       PIPELINE_MANIFEST: "${RADAR_PIPELINE_MANIFEST:-}"
+      PIPELINE_BENCHMARK: "${RADAR_PIPELINE_BENCHMARK:-}"
       PIPELINE_NCBI_EMAIL: "${RADAR_NCBI_EMAIL:-}"
     secrets: [postgres_password, jwt_secret_key, redis_password, ai_service_token]
     volumes:

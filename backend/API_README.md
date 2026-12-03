@@ -4,22 +4,7 @@
 
 ## Установка
 
-Из корня репозитория (PowerShell):
-
-```powershell
-git checkout main
-git pull origin main
-git checkout -b backend-api
-```
-
-Распаковать содержимое ZIP непосредственно в `backend` (с объединением директорий). В архиве три существующих файла, которые требуется заменить: `src/radar/dependencies.py`, `src/radar/main.py`, `src/radar/api/health.py`. Другие файлы новые. `service-filters.patch` содержит только изменения методов `CandidateService.list` и `EventService.list`; он не заменяет весь файл и должен быть применён **из корня репозитория** после распаковки:
-
-```powershell
-git apply --check backend/service-filters.patch
-git apply backend/service-filters.patch
-```
-
-Если проверка патча не проходит, не применять его с принудительной перезаписью. Сверить сигнатуры и перенести изменения вручную: патч рассчитан на текущую версию `main` в момент чтения сервиса из GitHub.
+Файлы API уже входят в репозиторий: отдельного архива и патча сервисов больше нет, распаковывать и применять ничего не нужно. Проверка из корня репозитория (PowerShell):
 
 ```powershell
 cd backend

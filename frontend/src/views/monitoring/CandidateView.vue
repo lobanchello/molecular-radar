@@ -4,8 +4,11 @@ import AnalysisImportPanel from '../analysis/AnalysisImportPanel.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, type Page } from '../../api/client'
+import RestrictionBadge from '../../components/RestrictionBadge.vue'
+import ValuePreview from '../analysis/ValuePreview.vue'
 import {
-  displayDate, displayTimestamp, formatError, listAll, productTypes, recordPath, runPath, safeUrl,
+  codeLabel, countryLabel, displayDate, displayLabel, displayTimestamp, formatError, listAll, patentLegalStatuses,
+  phaseLabel, productTypes, recordPath, runPath, safeUrl,
   type CandidateDetail, type Cohort, type EvidenceDetail, type Patent, type RadarEvent,
   type RunDetail, type Study, type StudyResult,
 } from '../../api/monitoring'
@@ -53,6 +56,19 @@ const aliasGroups = computed(() => {
     names: [...new Set(aliases.filter((item) => item.kind !== 'code').map((item) => item.alias))],
     codes: [...new Set(aliases.filter((item) => item.kind === 'code').map((item) => item.alias))],
   }
+})
+const reference = computed(() => {
+  const item = candidate.value
+  if (!item) return undefined
+  const filled = (values?: string[] | null) => values?.map((value) => value.trim()).filter(Boolean) ?? []
+  const technology = item.technology && Object.keys(item.technology).length ? item.technology : undefined
+  const fields = {
+    productType: item.product_type && item.product_type !== 'unknown' ? displayLabel(productTypes, item.product_type) : '',
+    targets: filled(item.targets).join(', '),
+    mechanism: item.mechanism_of_action?.trim() ?? '',
+    developers: filled(item.developers).join(', '),
+  }
+  return { ...fields, technology, filled: !!technology || Object.values(fields).some(Boolean) }
 })
 
 watch([runId, candidateId, retry], async ([runKey, key], _prior, clean) => {
@@ -207,13 +223,23 @@ async function createDossier() {
     <div v-if="tab === 'overview'">
       <h2>Общая информация</h2>
       <dl class="monitor-facts">
-        <div><dt>Тип агента</dt><dd>{{ productTypes[candidate.product_type] }}</dd></div>
-        <div><dt>Названия</dt><dd>{{ aliasGroups.names.join(', ') || '—' }}</dd></div>
-        <div><dt>Коды разработчика</dt><dd>{{ aliasGroups.codes.join(', ') || '—' }}</dd></div>
-        <div><dt>Механизм действия</dt><dd>{{ candidate.mechanism_of_action || '—' }}</dd></div>
-        <div><dt>Мишени</dt><dd>{{ candidate.targets?.join(', ') || '—' }}</dd></div>
-        <div><dt>Разработчики</dt><dd>{{ candidate.developers?.join(', ') || '—' }}</dd></div>
+        <div><dt>Названия</dt><dd>{{ aliasGroups.names.join(', ') || 'нет данных' }}</dd></div>
+        <div><dt>Коды разработчика</dt><dd>{{ aliasGroups.codes.join(', ') || 'нет данных' }}</dd></div>
+        <div><dt>Фазы исследований</dt><dd>{{ candidate.phases.map((phase) => phaseLabel(phase)).join(', ') || 'нет данных' }}</dd></div>
+        <div><dt>Событий в выпуске</dt><dd>{{ candidate.event_count }}</dd></div>
       </dl>
+      <section class="monitor-reference" aria-labelledby="reference-title">
+        <h3 id="reference-title">Справочные сведения</h3>
+        <p class="muted">По справочнику команды, требует проверки.</p>
+        <dl v-if="reference?.filled" class="monitor-facts">
+          <div><dt>Тип продукта</dt><dd :class="{ muted: !reference.productType }">{{ reference.productType || 'нет данных' }}</dd></div>
+          <div><dt>Мишени</dt><dd :class="{ muted: !reference.targets }">{{ reference.targets || 'нет данных' }}</dd></div>
+          <div><dt>Механизм действия</dt><dd :class="{ muted: !reference.mechanism }">{{ reference.mechanism || 'нет данных' }}</dd></div>
+          <div><dt>Разработчики</dt><dd :class="{ muted: !reference.developers }">{{ reference.developers || 'нет данных' }}</dd></div>
+          <div class="monitor-reference-wide"><dt>Технология</dt><dd><ValuePreview v-if="reference.technology" :value="reference.technology" /><span v-else class="muted">нет данных</span></dd></div>
+        </dl>
+        <p v-else class="muted">Для этой молекулы справочные сведения не заполнены.</p>
+      </section>
       <h3>Формы препарата</h3>
       <p v-if="!candidate.products?.length" class="muted">В выпуске нет сведений о формах препарата.</p>
       <div v-else class="table-wrap">
@@ -235,7 +261,7 @@ async function createDossier() {
       <ul v-else>
         <li v-for="(item, index) in candidate.classification_codes" :key="index">
           <strong>{{ item.system }} {{ item.code }}</strong>
-          <template v-if="item.jurisdiction"> · {{ item.jurisdiction }}</template>
+          <template v-if="item.jurisdiction"> · {{ countryLabel(item.jurisdiction) }}</template>
           <template v-if="item.product_key"> · {{ candidate.products?.find((product) => product.key === item.product_key)?.name || item.product_key }}</template>
           · {{ item.verified ? 'Подтверждено' : 'Не подтверждено' }}
           <button v-if="item.source_record_id" type="button" @click="inspect(item.source_record_id)">Источник</button>
@@ -255,7 +281,7 @@ async function createDossier() {
         <h2>Клинические исследования</h2>
         <label>Исследование
           <select v-model="studyId">
-            <option v-for="entry in studies.items" :key="entry.id" :value="entry.id">{{ entry.identifiers.map((item) => item.external_id).join(', ') || entry.protocol_number || entry.id }} · {{ entry.phase || 'Фаза неизвестна' }}</option>
+            <option v-for="entry in studies.items" :key="entry.id" :value="entry.id">{{ entry.identifiers.map((item) => item.external_id).join(', ') || entry.protocol_number || entry.id }} · {{ entry.phase ? 'Фаза ' + phaseLabel(entry.phase) : 'Фаза неизвестна' }}</option>
           </select>
         </label>
         <p v-if="studyError" class="notice" role="alert">{{ studyError }}</p>
@@ -267,8 +293,8 @@ async function createDossier() {
         <table>
           <thead><tr><th>Номер</th><th>Семейство</th><th>Территория</th><th>Правообладатель</th><th>Статус</th><th>Истечение</th><th>Источник</th></tr></thead>
           <tbody><tr v-for="patent in patents.items" :key="patent.id">
-            <td>{{ patent.number }}</td><td>{{ patent.family || '—' }}</td><td>{{ patent.territory }}</td><td>{{ patent.holder || '—' }}</td>
-            <td>{{ patent.status || '—' }}</td><td>{{ displayDate(patent.expires_on) }}</td>
+            <td>{{ patent.number }}</td><td>{{ patent.family || '—' }}</td><td>{{ countryLabel(patent.territory) }}</td><td>{{ patent.holder || '—' }}</td>
+            <td>{{ codeLabel(patentLegalStatuses, patent.status) }}</td><td>{{ displayDate(patent.expires_on) }}</td>
             <td><button v-if="patent.source_record_id" type="button" @click="inspect(patent.source_record_id)">Открыть</button><span v-else>—</span></td>
           </tr></tbody>
         </table>
@@ -288,7 +314,8 @@ async function createDossier() {
     <template v-if="evidence">
       <h3>{{ evidence.title || evidence.external_id }}</h3>
       <p>Опубликовано {{ displayTimestamp(evidence.published_at) }} · Загружено {{ displayTimestamp(evidence.fetched_at) }}</p>
-      <a v-if="safeUrl(evidence.url)" :href="safeUrl(evidence.url)" target="_blank" rel="noopener noreferrer">Открыть оригинал</a>
+      <a v-if="safeUrl(evidence.url)" :href="safeUrl(evidence.url)" target="_blank" rel="noopener noreferrer">Открыть оригинал ↗</a>
+      <RestrictionBadge :value="evidence" compact />
       <pre class="monitor-content">{{ evidence.content }}</pre>
     </template>
   </section>
@@ -296,7 +323,12 @@ async function createDossier() {
 
 <style scoped>
 .monitor-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 12rem), 1fr)); gap:1rem; }
-.monitor-facts dt { color:var(--muted,#657187); }
+.monitor-facts dt { color:var(--muted); }
 .monitor-facts dd { margin:.25rem 0 0; }
+.monitor-reference { margin:1.1rem 0; padding:.9rem 1rem; border:1px solid var(--line); border-radius:8px; background:var(--background); }
+.monitor-reference h3 { margin:0 0 .2rem; }
+.monitor-reference > p { margin:0 0 .75rem; font-size:.86rem; }
+.monitor-reference > p:last-child { margin-bottom:0; }
+.monitor-reference-wide { grid-column:1 / -1; }
 .monitor-content { max-height:25rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 </style>

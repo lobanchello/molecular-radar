@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -729,8 +730,8 @@ const charts = computed(() => {
                 </select>
               </label>
               <label>Допущение или основание проверки<input v-model="evidence[param.key].assumption"></label>
-              <label>Дата оценки<input v-model="evidence[param.key].date" type="date"></label>
-              <label>Дата источника, если известна<input v-model="evidence[param.key].source_date" type="date"></label>
+              <label>Дата оценки<RussianDateInput v-model="evidence[param.key].date" /></label>
+              <label>Дата источника, если известна<RussianDateInput v-model="evidence[param.key].source_date" /></label>
               <label>География
                 <select v-model="evidence[param.key].geography">
                   <option value="">Не указана</option>
@@ -770,12 +771,12 @@ const charts = computed(() => {
 <style scoped>
 .market-section {margin-bottom:1rem;}
 .market-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(11rem,100%),1fr));gap:.7rem;margin:1rem 0;}
-.market-metrics div {background:#f3f8f8;border-radius:8px;padding:.8rem;display:grid;gap:.4rem;}
+.market-metrics div {background:var(--soft-accent);border-radius:8px;padding:.8rem;display:grid;gap:.4rem;}
 .market-metrics strong {font-size:1.18rem;}
 .chart-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(22rem,100%),1fr));gap:1.25rem;margin:1.25rem 0;}
 .month-inputs {display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:.65rem;margin-bottom:1rem;}
 .month-inputs label {display:grid;gap:.3rem;}
-.parameter {border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.6rem .75rem;margin-bottom:.5rem;}
+.parameter {border:1px solid var(--line);border-radius:8px;padding:.6rem .75rem;margin-bottom:.5rem;}
 .parameter summary {cursor:pointer;}
 .parameter .fields {margin-top:.75rem;}
 .revision-fields,.market-actions,.scenario-ranges {margin-top:1rem;}
@@ -785,5 +786,5 @@ const charts = computed(() => {
 .range-table {min-width:42rem;}
 .range-table input {width:6.5rem;max-width:100%;}
 .fields:has(small) {align-items:start;}
-[aria-pressed="true"] {font-weight:700;border-color:#136a6c;}
+[aria-pressed="true"] {font-weight:700;border-color:var(--accent);}
 </style>

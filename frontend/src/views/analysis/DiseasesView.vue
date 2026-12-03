@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { demoMode, isAdmin } from '../../api/client'
 import { computed, ref, onMounted } from 'vue'
 import { ApiError, api, type Page } from '../../api/client'
@@ -167,7 +168,7 @@ onMounted(() => {
           <label>Русское название<input v-model="form.name" required><FieldIssue :issues="issues" path="name" /></label>
           <label>Английское название<input v-model="form.name_en" required><FieldIssue :issues="issues" path="name_en" /></label>
           <label>Подтип<input v-model="form.subtype"><FieldIssue :issues="issues" path="subtype" /></label>
-          <label>Экспертная проверка (UTC)<input v-model="form.checked_at" type="datetime-local"><FieldIssue :issues="issues" path="checked_at" /></label>
+          <label>Экспертная проверка (UTC)<RussianDateInput v-model="form.checked_at" with-time /><FieldIssue :issues="issues" path="checked_at" /></label>
         </div>
         <div class="term-group">
           <div class="toolbar"><h3>Синонимы и сокращения</h3>
@@ -245,8 +246,8 @@ onMounted(() => {
 form[role="search"] {align-items:end;}
 .dictionary-head {justify-content:space-between;}
 .dictionary-head h2,.term-group h3 {margin:0;}
-.term-group {border-top:1px solid var(--line,#dce6e8);padding:1rem 0;}
-fieldset {margin:0 0 .85rem;min-width:0;border:1px solid var(--line,#dce6e8);border-radius:8px;padding:.75rem;}
+.term-group {border-top:1px solid var(--line);padding:1rem 0;}
+fieldset {margin:0 0 .85rem;min-width:0;border:1px solid var(--line);border-radius:8px;padding:.75rem;}
 legend {padding:0 .35rem;}
 .tick {display:flex;gap:.35rem;align-items:center;}
 .tick input {width:auto;}

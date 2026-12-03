@@ -1,7 +1,7 @@
 [project]
 name = "radar-ai"
 version = "0.1.0"
-description = "Add your description here"
+description = "Internal AI service of Molecular Radar: evidence-grounded structured extraction and analysis with request and token budgets"
 readme = "README.md"
 authors = [
     { name = "lobanchello", email = "lobanchukcha@gmail.com" }

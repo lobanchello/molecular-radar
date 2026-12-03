@@ -41,8 +41,13 @@ def wait(client,rid,timeout):
     raise SystemExit(f"Polling deadline reached, run remains {rid}")
 
 
-def export(client,rid):
-    return api(client,"POST","exports",json={"resource_type":"run","resource_id":rid,"format":"json"})
+def export(username,rid):
+    # The HTTP API serves XLSX only; the JSON export is read with the API's own DATABASE_URL.
+    import asyncio
+
+    from scripts.demo_release import saved_export
+
+    return json.loads(asyncio.run(saved_export(rid,username)))
 
 
 def main():
@@ -73,14 +78,14 @@ def main():
                 body={**payload,"period_end":day,"as_of":day}
                 accepted=api(c,"POST","runs",json=body)
                 run=wait(c,accepted["id"],args.timeout)
-                e=export(c,run["id"])
+                e=export(args.username,run["id"])
                 (args.output/f"release-{day}.json").write_text(json.dumps(e,ensure_ascii=False,indent=2),encoding="utf-8")
                 results.append(run)
                 print(f"Snapshot {run['snapshot_id']}, events: {len(e['data']['result']['events'])}")
             original=results[-1]
             replay_body={**payload,"period_end":args.second,"as_of":args.second,"snapshot_id":original["snapshot_id"]}
             replay=wait(c,api(c,"POST","runs",json=replay_body)["id"],args.timeout)
-            assert export(c,original["id"])["data"]["result"] == export(c,replay["id"])["data"]["result"], "Replay result mismatch"
+            assert export(args.username,original["id"])["data"]["result"] == export(args.username,replay["id"])["data"]["result"], "Replay result mismatch"
             print("Exact replay OK; replay used zero new model calls")
             if len(results)==2:
                 diff=api(c,"GET","snapshots/compare",params={"from_run_id":results[0]["id"],"to_run_id":results[1]["id"]})

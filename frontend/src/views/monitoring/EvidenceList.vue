@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RestrictionBadge from '../../components/RestrictionBadge.vue'
 import { safeUrl, type Evidence } from '../../api/monitoring'
 
 defineProps<{ entries: Evidence[]; inspectable?: boolean }>()
@@ -12,6 +13,7 @@ defineEmits<{ inspect: [id: string] }>()
       <button v-if="inspectable" type="button" @click="$emit('inspect', entry.id)">{{ entry.title || entry.external_id }}</button>
       <a v-else-if="safeUrl(entry.url)" :href="safeUrl(entry.url)" target="_blank" rel="noopener noreferrer">{{ entry.title || entry.external_id }}</a>
       <span v-else>{{ entry.title || entry.external_id }}</span>
+      <RestrictionBadge :value="entry" compact />
     </li>
   </ul>
 </template>

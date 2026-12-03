@@ -7,6 +7,7 @@ from uuid import UUID
 
 from radar.core.exceptions.exports import UnsupportedExportError
 from radar.core.security.principal import CurrentUser
+from radar.normalization.ru_restrictions import annotate
 from radar.schemas.exports import ComparisonExportRequest, ExportRequest
 from radar.schemas.runs import RunDetail
 
@@ -196,7 +197,8 @@ class ExportService:
     @operation
     async def export(self, payload: ExportRequest, *, current_user: CurrentUser):
         await AccessService(self.session).require_export(payload, current_user)
-        data = await self._collect_export_data(payload, current_user=current_user)
+        # The collected payload is already a copy of the frozen result; notices are refreshed on it.
+        data = annotate(await self._collect_export_data(payload, current_user=current_user))
         meta = self._build_metadata(payload)
         return self._make_file(
             f"{payload.resource_type}-{payload.resource_id}", payload.format, meta, data
@@ -464,7 +466,13 @@ class ExportService:
         ws.column_dimensions["B"].width = 24
 
     def _run_sheets(self, wb, data):
-        from .export_report import EVENT_KINDS, PRODUCT_TYPES, STATUS
+        from .export_report import (
+            EVENT_KINDS,
+            PRODUCT_TYPES,
+            RU_RESTRICTION,
+            STATUS,
+            ru_notice,
+        )
 
         def sheet(name, headers, rows, widths, **options):
             return report_sheet(wb, name, headers, rows, widths, **options)
@@ -511,7 +519,7 @@ class ExportService:
         )
         sheet(
             "События",
-            ["Молекула", "Дата", "Страна", "Тип", "Описание", "Источник"],
+            ["Молекула", "Дата", "Страна", "Тип", "Описание", "Источник", RU_RESTRICTION],
             [
                 (
                     names.get(str(e.get("candidate_id")), "Неизвестно"),
@@ -519,11 +527,13 @@ class ExportService:
                     e.get("country"),
                     EVENT_KINDS.get(e.get("kind"), "Событие"),
                     e.get("summary"),
-                    next((x["url"] for x in e.get("evidence", []) if x.get("url")), None),
+                    url,
+                    ru_notice(url),
                 )
                 for e in result.get("events", [])
+                for url in [next((x["url"] for x in e.get("evidence", []) if x.get("url")), None)]
             ],
-            [32, 16, 12, 27, 85, 75], url_column=6,
+            [32, 16, 12, 27, 85, 75, 34], url_column=6,
         )
         sheet(
             "Рекомендации",
@@ -570,12 +580,13 @@ class ExportService:
         report_sheet(
             wb,
             "Источники",
-            ["Документ", "Издатель", "URL"],
+            ["Документ", "Издатель", "URL", RU_RESTRICTION],
             [
                 (
                     item.get("title") or item.get("external_id"),
                     item.get("publisher"),
                     url,
+                    ru_notice(url),
                 )
                 for url, item in {
                     e["url"]: e
@@ -584,6 +595,6 @@ class ExportService:
                     if e.get("url")
                 }.items()
             ],
-            [46, 30, 80],
+            [46, 30, 80, 34],
             url_column=3,
         )

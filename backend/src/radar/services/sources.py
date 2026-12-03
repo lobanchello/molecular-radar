@@ -30,7 +30,7 @@ class SourceService:
             **{
                 k: getattr(row, k)
                 for k in SourceRead.model_fields
-                if k != "adapter_key"
+                if k not in {"adapter_key", "ru_restriction"}
             },
             adapter_key=self.adapter_keys.get(row.name, row.name),
         )

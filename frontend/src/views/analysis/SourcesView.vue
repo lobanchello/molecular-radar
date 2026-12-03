@@ -4,11 +4,11 @@ import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
+import RestrictionBadge from '../../components/RestrictionBadge.vue'
+import { restrictionOf } from '../../api/extensions'
+import { accessMethods as access, countryLabel, displayLabel, sourceKinds as kinds } from '../../api/labels'
 import { fieldIssues, message, parseJson, safeLink, usePage, type Schema, type Source } from './data'
 
-const kinds = { registry: 'Реестр', regulator: 'Регулятор', publication: 'Публикации',
-  patent: 'Патенты', market: 'Данные рынка', company: 'Компания', other: 'Другое' }
-const access = { api: 'API', import: 'Импорт', web: 'Веб', document: 'Документ' }
 const country = ref('')
 const kind = ref('')
 const availability = ref('')
@@ -84,18 +84,22 @@ onMounted(() => void page.load())
           <thead><tr><th>Источник</th><th>Страна</th><th>Тип</th><th>Способ доступа</th><th>Статус</th><th>Ссылка</th></tr></thead>
           <tbody><tr v-for="item in items" :key="item.id">
             <td><button type="button" :disabled="detailLoading" @click="open(item.id)">{{ item.name }}</button></td>
-            <td>{{ item.country || 'Глобальный' }}</td>
-            <td>{{ kinds[item.kind] }}</td><td>{{ access[item.access_method] }}</td>
+            <td>{{ countryLabel(item.country, 'Глобальный') }}</td>
+            <td>{{ displayLabel(kinds, item.kind) }}</td><td>{{ displayLabel(access, item.access_method) }}</td>
             <td><span class="badge" :data-status="item.enabled ? 'completed' : 'pending'">{{ item.enabled ? 'Доступен' : 'Отключён' }}</span></td>
-            <td><a v-if="safeLink(item.base_url)" :href="safeLink(item.base_url)" target="_blank" rel="noopener noreferrer">Открыть ↗</a><span v-else>—</span></td>
+            <td><a v-if="safeLink(item.base_url)" :href="safeLink(item.base_url)" target="_blank" rel="noopener noreferrer" :aria-label="'Открыть сайт источника ' + item.name">Открыть ↗</a><span v-else>—</span><RestrictionBadge :value="item" compact /></td>
           </tr></tbody>
         </table>
       </div>
+      <p v-if="!pending && !error && items.some(item => restrictionOf(item))" class="muted restriction-legend">Пометка у источника означает, что ресурс или сервис может быть недоступен из РФ. Ссылки сохранены, основание и дата проверки раскрываются по нажатию на пометку.</p>
       <PageNav :offset="offset" :limit="limit" :total="total" :pending="pending" @turn="page.turn" />
       <p v-if="detailLoading" class="notice" role="status">Загружаем источник…</p>
       <p v-if="detailError" class="notice error" role="alert">{{ detailError }}</p>
       <div v-if="details" class="source-details">
         <div class="toolbar"><h2>{{ details.name }}</h2><button type="button" @click="details = undefined">Закрыть</button></div>
+        <RestrictionBadge :value="details" />
+        <p>Страна: {{ countryLabel(details.country, 'Глобальный') }} · {{ displayLabel(kinds, details.kind) }} · {{ displayLabel(access, details.access_method) }}</p>
+        <p v-if="safeLink(details.base_url)">Адрес: <a :href="safeLink(details.base_url)" target="_blank" rel="noopener noreferrer">{{ details.base_url }}</a></p>
         <p>Ключ адаптера: <code>{{ details.adapter_key }}</code></p>
         <p>Идентификатор: <code>{{ details.id }}</code></p>
         <button type="button" v-if="details.enabled && (demoMode || isAdmin)" @click="sourceId = details.id; importer = true">Выбрать для импорта</button>
@@ -120,7 +124,9 @@ onMounted(() => void page.load())
 
 <style scoped>
 .source-list {margin-bottom:1rem;}
-.source-details {margin-top:1rem;padding:1rem;background:#f3f8f8;border-radius:9px;overflow-wrap:anywhere;}
+.source-list td > .badge {white-space:nowrap;}
+.restriction-legend {margin:.75rem 0 0;font-size:.86rem;}
+.source-details {margin-top:1rem;padding:1rem;background:var(--soft-accent);border-radius:9px;overflow-wrap:anywhere;}
 .source-details h2 {margin:0;}
 .import-form {display:grid;gap:.85rem;}
 .import-form textarea {font-family:monospace;}

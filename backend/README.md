@@ -24,3 +24,7 @@ uv run alembic upgrade head
 head --sql`. После изменения моделей новую ревизию можно создать командой
 `uv run alembic revision --autogenerate -m "describe schema change"` на
 базе с актуальной схемой. Проверьте сгенерированные операции перед применением.
+
+## Демонстрация без ключей провайдеров
+
+Выпуск по ВДКН на сохранённых ответах источников запускается по инструкции `deploy/DEMO.md`: манифест `data/demo/manifest.vdkn.json`, сборка манифеста — `scripts/build_demo_manifest.py`, запуск выпуска из командной строки — `scripts/demo_release.py`.

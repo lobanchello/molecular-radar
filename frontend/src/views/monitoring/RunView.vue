@@ -5,8 +5,8 @@ import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { api, ApiError } from '../../api/client'
 import {
-  displayDate, displayTimestamp, formatError, listAll, ready, runPath, runStatuses, snapshotKinds,
-  type RunDetail, type Snapshot, type SourceOption, type SourceRun,
+  displayDate, displayLabel, displayTimestamp, formatError, listSources, ready, runPath, runStatuses, snapshotKinds,
+  type RunDetail, type Snapshot, type SourceRun,
 } from '../../api/monitoring'
 import SourceRuns from './SourceRuns.vue'
 
@@ -112,7 +112,15 @@ watch([runId, retry], ([id], _prior, clean) => {
   const controller = new AbortController()
   const signal = controller.signal
   let timer: ReturnType<typeof setTimeout> | undefined
-  clean(() => { controller.abort(); clearTimeout(timer) })
+  let deferred = false
+  // Polling stops while the tab is hidden and resumes with an immediate refresh.
+  const resume = () => {
+    if (document.hidden || !deferred || signal.aborted) return
+    deferred = false
+    void refresh()
+  }
+  document.addEventListener('visibilitychange', resume)
+  clean(() => { controller.abort(); clearTimeout(timer); document.removeEventListener('visibilitychange', resume) })
   run.value = undefined
   sources.value = []
   sourceNames.value = {}
@@ -121,7 +129,7 @@ watch([runId, retry], ([id], _prior, clean) => {
   sourceError.value = ''
   loading.value = true
 
-  void listAll<SourceOption>('/sources', {}, signal).then((entries) => {
+  void listSources().then((entries) => {
     if (!signal.aborted) sourceNames.value = Object.fromEntries(entries.map((entry) => [entry.id, entry.name]))
   }).catch(() => {})
 
@@ -153,7 +161,11 @@ watch([runId, retry], ([id], _prior, clean) => {
       sourceError.value = formatError(sourceResponse.reason)
     }
     loading.value = false
-    if (schedule) timer = setTimeout(refresh, 2500)
+    if (schedule) timer = setTimeout(poll, 2500)
+  }
+  function poll() {
+    if (document.hidden) deferred = true
+    else void refresh()
   }
   void refresh()
 }, { immediate: true })
@@ -175,7 +187,7 @@ watch([runId, retry], ([id], _prior, clean) => {
     <section class="panel">
       <div class="toolbar">
         <h2>Ход обработки</h2>
-        <span class="badge" :data-status="run.status" role="status">{{ run.stage === 'cancelled' ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'На паузе') : runStatuses[run.status] }}</span>
+        <span class="badge" :data-status="run.status" role="status">{{ run.stage === 'cancelled' ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'На паузе') : displayLabel(runStatuses, run.status) }}</span>
       </div>
       <div v-if="canControl" class="toolbar run-controls">
         <button v-if="updating && !paused && controlState !== 'stop_requested'" :disabled="controlBusy" @click="control('pause')">Пауза</button>
@@ -241,13 +253,13 @@ watch([runId, retry], ([id], _prior, clean) => {
 
 <style scoped>
 .monitor-details { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 11rem), 1fr)); gap:1rem; }
-.monitor-details dt { color:var(--muted,#657187); }
+.monitor-details dt { color:var(--muted); }
 .monitor-details dd { margin:.25rem 0 0; font-weight:650; }
 .limitations-list { max-height: 24rem; overflow: auto; overflow-wrap: anywhere; }
 .coverage-summary {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.75rem;margin:1rem 0;}
-.coverage-summary > div {border:1px solid var(--line,#dce6e8);padding:.8rem;border-radius:8px;display:grid;gap:.3rem;}
+.coverage-summary > div {border:1px solid var(--line);padding:.8rem;border-radius:8px;display:grid;gap:.3rem;}
 .coverage-summary strong {font-size:1.6rem;}
-.coverage-summary span {color:var(--muted,#657187);}
+.coverage-summary span {color:var(--muted);}
 .run-controls {margin:1rem 0;flex-wrap:wrap;}
 .agent-progress {display:grid;gap:.45rem;margin:1rem 0;}
 .agent-progress progress {width:100%;height:.65rem;}

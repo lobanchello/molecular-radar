@@ -1,14 +1,18 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { api, download, type Page } from '../../api/client'
+import { runQuality } from '../../api/extensions'
 import {
-  countries, datePrecision, displayDate, displayLabel, eventKinds, formatError, listAll, phases,
-  productTypes, runPath, runStatuses, signals, snapshotKinds,
+  actions, claimStatuses as evidenceStatus, countries, datePrecision, displayDate, displayLabel, eventKinds, formatError,
+  listSources, patentStatuses, phaseLabel, phases, productTypes, runPath, runStatuses, signals, snapshotKinds,
   type CandidateSummary, type Query, type RadarEvent, type RunDetail,
   type Snapshot, type SourceOption, type SourceRun,
 } from '../../api/monitoring'
 import EventTable from './EventTable.vue'
+import LimitationGroups from './LimitationGroups.vue'
+import QualityPanel from './QualityPanel.vue'
 import SourceRuns from './SourceRuns.vue'
 
 const route = useRoute()
@@ -21,9 +25,6 @@ const limit = 20
 const filters = ref<Query>({})
 const candidateFilters = reactive({ q: '', product_type: '', phase: [] as string[], study_status: '', has_results: '', age_min: '', age_max: '', verification_status: '', action: '', patent_status: '' })
 const eventFilters = reactive({ country: '', source_id: '', kind: '', phase: [] as string[], study_status: '', date_from: '', date_to: '', signal: '', date_precision: '' })
-const evidenceStatus = { unverified: 'Не проверено', verified: 'Подтверждено', not_found: 'Не найдено', conflicting: 'Противоречие', not_applicable: 'Неприменимо', assumption: 'Допущение' }
-const actions = { develop: 'Разрабатывать', license: 'Лицензировать', manufacture: 'Производить', monitor: 'Наблюдать', deprioritize: 'Снизить приоритет' }
-const patentStatuses = { found: 'Патенты найдены', needs_review: 'Требует проверки', restriction_found: 'Найдено ограничение' }
 const loading = ref(true)
 const error = ref('')
 const validation = ref('')
@@ -36,6 +37,7 @@ const sourceRuns = ref<SourceRun[]>([])
 const sources = ref<SourceOption[]>([])
 const candidateNames = ref<Record<string, string>>({})
 const sourceNames = computed(() => Object.fromEntries(sources.value.map((source) => [source.id, source.name])))
+const quality = computed(() => runQuality(run.value?.statistics))
 const total = computed(() => (tab.value === 'candidates' ? candidates.value : events.value)?.total ?? 0)
 
 watch(runId, async (id, _prior, clean) => {
@@ -56,7 +58,7 @@ watch(runId, async (id, _prior, clean) => {
     }).catch((cause: unknown) => { if (!signal.aborted) metadataError.value = formatError(cause) }),
     api<SourceRun[]>(runPath(id, '/sources'), { signal }).then((value) => { sourceRuns.value = value })
       .catch((cause: unknown) => { if (!signal.aborted) metadataError.value = formatError(cause) }),
-    listAll<SourceOption>('/sources', {}, signal).then((value) => { sources.value = value }).catch(() => {}),
+    listSources().then((value) => { if (!signal.aborted) sources.value = value }).catch(() => {}),
   ])
 }, { immediate: true })
 
@@ -156,12 +158,13 @@ async function exportRun(format: 'xlsx') {
     <p v-if="run.status === 'partial'" class="muted">Завершение этапов не означает полноту доказательств.</p>
     <RouterLink class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
   </section>
+  <QualityPanel v-if="quality" :quality="quality" />
   <p v-if="exportFeedback" class="notice" role="alert">{{ exportFeedback }}</p>
   <p v-if="metadataError" class="notice" role="alert">Сведения о выпуске: {{ metadataError }}</p>
   <p v-if="run?.status === 'partial'" class="notice">{{ runStatuses.partial }}. Покрытие источников ограничено.</p>
   <details v-if="snapshot?.limitations?.length || sourceRuns.length" class="panel">
-    <summary>Покрытие и ограничения среза</summary>
-    <ul v-if="snapshot?.limitations?.length"><li v-for="item in snapshot.limitations" :key="item">{{ item }}</li></ul>
+    <summary>Покрытие и ограничения среза<template v-if="snapshot?.limitations?.length"> <span class="badge">{{ snapshot.limitations.length }}</span></template></summary>
+    <LimitationGroups v-if="snapshot?.limitations?.length" :items="snapshot.limitations" />
     <SourceRuns :sources="sourceRuns" :names="sourceNames" />
   </details>
 
@@ -189,8 +192,8 @@ async function exportRun(format: 'xlsx') {
         <label>Тип события<select v-model="eventFilters.kind"><option value="">Все</option><option v-for="(item, key) in eventKinds" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Фазы исследования<select v-model="eventFilters.phase" multiple size="3"><option v-for="(item, key) in phases" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Статус исследования<input v-model="eventFilters.study_status" type="text" placeholder="Код статуса"></label>
-        <label>Дата от<input v-model="eventFilters.date_from" type="date"></label>
-        <label>Дата до<input v-model="eventFilters.date_to" type="date"></label>
+        <label>Дата от<RussianDateInput v-model="eventFilters.date_from" /></label>
+        <label>Дата до<RussianDateInput v-model="eventFilters.date_to" /></label>
         <label>Сигнал<select v-model="eventFilters.signal"><option value="">Все</option><option v-for="(item, key) in signals" :key="key" :value="key">{{ item }}</option></select></label>
         <label>Точность даты<select v-model="eventFilters.date_precision"><option value="">Любая</option><option v-for="(item, key) in datePrecision" :key="key" :value="key">{{ item }}</option></select></label>
       </div>
@@ -203,7 +206,7 @@ async function exportRun(format: 'xlsx') {
 
     <p v-if="loading" class="notice" aria-live="polite">Загружаем записи…</p>
     <p v-else-if="error" class="notice" role="alert">{{ error }} <button type="button" @click="apply">Повторить</button></p>
-    <p v-else-if="!total" class="muted">По выбранным условиям записей нет.</p>
+    <p v-else-if="!total" class="muted">{{ Object.values(filters).some((value) => Array.isArray(value) ? value.length : value !== '' && value != null) ? 'По выбранным условиям записей нет.' : tab === 'events' ? 'Событий нет.' : 'Кандидатов в выпуске нет.' }}</p>
     <div v-else-if="tab === 'candidates' && candidates" class="table-wrap">
       <table>
         <thead><tr><th>Молекула</th><th>Названия и коды</th><th>Тип агента</th><th>Фазы</th><th>События</th><th>Последнее событие</th></tr></thead>
@@ -212,7 +215,7 @@ async function exportRun(format: 'xlsx') {
             <td><RouterLink :to="runPath(runId, '/candidates/' + candidate.id)">{{ candidate.name }}</RouterLink></td>
             <td>{{ [...new Set(candidate.aliases.map((alias) => alias.alias))].join(', ') || '—' }}</td>
             <td>{{ displayLabel(productTypes, candidate.product_type) }}</td>
-            <td>{{ candidate.phases.join(', ') || '—' }}</td>
+            <td>{{ candidate.phases.map((phase) => phaseLabel(phase)).join(', ') || '—' }}</td>
             <td>{{ candidate.event_count }}</td>
             <td>{{ displayDate(candidate.latest_event_date) }}</td>
           </tr>

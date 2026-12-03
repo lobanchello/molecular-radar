@@ -45,3 +45,12 @@ Thumbs.db
 
 frontend/test-results/
 frontend/playwright-report/
+# Database backups
+backups/
+*.dump
+*.backup
+
+# Secrets
+secrets/
+secrets_broken/
+.env

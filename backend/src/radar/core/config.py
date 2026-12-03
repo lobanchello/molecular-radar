@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     ai_service_token: SecretStr | None = Field(default=None, repr=False)
     pipeline_manifest: str = ""
     pipeline_offline: bool = False
+    # Labeled control set; when set, each release of that disease reports statistics.quality.
+    pipeline_benchmark: str = ""
     pipeline_ncbi_email: str = ""
     pipeline_record_limit: int = Field(default=250, ge=1, le=1000)
     pipeline_source_requests: int = Field(default=100, ge=1, le=500)
