@@ -13,14 +13,54 @@ const avatarInput = ref<HTMLInputElement>()
 const avatarBusy = ref(false)
 const avatarError = ref('')
 const avatarStatus = ref('')
-async function changeAvatar(event: Event) {
+const pasteInput = ref<HTMLInputElement>()
+const supportedAvatarTypes = ['image/png', 'image/jpeg']
+const noClipboardImage = 'Скопируйте изображение PNG или JPEG, затем попробуйте снова.'
+
+function changeAvatar(event: Event) {
   const input = event.currentTarget as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) void saveAvatar(async () => file)
+}
+
+function pasteAvatar(event: ClipboardEvent) {
+  const file = Array.from(event.clipboardData?.files ?? [])
+    .find(item => supportedAvatarTypes.includes(item.type))
+  void saveAvatar(async () => {
+    if (!file) throw new Error(noClipboardImage)
+    return file
+  })
+}
+
+function readAvatarFromClipboard() {
+  void saveAvatar(async () => {
+    let items: ClipboardItem[]
+    try {
+      items = await navigator.clipboard.read()
+    } catch {
+      pasteInput.value?.focus()
+      throw new Error('Вставьте изображение в поле ниже с помощью Ctrl+V или ⌘V.')
+    }
+    for (const item of items) {
+      const type = supportedAvatarTypes.find(format => item.types.includes(format))
+      if (type) {
+        const image = await item.getType(type)
+        return new File([image], 'avatar', { type })
+      }
+    }
+    throw new Error(noClipboardImage)
+  })
+}
+
+async function saveAvatar(getFile: () => Promise<File>) {
+  const owner = currentUser.value?.id
+  if (!owner || avatarBusy.value) return
   avatarBusy.value = true
   avatarError.value = avatarStatus.value = ''
   try {
+    const file = await getFile()
+    if (owner !== currentUser.value?.id) return
     await updateAvatar(file)
     avatarStatus.value = 'Аватар обновлён.'
   } catch (cause) {
@@ -62,8 +102,11 @@ onMounted(load)
       <div class="toolbar">
         <input ref="avatarInput" type="file" accept="image/png,image/jpeg" hidden @change="changeAvatar">
         <button type="button" :disabled="avatarBusy" @click="avatarInput?.click()">{{ avatarBusy ? 'Обрабатываем…' : 'Сменить аватар' }}</button>
+        <button type="button" :disabled="avatarBusy" @click="readAvatarFromClipboard">Вставить из буфера</button>
         <button v-if="avatarUrl" type="button" :disabled="avatarBusy" @click="clearAvatar">Сбросить аватар</button>
       </div>
+      <input ref="pasteInput" class="avatar-paste" aria-label="Поле вставки аватара"
+        placeholder="Вставьте изображение: Ctrl+V или ⌘V" @beforeinput.prevent @paste.prevent="pasteAvatar">
       <p class="muted avatar-hint">PNG или JPEG до 3 МБ. Изображение сохранится в этом браузере.</p>
       <p v-if="avatarError" class="error" role="alert">{{ avatarError }}</p>
       <p v-if="avatarStatus" class="muted" role="status">{{ avatarStatus }}</p>
@@ -83,6 +126,7 @@ onMounted(load)
 <style scoped>
 .avatar-settings { margin-inline-start:auto; }
 .avatar-settings .toolbar,.avatar-hint { margin-bottom:0; }
+.avatar-paste { width:100%; max-width:24rem; margin-top:.45rem; }
 .avatar-hint { margin-top:.45rem; font-size:.82rem; }
 @media (max-width:650px) { .avatar-settings { margin-inline-start:0; width:100%; } }
 </style>
