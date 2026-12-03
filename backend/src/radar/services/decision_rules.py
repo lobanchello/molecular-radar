@@ -5,7 +5,7 @@ from uuid import UUID
 
 from radar.schemas.recommendations import CommercialDecision, ResearchDecision
 
-RULES_VERSION = "3.5.0"
+RULES_VERSION = "3.6.0"
 RESEARCH_OUTCOME = "clinical_evidence.expert_outcome"
 RESEARCH_CONTEXT = "clinical_evidence.decision_context"
 RESEARCH_DIMENSIONS = {
@@ -68,7 +68,7 @@ def active_evidence(dossier):
     return sorted(matches, key=str)
 
 
-def research_decision(claims, active_refs, prioritize=False):
+def research_decision(claims, active_refs, prioritize=False, preliminary=None):
     by_path = defaultdict(list)
     for claim in claims:
         by_path[claim.field_path].append(claim)
@@ -117,6 +117,8 @@ def research_decision(claims, active_refs, prioritize=False):
             main_risk="Результат одной когорты может не распространяться на другие группы.",
             reconsider_if="Появятся подтверждённые данные для другого дизайна или релевантной подгруппы.",
         )
+    if not conflicts and outcome is None and context is None and preliminary is not None:
+        return preliminary
     if (
         not conflicts
         and result not in ("negative", "conflicting", "insufficient", "supportive")

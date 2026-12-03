@@ -989,6 +989,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         research_decision,
     )
     from radar.services.dossiers import DossierService
+    from radar.services.preliminary_decisions import preliminary_commercial, preliminary_research
 
     service = DossierService(session)
     snapshots = SnapshotRepository(session)
@@ -1161,9 +1162,27 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         active_refs = [ref for ref in active_evidence(dossier)
                        if await snapshots.contains_record(snapshot_id, ref)]
-        research = research_decision([], active_refs)
+        # Frozen membership is checked before a record can support a decision.
+        possible_refs = {
+            str(r["id"]) for e in result.get("events", [])
+            for r in e.get("evidence", []) if r.get("id")
+        } | {
+            str(r["source_record_id"]) for r in result.get("study_results", [])
+            if r.get("source_record_id")
+        } | {
+            str(o["source_record_id"]) for s in result.get("studies", [])
+            for o in (s.get("design") or {}).get("status_observations", [])
+            if o.get("source_record_id")
+        }
+        allowed = [
+            ref for ref in possible_refs
+            if await snapshots.contains_record(snapshot_id, UUID(ref))
+        ]
+        preliminary = preliminary_research(dossier, result, allowed)
+        research = research_decision([], active_refs, preliminary=preliminary)
+        commercial = preliminary_commercial(commercial_decision([], research, None), research)
         assessment = DecisionAssessment(
-            research=research, commercial=commercial_decision([], research, None),
+            research=research, commercial=commercial,
             snapshot_id=snapshot_id, cohort_id=dossier.cohort_id,
             rules_version=RULES_VERSION, version=1, supersedes_id=None,
             author_type="rules", review_status="preliminary", reason="Первичная оценка по материалам выпуска.",

@@ -25,7 +25,7 @@ from radar.schemas.recommendations import (
     RecommendationRead,
 )
 
-from ._common import mixed_dump, operation, require, require_valid, utcnow
+from ._common import frozen_run, mixed_dump, operation, require, require_valid, utcnow
 from .access import AccessService
 from .decision_rules import (
     COMMERCIAL_BASIS,
@@ -38,6 +38,8 @@ from .decision_rules import (
     commercial_stale,
     research_decision,
 )
+
+from .preliminary_decisions import preliminary_commercial, preliminary_research
 
 COMPATIBLE_ACTION = {
     "consider_development": "develop",
@@ -189,11 +191,32 @@ class RecommendationService:
         )
         active_refs = active_evidence(dossier)
         claims = await self._decision_claims(dossier)
+        _, frozen = await frozen_run(self.session, dossier.run_id)
+        possible_refs = {
+            str(r["id"]) for e in frozen.get("events", [])
+            for r in e.get("evidence", []) if r.get("id")
+        } | {
+            str(r["source_record_id"]) for r in frozen.get("study_results", [])
+            if r.get("source_record_id")
+        } | {
+            str(o["source_record_id"]) for s in frozen.get("studies", [])
+            for o in (s.get("design") or {}).get("status_observations", [])
+            if o.get("source_record_id")
+        }
+        from uuid import UUID
+
+        allowed = [
+            ref for ref in possible_refs
+            if await self.snapshots.contains_record(dossier.snapshot_id, UUID(ref))
+        ]
+        preliminary = preliminary_research(dossier, frozen, allowed)
         research = research_decision(
-            claims, active_refs, prioritize=payload.prioritize_research or keep_priority
+            claims, active_refs, prioritize=payload.prioritize_research or keep_priority,
+            preliminary=preliminary,
         )
-        commercial = commercial_decision(
-            claims, research, scenario, option=payload.commercial_option
+        commercial = preliminary_commercial(
+            commercial_decision(claims, research, scenario, option=payload.commercial_option),
+            research,
         )
         for rejected, path in (
             (
@@ -219,7 +242,9 @@ class RecommendationService:
         refs = sorted(set(research.evidence_refs + commercial.evidence_refs), key=str)
         await self._collect_evidence(dossier, refs)
         review_status = "expert_reviewed" if payload.expert else "preliminary"
-        research_review_status = review_status
+        research_review_status = (
+            "preliminary" if preliminary is not None and research == preliminary else review_status
+        )
         if not payload.expert and previous and research == previous.research:
             research_review_status = (
                 previous.research_review_status or previous.review_status
