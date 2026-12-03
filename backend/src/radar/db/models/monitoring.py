@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         StudyIdentifier,
         StudyResult,
     )
+    from .retrieval import EvidenceChunk
     from .links import (
         CandidateDisease,
         EventRecord,
@@ -152,6 +153,10 @@ class SourceRecord(Base):
         passive_deletes="all",
     )
     source: Mapped[Source] = relationship(back_populates="records", lazy="raise")
+    evidence_chunks: Mapped[list[EvidenceChunk]] = relationship(
+        back_populates="source_record", lazy="raise",
+        passive_deletes=True, cascade="all, delete-orphan",
+    )
     claims: Mapped[list[Claim]] = relationship(
         back_populates="source_record",
         lazy="raise",

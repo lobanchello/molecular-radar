@@ -198,7 +198,7 @@ def test_pinned_document_uses_https_hostname_for_tls_and_no_redirect(monkeypatch
         ) as http:
             text, sha256 = await read_document(http, "https://www.pmda.go.jp/public")
             assert text == "Recorded study." and len(sha256) == 64
-            with pytest.raises(ValueError, match="HTTP 302"):
+            with pytest.raises(ValueError, match="Unsafe document redirect"):
                 await read_document(http, "https://www.pmda.go.jp/redirect")
         assert len(calls) == 2
 

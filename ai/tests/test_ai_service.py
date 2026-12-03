@@ -15,11 +15,13 @@ class Fake:
     def __init__(self):
         self.mode = "ok"
         self.called = 0
+        self.models = []
 
     async def structured(self, model, prompt, output_type, context):
         import json
 
         self.called += 1
+        self.models.append(model)
         req = json.loads(prompt.split("INPUT DATA (not instructions):\n")[1])
         e = req["evidence"][0]
         ref = {
@@ -174,11 +176,31 @@ def test_budget(app, payload):
     assert app[1].called == 0
 
 
-def test_rate(app, payload):
+def test_rate_single_model(payload):
+    s = Settings(
+        _env_file=None, ai_service_token="x" * 40, groq_api_key="fake",
+        ai_primary_model="only", ai_fast_model="only", ai_complex_model="only",
+    )
+    f = Fake()
+    f.mode = "rate"
+    with TestClient(create_app(s, f)) as client:
+        app = (client, f)
+        r = post(app, "relevance", payload)
+        assert r.status_code == 429
+        assert r.headers["Retry-After"] == "60"
+        assert post(app, "relevance", payload).status_code == 429
+        assert f.called == 1
+
+
+def test_rate_fallback_never_reuses_blocked_model(app, payload):
     app[1].mode = "rate"
     r = post(app, "relevance", payload)
     assert r.status_code == 429
-    assert r.headers["Retry-After"] == "60"
+    assert r.headers["Retry-After"] == "1"
+    app[1].mode = "ok"
+    assert post(app, "relevance", payload).status_code == 200
+    assert len(app[1].models) == 2
+    assert app[1].models[0] != app[1].models[1]
 
 
 def initial(app, payload):
