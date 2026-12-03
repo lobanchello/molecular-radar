@@ -56,7 +56,7 @@ def economic_source_ids(value):
     """Collect only explicit source references, not arbitrary IDs embedded in prose."""
     if isinstance(value, dict):
         for key, item in value.items():
-            if key == "source_record_id" and item:
+            if key in {"source_record_id", "population_source_record_id"} and item:
                 try:
                     yield str(UUID(str(item)))
                 except (ValueError, TypeError):
@@ -71,6 +71,23 @@ def economic_source_ids(value):
 class ExportService:
     def __init__(self, session):
         self.session = session
+
+    async def _source_records(self, snapshot_id, ids):
+        if not ids:
+            return []
+        from sqlalchemy import select
+
+        from radar.db.models import SnapshotRecord, SourceRecord
+        from radar.schemas.sources import SourceRecordSummary
+
+        records = (
+            await self.session.scalars(
+                select(SourceRecord).join(SnapshotRecord, SnapshotRecord.source_record_id == SourceRecord.id)
+                .where(SnapshotRecord.snapshot_id == snapshot_id, SourceRecord.id.in_(ids))
+                .order_by(SourceRecord.id)
+            )
+        ).all()
+        return [SourceRecordSummary.model_validate(record).model_dump(mode="json") for record in records]
 
     async def _collect_export_data(self, payload, *, current_user: CurrentUser):
         if payload.resource_type == "run":
@@ -117,11 +134,6 @@ class ExportService:
                 "limitations": result.get("limitations", []),
             }
             if payload.format == "xlsx":
-                from sqlalchemy import select
-
-                from radar.db.models import SnapshotRecord, SourceRecord
-                from radar.schemas.sources import SourceRecordSummary
-
                 params = run.parameters or {}
                 disease = params.get("disease_dictionary") or {}
                 data["run_metadata"].update(
@@ -154,33 +166,24 @@ class ExportService:
                     )
                 evidence_ids.update(economic_source_ids(data.get("content", {})))
                 evidence_ids.update(economic_source_ids(data["market_scenarios"]))
-                if evidence_ids:
-                    records = (
-                        await self.session.scalars(
-                            select(SourceRecord)
-                            .join(
-                                SnapshotRecord,
-                                SnapshotRecord.source_record_id == SourceRecord.id,
-                            )
-                            .where(
-                                SnapshotRecord.snapshot_id == dto.snapshot_id,
-                                SourceRecord.id.in_(evidence_ids),
-                            )
-                            .order_by(SourceRecord.id)
-                        )
-                    ).all()
-                    data["evidence_records"] = [
-                        SourceRecordSummary.model_validate(record).model_dump(
-                            mode="json"
-                        )
-                        for record in records
-                    ]
+                evidence_ids.update(economic_source_ids(data["claims"]))
+                evidence_ids.update(
+                    str(r["id"]) for r in (data["content"].get("passport") or {}).get("evidence", [])
+                    if r.get("id")
+                )
+                data["evidence_records"] = await self._source_records(dto.snapshot_id, evidence_ids)
             return data
         if payload.resource_type == "market_scenario":
             dto = await MarketService(self.session).get_by_id(
                 payload.resource_id, current_user=current_user
             )
-            return dto.model_dump(mode="json")
+            data = dto.model_dump(mode="json")
+            if payload.format == "xlsx":
+                dossier = await DossierService(self.session).get_by_id(dto.dossier_id, current_user=current_user)
+                data["evidence_records"] = await self._source_records(
+                    dossier.snapshot_id, set(economic_source_ids(data["inputs"]))
+                )
+            return data
         raise UnsupportedExportError()
 
     def _build_metadata(self, payload):
@@ -239,7 +242,6 @@ class ExportService:
     def export_xlsx(self, metadata, data):
         try:
             from openpyxl import Workbook
-            from openpyxl.styles import Font
         except ImportError as exc:
             raise UnsupportedExportError("Install openpyxl for XLSX export.") from exc
         wb = Workbook()
@@ -274,39 +276,50 @@ class ExportService:
                 item = next((s for s in scenarios if s["kind"] == kind), None)
                 if item:
                     self._market_sheet(wb, item, title)
-            self._market_evidence_sheet(wb, scenarios)
+            self._market_evidence_sheet(wb, scenarios, data.get("evidence_records", []))
             wb.active = wb.sheetnames.index("Резюме")
         if metadata["resource_type"] == "market_scenario":
             self._market_sheet(wb, data)
-            self._market_evidence_sheet(wb, [data])
-            wb.active = wb.sheetnames.index("Calculation")
-        for sheet in wb:
-            for cell in sheet[1]:
-                cell.font = Font(bold=True)
+            self._market_evidence_sheet(wb, [data], data.get("evidence_records", []))
+            wb.active = wb.sheetnames.index("Экономическая модель")
         out = BytesIO()
         wb.save(out)
         return out.getvalue()
 
-    def _market_evidence_sheet(self, wb, scenarios):
+    def _market_evidence_sheet(self, wb, scenarios, records):
+        from .export_report import KINDS, MARKET_FIELDS, ORIGINS
+
+        sources = {str(item["id"]): item for item in records}
         rows = []
         for scenario in scenarios:
             inputs = scenario.get("inputs") or {}
             for key, evidence in (inputs.get("parameter_evidence") or {}).items():
+                source_id = evidence.get("source_record_id")
+                record = sources.get(str(source_id), {})
+                bounds = evidence.get("range")
+                if isinstance(bounds, dict) and {"min", "max"} <= bounds.keys():
+                    bounds = f'{bounds["min"]} – {bounds["max"]}'
                 rows.append((
-                    scenario.get("kind"), scenario.get("version"), key, inputs.get(key),
-                    evidence.get("unit"), evidence.get("denominator"), evidence.get("range"),
-                    evidence.get("source_record_id"), evidence.get("assumption"),
-                    evidence.get("date"), evidence.get("responsible"),
+                    KINDS.get(scenario.get("kind")), scenario.get("version"), MARKET_FIELDS.get(key, key), inputs.get(key),
+                    evidence.get("unit"), evidence.get("denominator"), bounds,
+                    record.get("title") or record.get("external_id") or source_id,
+                    evidence.get("assumption"), evidence.get("date"), evidence.get("responsible"),
+                    ORIGINS.get(evidence.get("origin"), "Сохранённое обоснование"),
+                    "Проверено пользователем" if evidence.get("confirmed") else "Требуется проверка",
+                    evidence.get("geography"), evidence.get("source_date"), evidence.get("context"),
+                    evidence.get("range_basis"), record.get("url"),
                 ))
         report_sheet(
             wb, "Обоснование параметров",
             ["Сценарий", "Версия", "Параметр", "Значение", "Единица", "Знаменатель",
-             "Диапазон", "ID источника", "Допущение", "Дата", "Ответственный"],
-            rows, [18, 12, 27, 24, 18, 30, 35, 38, 65, 16, 25],
+             "Диапазон", "Документ", "Допущение", "Дата", "Ответственный", "Происхождение",
+             "Проверка", "География", "Дата источника", "Контекст", "Обоснование диапазона", "URL"],
+            rows, [18, 12, 27, 24, 18, 30, 30, 38, 48, 16, 25, 28, 24, 16, 17, 44, 44, 65],
+            url_column=18,
         )
 
-    def _market_sheet(self, wb, data, name="Calculation"):
-        from openpyxl.styles import PatternFill
+    def _market_sheet(self, wb, data, name="Экономическая модель"):
+        from openpyxl.styles import Font, PatternFill
 
         from radar.market.calculator import FORMULA_VERSION
 
@@ -328,6 +341,8 @@ class ExportService:
             ws.column_dimensions["B"].width = 80
             return
         p = {} if draft else data["inputs"]
+        monthly_basis = p.get("parameter_evidence", {}).get("monthly_new_patients", {})
+        auto_plan = monthly_basis.get("origin") == "derived"
         parameters = {
             "population": "Исходная популяция",
             "eligibility_share": "Доля подходящих",
@@ -341,7 +356,8 @@ class ExportService:
             "net_price": "Цена упаковки, руб.",
         }
         for key, label in parameters.items():
-            ws.append([label, None if draft else float(p[key])])
+            value = p.get(key)
+            ws.append([label, None if value is None else float(value)])
         ws.append(["Подходящие", "=ROUNDDOWN(B2*B3,0)"])
         ws.append(["Доступные", "=ROUNDDOWN(B12*B4,0)"])
         ws.append(["Годовой потолок", "=ROUNDDOWN(B13*B5,0)"])
@@ -368,7 +384,8 @@ class ExportService:
             ws.append(
                 [
                     month,
-                    plan,
+                    (f'=IF($B$14="","",IF(A{r}<$B$8,0,QUOTIENT($B$14,13-$B$8)+'
+                     f'IF(A{r}-$B$8<MOD($B$14,13-$B$8),1,0)))') if auto_plan else plan,
                     "=" + opening,
                     f"=IF(A{r}<$B$8,0,MIN(B{r},MAX(0,$B$14-{unique})))",
                     f"=ROUNDDOWN((C{r}+D{r})*$B$6,0)",
@@ -377,7 +394,7 @@ class ExportService:
                     f"=G{r}*$B$9/$B$10",
                     f"=ROUND(H{r}*$B$11,2)",
                     f"={unique}+D{r}",
-                    f"=DAY(EOMONTH(DATE($B$7,A{r},1),0))",
+                    f"=CHOOSE(A{r},31,28+IF(OR(MOD($B$7,400)=0,AND(MOD($B$7,4)=0,MOD($B$7,100)<>0)),1,0),31,30,31,30,31,31,30,31,30,31)",
                 ]
             )
         ws.append(
@@ -400,34 +417,42 @@ class ExportService:
             ws.cell(row, 2).fill = editable
         for row in range(3, 7):
             ws.cell(row, 2).number_format = "0.0%"
-        for row in range(16, 28):
-            ws.cell(row, 2).fill = editable
+        if not auto_plan:
+            for row in range(16, 28):
+                ws.cell(row, 2).fill = editable
+        for row in (1, 15, 28):
+            for cell in ws[row]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="182B3A")
         ws.auto_filter.ref = "A15:K27"
         for col in "ABCDEFGHIJK":
             ws.column_dimensions[col].width = 18
         ws.column_dimensions["A"].width = 28
         for row in ws.iter_rows(min_row=16, max_row=28, min_col=9, max_col=9):
             row[0].number_format = "0.00"
-        if draft:
-            # Empty inputs are unknown, not zero. Formulas display no forecast until the
-            # whole draft is filled with valid numeric values.
-            valid = (
-                'AND(COUNT($B$2:$B$11)=10,COUNT($B$16:$B$27)=12,'
-                'MIN($B$2:$B$11)>=0,MIN($B$16:$B$27)>=0,MAX($B$3:$B$6)<=1,'
-                '$B$2=INT($B$2),$B$7=INT($B$7),$B$7>=1,$B$7<=9999,'
-                '$B$8=INT($B$8),$B$8>=1,$B$8<=12,$B$9>0,$B$10>0,'
-                'SUMPRODUCT(--(MOD($B$16:$B$27,1)<>0))=0,LEN(TRIM($B$30))>0)'
-            )
-            for row in ws.iter_rows(min_row=12, max_row=28):
-                for cell in row:
-                    if cell.data_type == "f":
-                        cell.value = f'=IFERROR(IF({valid},{cell.value[1:]},""),"")'
-            ws.append(["СТАТУС", "ЧЕРНОВИК: сценарий не сохранён; заполните зелёные ячейки."])
-            ws.append(["Единица дозы", None])
-            ws["B30"].fill = editable
-            ws.append(["Ограничение", "Доли вводятся от 0 до 1; дозировка и упаковка — в одной единице."])
-            ws.append(["Ограничение", "Расчёт Excel иллюстративный. Проверьте источники, сохраните сценарий в Radar."])
-        else:
+        # Keep Excel results blank when a required input is missing or invalid.
+        core_checks = (
+            'COUNT($B$2:$B$11)=10,MIN($B$2:$B$11)>=0,MAX($B$3:$B$6)<=1,'
+            '$B$2=INT($B$2),$B$7=INT($B$7),$B$7>=1,$B$7<=9999,'
+            '$B$8=INT($B$8),$B$8>=1,$B$8<=12,$B$9>0,$B$10>0'
+        )
+        plan_checks = '' if auto_plan else (
+            ',COUNT($B$16:$B$27)=12,MIN($B$16:$B$27)>=0,'
+            'SUMPRODUCT(--(MOD($B$16:$B$27,1)<>0))=0'
+        )
+        valid = f'AND({core_checks}{plan_checks},LEN(TRIM($B$30))>0)'
+        for row in ws.iter_rows(min_row=12, max_row=28):
+            for cell in row:
+                if cell.data_type == "f" and not (auto_plan and cell.column == 2 and cell.row >= 16):
+                    cell.value = f'=IFERROR(IF({valid},{cell.value[1:]},""),"")'
+        mode = "Доказательный" if p.get("mode") == "evidence" else "Прогнозный"
+        ws.append(["Режим", "ЧЕРНОВИК: заполните зелёные ячейки." if draft else mode])
+        ws.append(["Единица дозы", _cell(p.get("dose_unit"))])
+        ws["B30"].fill = editable
+        ws.append(["Ограничение", "Доли от 0 до 1. Доза и количество в упаковке в одной единице. Упаковки — эквиваленты потребления."])
+        if auto_plan:
+            ws.append(["План", "Подключения пересчитываются равномерно по месяцам после запуска."])
+        if not draft:
             ws.append(["Сохранённые результаты сервера", "Значение"])
             results = data.get("results") or {}
             for key, label in (("eligible", "Подходящие"), ("accessible", "Доступные"),
@@ -435,13 +460,14 @@ class ExportService:
                                ("annual_packs", "Упаковки за год"), ("annual_revenue", "Выручка за год, руб.")):
                 if results.get(key) is not None:
                     ws.append([label, float(results[key])])
-            ws.append(["Единица дозировки", _cell(p.get("dose_unit"))])
             ws.append(["Примечание", "Значения сервера — сохранённый сценарий; формулы выше пересчитывают черновик."])
         ws.column_dimensions["B"].width = 24
 
     def _run_sheets(self, wb, data):
-        def sheet(name, headers, rows, widths):
-            return report_sheet(wb, name, headers, rows, widths)
+        from .export_report import EVENT_KINDS, PRODUCT_TYPES, STATUS
+
+        def sheet(name, headers, rows, widths, **options):
+            return report_sheet(wb, name, headers, rows, widths, **options)
 
         run = data["run"]
         result = data["result"]
@@ -454,7 +480,7 @@ class ExportService:
             [
                 ("Период", f"{run.get('period_start')} — {run.get('period_end')}"),
                 ("Дата среза", run.get("as_of")),
-                ("Статус", run.get("status")),
+                ("Статус", STATUS.get(run.get("status"), run.get("status"))),
                 ("Кандидаты", len(candidates)),
                 ("События", len(result.get("events", []))),
                 ("Досье", len(dossiers)),
@@ -475,7 +501,7 @@ class ExportService:
             [
                 (
                     c["name"],
-                    c.get("product_type"),
+                    PRODUCT_TYPES.get(c.get("product_type"), "Тип не установлен"),
                     ", ".join(c.get("phases") or []),
                     c.get("event_count"),
                 )
@@ -491,13 +517,13 @@ class ExportService:
                     names.get(str(e.get("candidate_id")), "Неизвестно"),
                     e.get("event_date"),
                     e.get("country"),
-                    e.get("kind"),
+                    EVENT_KINDS.get(e.get("kind"), "Событие"),
                     e.get("summary"),
-                    "; ".join(x.get("url") or "" for x in e.get("evidence", [])),
+                    next((x["url"] for x in e.get("evidence", []) if x.get("url")), None),
                 )
                 for e in result.get("events", [])
             ],
-            [32, 16, 12, 27, 85, 75],
+            [32, 16, 12, 27, 85, 75], url_column=6,
         )
         sheet(
             "Рекомендации",

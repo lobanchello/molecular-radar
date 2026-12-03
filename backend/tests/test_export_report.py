@@ -70,6 +70,7 @@ def test_economic_dossier_uses_editable_parameters_and_calendar_formulas():
         "daily_dose": 1,
         "package_amount": 30,
         "net_price": 300,
+        "dose_unit": "mg",
         "monthly_new_patients": [0] * 10 + [10, 10],
     }
     scenario = {
@@ -81,8 +82,9 @@ def test_economic_dossier_uses_editable_parameters_and_calendar_formulas():
     workbook = workbook_for("dossier", {"market_scenarios": [scenario]})
     model = workbook["Экономическая модель"]
     assert model["B7"].value == 2026
-    assert model["K17"].value == "=DAY(EOMONTH(DATE($B$7,A17,1),0))"
-    assert model["I28"].value == "=SUM(I16:I27)"
+    assert "MOD($B$7,400)" in model["K17"].value
+    assert "SUM(I16:I27)" in model["I28"].value
+    assert 'LEN(TRIM($B$30))>0' in model["I28"].value
     assert workbook["Сценарии"]["E2"].value == 7340
 
 
