@@ -118,7 +118,8 @@ def test_missing_scenario_has_blank_editable_model_not_zero_forecast():
     model = workbook["Экономическая модель"]
     assert model["B2"].value is None
     assert model["B16"].value is None
-    assert model["I28"].value.startswith("=IF(AND(COUNT(")
+    assert model["I28"].value.startswith("=IFERROR(IF(AND(COUNT(")
+    assert "LEN(TRIM($B$30))>0" in model["I28"].value
     assert '""' in model["I28"].value
     assert "ЧЕРНОВИК" in model["B29"].value
     assert "Обоснование параметров" in workbook.sheetnames
@@ -147,3 +148,11 @@ def test_market_export_contains_all_three_calculations_and_evidence():
             "Модель — оптимистичная", "Обоснование параметров"} <= set(workbook.sheetnames)
     assert workbook["Обоснование параметров"]["H2"].value == rid
     assert set(economic_source_ids(scenarios)) == {rid}
+
+
+def test_scraped_xml_control_characters_do_not_break_export():
+    workbook = workbook_for("dossier", {
+        "content": {"passport": {"name": "Source\x00 name"}},
+    })
+    assert "Source" in workbook["Паспорт молекулы"]["B2"].value
+    assert any("\ufffd" in str(cell.value) for row in workbook["Сохранённые данные"] for cell in row)

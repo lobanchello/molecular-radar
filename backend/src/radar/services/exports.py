@@ -29,6 +29,12 @@ class ExportFile:
 def _cell(value):
     if isinstance(value, (dict, list)):
         value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    # XML disallows some control characters in scraped documents. JSON exports
+    # retain the exact original data; XLSX replaces only these invalid characters.
+    if isinstance(value, str):
+        from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+
+        value = ILLEGAL_CHARACTERS_RE.sub("\ufffd", value)
     # Excel limits and formula-injection protection; long values split by caller.
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
         value = "'" + value
@@ -410,12 +416,12 @@ class ExportService:
                 'MIN($B$2:$B$11)>=0,MIN($B$16:$B$27)>=0,MAX($B$3:$B$6)<=1,'
                 '$B$2=INT($B$2),$B$7=INT($B$7),$B$7>=1,$B$7<=9999,'
                 '$B$8=INT($B$8),$B$8>=1,$B$8<=12,$B$9>0,$B$10>0,'
-                'SUMPRODUCT(--(MOD($B$16:$B$27,1)<>0))=0)'
+                'SUMPRODUCT(--(MOD($B$16:$B$27,1)<>0))=0,LEN(TRIM($B$30))>0)'
             )
             for row in ws.iter_rows(min_row=12, max_row=28):
                 for cell in row:
                     if cell.data_type == "f":
-                        cell.value = f'=IF({valid},{cell.value[1:]},"")'
+                        cell.value = f'=IFERROR(IF({valid},{cell.value[1:]},""),"")'
             ws.append(["СТАТУС", "ЧЕРНОВИК: сценарий не сохранён; заполните зелёные ячейки."])
             ws.append(["Единица дозы", None])
             ws["B30"].fill = editable
