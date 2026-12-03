@@ -150,7 +150,7 @@ async function exportFile(format: 'xlsx') {
   <div>
     <RouterLink class="muted" to="/dossiers">← Все досье</RouterLink>
     <header class="page-head">
-      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Версия {{ dossier.version }} · {{ dateLabel(dossier.created_at) }}</p></div>
+      <div><h1>{{ title }}</h1><p v-if="dossier" class="muted">Редакция № {{ dossier.version }} · выпуск #{{ dossier.run_id.slice(0,8) }} · {{ dateLabel(dossier.created_at) }}</p></div>
       <span v-if="dossier" class="badge" :data-status="dossier.status">{{ dossierStatuses[dossier.status] }}</span>
     </header>
     <p v-if="pending" class="notice" role="status">Загружаем досье…</p>
@@ -159,9 +159,9 @@ async function exportFile(format: 'xlsx') {
       <section class="panel dossier-meta">
         <div class="toolbar">
           <RouterLink :to="`/dossiers/${id}/market`">Экономическая модель →</RouterLink>
-          <RouterLink :to="`/dossiers/${id}/review`">Экспертная проверка →</RouterLink>
+          <RouterLink :to="`/dossiers/${id}/review`">Уточнить данные и журнал →</RouterLink>
           <RouterLink :to="`/runs/${dossier.run_id}/results`">К выпуску радара</RouterLink>
-          <RouterLink :to="{ path: '/dossiers', query: { candidate_id: dossier.candidate_id, run_id: dossier.run_id } }">Версии досье</RouterLink>
+          <RouterLink :to="{ path: '/dossiers', query: { candidate_id: dossier.candidate_id, run_id: dossier.run_id } }">Редакции этого выпуска</RouterLink>
         </div>
         <div class="toolbar">
           <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="open('content')">Редактировать</button>

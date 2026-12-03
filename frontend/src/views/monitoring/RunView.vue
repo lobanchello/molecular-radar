@@ -238,7 +238,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div v-if="updating && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Пауза до повторной попытки</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
       <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
-      <p v-if="run.status === 'partial'" class="notice">Доступен частичный выпуск. Некоторые источники или этапы не удалось обработать полностью.</p>
+      <p v-if="run.status === 'partial'" class="notice">Обработка завершена; результаты доступны. Покрытие источников и анализа ограничено — подробности ниже.</p>
       <p v-if="run.status === 'failed'" class="notice" role="alert">Пригодного выпуска нет. Проверьте состояние источников или повторите запуск.</p>
       <p v-if="snapshot?.kind === 'reconstructed'" class="notice">Исторический срез восстановлен по доступным версиям источников. Покрытие на выбранную дату может быть неполным.</p>
       <p v-else-if="snapshot?.limitations?.length" class="notice">У среза есть ограничения доказательств. Учитывайте покрытие источников при чтении выпуска.</p>

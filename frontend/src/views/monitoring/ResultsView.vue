@@ -161,7 +161,7 @@ async function exportRun(format: 'xlsx') {
   <QualityPanel v-if="quality" :quality="quality" />
   <p v-if="exportFeedback" class="notice" role="alert">{{ exportFeedback }}</p>
   <p v-if="metadataError" class="notice" role="alert">Сведения о выпуске: {{ metadataError }}</p>
-  <p v-if="run?.status === 'partial'" class="notice">{{ runStatuses.partial }}. Покрытие источников ограничено.</p>
+  <p v-if="run?.status === 'partial'" class="notice">Результаты доступны. Некоторые источники или этапы анализа имеют ограничения.</p>
   <details v-if="snapshot?.limitations?.length || sourceRuns.length" class="panel">
     <summary>Покрытие и ограничения среза<template v-if="snapshot?.limitations?.length"> <span class="badge">{{ snapshot.limitations.length }}</span></template></summary>
     <LimitationGroups v-if="snapshot?.limitations?.length" :items="snapshot.limitations" />
