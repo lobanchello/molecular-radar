@@ -207,10 +207,11 @@ function useProfile(profile: DiseaseOption) {
       </fieldset>
       <fieldset v-else>
         <legend>Источники данных</legend>
-        <p>Автоматический поиск первичных документов и медицинских API. Новые источники добавляются по мере обнаружения.</p>
+        <p>Международные реестры и национальные источники выбранных стран. Для найденных молекул отдельно собираются сведения о российском рынке.</p>
       </fieldset>
       <fieldset>
-        <legend>Страны</legend>
+        <legend>Страны мониторинга</legend>
+        <p class="muted">Фильтр относится к географии клинических и регуляторных событий, а не к стране размещения научной базы. Российский рыночный анализ выполняется отдельно.</p>
         <label v-for="(name, key) in countryOptions" :key="key"><input v-model="data.countries" type="checkbox" :value="key"> {{ name }}</label>
         <small v-if="fieldError('countries')" class="monitor-error">{{ fieldError('countries') }}</small>
       </fieldset>

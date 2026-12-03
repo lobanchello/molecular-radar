@@ -27,3 +27,14 @@ def test_local_queue_progress_distinguishes_failure():
     finish_local_document(state, failed=True)
     assert state["local_failed"] == 1
     assert state["step"] == "done"
+
+
+def test_gap_domains_keep_international_and_selected_regions():
+    from radar.pipeline.source_policy import gap_domains, domain_matches
+    domains = gap_domains(["CN", "JP"])
+    assert "clinicaltrials.gov" in domains
+    assert "cnki.net" in domains
+    assert "pmda.go.jp" in domains
+    assert not any(domain_matches(d, "fda.gov") for d in domains)
+    assert "zakupki.gov.ru" not in domains
+    assert "zakupki.gov.ru" in gap_domains(["CN", "JP"], russian=True)

@@ -1,5 +1,5 @@
 """Controlled source policy, versioned alongside pipeline rules."""
-SOURCE_POLICY_VERSION = "regional-v1"
+SOURCE_POLICY_VERSION = "regional-v2"
 REGIONAL_DOMAINS = {
     "US": ("clinicaltrials.gov", "fda.gov", "dailymed.nlm.nih.gov", "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov", "pubchem.ncbi.nlm.nih.gov", "sec.gov"),
     "JP": ("jrct.mhlw.go.jp", "jrct.niph.go.jp", "rctportal.niph.go.jp", "pmda.go.jp", "mhlw.go.jp", "umin.ac.jp", "jstage.jst.go.jp", "j-platpat.inpit.go.jp"),
@@ -53,6 +53,14 @@ def gap_task(dictionary, job, label, region=None):
         terms.extend(job.get("study_identifiers", [])[:2])
     disease = regional_terms(dictionary, region or ("RU" if label.startswith("russia_") else "US"))
     return " ".join([*terms, disease, GAP_TASKS[label]])[:480]
+
+
+def gap_domains(countries, russian=False):
+    if russian:
+        return list(dict.fromkeys((*REGIONAL_DOMAINS["RU"], "minzdrav.gov.ru", "endocrincentr.ru", "endojournals.ru")))
+    # International scientific databases are not equivalent to US jurisdiction.
+    international = ("clinicaltrials.gov", "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov")
+    return list(dict.fromkeys((*international, *(d for c in countries for d in REGIONAL_DOMAINS.get(c, ())))))[:20]
 
 
 def domain_matches(host, domain):

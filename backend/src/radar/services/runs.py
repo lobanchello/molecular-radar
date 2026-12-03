@@ -85,7 +85,10 @@ class RunService:
         if not payload.source_ids and payload.snapshot_id is None:
             # Working structured APIs are optional tools, not a closed search catalog.
             source_ids = list((await self.session.scalars(
-                select(Source.id).where(Source.enabled.is_(True), Source.access_method == "api")
+                select(Source.id).where(
+                    Source.enabled.is_(True), Source.access_method == "api",
+                    Source.country.is_(None) | Source.country.in_(payload.countries),
+                )
             )).all())
             payload = payload.model_copy(update={"source_ids": source_ids})
         sources = await self.sources.validate_sources(

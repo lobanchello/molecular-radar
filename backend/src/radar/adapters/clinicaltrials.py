@@ -42,7 +42,7 @@ def parse_study(data):
 
 class ClinicalTrialsAdapter:
     key = "clinicaltrials"
-    version = "1.0"
+    version = "1.1"
     capabilities = AdapterCapabilities()
 
     def __init__(self, http):
@@ -53,6 +53,10 @@ class ClinicalTrialsAdapter:
         params["query.cond" if query.purpose == "discovery" else "query.term"] = (
             query.expression
         )
+        names = {"US": "United States", "CN": "China", "JP": "Japan"}
+        locations = [f"AREA[LocationCountry]\"{names[c]}\"" for c in dict.fromkeys(query.countries) if c in names]
+        if locations and all(c in names for c in query.countries):
+            params["filter.advanced"] = " OR ".join(locations)
         if cursor:
             params["pageToken"] = cursor
         # Study-start filters would exclude later results and events.

@@ -14,10 +14,10 @@ from radar.normalization.identifiers import (
     research_code,
 )
 
-VERSION = "radar-release-3.4"
+VERSION = "radar-release-3.6"
 REPLAYABLE_PIPELINE_VERSIONS = frozenset({
     "radar-release-1", "radar-release-1.1", "radar-release-2", "radar-release-3",
-    "radar-release-3.1", "radar-release-3.2", "radar-release-3.3", VERSION,
+    "radar-release-3.1", "radar-release-3.2", "radar-release-3.3", "radar-release-3.4", VERSION,
 })
 NAMESPACE = UUID("7db00e40-22e8-44b9-9ac4-1e1dc67237e5")
 COUNTRIES = {"United States": "US", "Japan": "JP", "China": "CN"}

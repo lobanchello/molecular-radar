@@ -26,7 +26,7 @@ from radar.pipeline.research_web import (
     retrieve,
 )
 from radar.pipeline.retrieval import lexical_shortlist, normalized_result_hints, retrieve_corpus
-from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, gap_task
+from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches, gap_domains, gap_task
 from radar.pipeline.search_budget import disable_search, search_time_available
 from radar.pipeline.search_planner import publication_gap_query
 from radar.pipeline.regulatory_documents import fda_document_urls
@@ -472,7 +472,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                     "response": {k: v for k, v in answer.items() if k != "state"}, "tool_journal": executor.journal})
             from radar.core.config import settings
             if (settings.pipeline_browser_search and attempt.run.as_of == datetime.now(UTC).date()
-                    and "fda" in pairs and pairs["fda"][2] and search_time_available(attempt.run, state)):
+                    and "US" in context["countries"] and "fda" in pairs and pairs["fda"][2] and search_time_available(attempt.run, state)):
                 urls = fda_document_urls(rows, [job["name"], *aliases], attempt.run.as_of)
                 if urls:
                     ids, notes = await retrieve(attempt, pairs, collected, urls, registry=registry)
@@ -630,7 +630,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 settings.pipeline_gap_search and missing == 0 and not job.get("pubmed_gap_attempted")
                 and registry is not None and "pubmed" in pairs and pairs["pubmed"][2]
                 and attempt.run.as_of == datetime.now(UTC).date()
-                and search_time_available(attempt.run, state)
+                and search_time_available(attempt.run, state, ignore_web_stop=True)
             ):
                 job["pubmed_gap_attempted"] = True
                 executor = AIToolExecutor(attempt, registry, collected, allowed_tools=["search_publications"], max_calls=1)
@@ -650,10 +650,11 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["gap_attempted"] = True
                 job["gap_index"] = missing
                 label, _, russian = ANALYSIS_TASKS[missing]
-                task = gap_task(attempt.run.parameters["disease_dictionary"], {**job, "aliases": aliases}, label)
+                task = gap_task(attempt.run.parameters["disease_dictionary"], {**job, "aliases": aliases}, label,
+                                "RU" if russian else next(iter(context["countries"]), "US"))
                 answer = await ai.request("research/search", {
                     "context": {**context, "countries": []} if russian else context,
-                    "domains": [], "task": task[:500], "mode": "search",
+                    "domains": gap_domains(context["countries"], russian), "task": task[:500], "mode": "search",
                 })
                 state["browser_searches"] = state.get("browser_searches", 0) + 1
                 state["outputs"].append({"role": "gap_researcher", "candidate": job["name"],

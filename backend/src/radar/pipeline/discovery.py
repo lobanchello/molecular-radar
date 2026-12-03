@@ -166,7 +166,14 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
     dictionary = run.parameters["disease_dictionary"]
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
-    regions = context["countries"] or ["US"]
+    regions = context["countries"]
+    if not regions:
+        discovery["incomplete"] = True
+        if discovery["step"] != "local_extract":
+            discovery["step"] = "done"
+            await checkpoint(attempt, state, collected, stage="researching")
+            raise StageDeferred(0)
+        regions = ["US"]  # unused by the local extraction context
     region = regions[min(discovery.get("region_index", 0), len(regions) - 1)]
     stage = discovery["step"]
     if stage != "local_extract":
@@ -187,6 +194,8 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
                 {"role": "discovery_researcher", "response": answer}
             )
             discovery["urls"] = (answer.get("result") or {}).get("urls", [])
+            if answer.get("status") != "completed":
+                discovery["incomplete"] = True
             if discovery["urls"]:
                 discovery["step"] = "fetch"
             else:
@@ -197,7 +206,10 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
             )
             state["notes"].extend(notes)
             seen = set(discovery.get("seen", []))
-            discovery["pending"] = [rid for rid in record_ids if rid not in seen][:DOCUMENT_LIMIT]
+            fresh = [rid for rid in record_ids if rid not in seen]
+            if notes or len(fresh) > DOCUMENT_LIMIT:
+                discovery["incomplete"] = True
+            discovery["pending"] = fresh[:DOCUMENT_LIMIT]
             discovery["seen"] = sorted(seen | set(discovery["pending"]))
             if discovery["pending"]:
                 discovery["step"] = "extract"
@@ -229,6 +241,8 @@ async def discovery_step(attempt, ai, state, collected, pairs, rows, *, registry
                         {"id": record_id, "result": result, "corpus": corpus}
                     )
                 else:
+                    if isinstance(result, dict) and result.get("events"):
+                        discovery["incomplete"] = True
                     state["notes"].append(
                         "A retrieved discovery document needs review before candidate admission"
                     )

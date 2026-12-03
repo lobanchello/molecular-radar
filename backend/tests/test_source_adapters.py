@@ -435,3 +435,17 @@ def test_registry_catalog_matches():
         (ROOT / "data/dictionaries/sources.json").read_text(encoding="utf-8")
     )["sources"]
     assert set(registry.keys()) == {r["name"] for r in rows}
+
+
+def test_clinicaltrials_geography_is_sent_to_api():
+    async def check():
+        def handler(request):
+            assert request.url.params["filter.advanced"] == 'AREA[LocationCountry]"China" OR AREA[LocationCountry]"Japan"'
+            return httpx.Response(200, json={"studies": [], "totalCount": 0})
+        client, source = http(handler)
+        try:
+            page = await ClinicalTrialsAdapter(source).search(query(countries=("CN", "JP")))
+            assert page.total == 0
+        finally:
+            await client.aclose()
+    asyncio.run(check())
