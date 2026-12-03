@@ -56,8 +56,8 @@ watch(() => props.dossier.snapshot_id, async (id, before, cleanup) => {
     if (!request.signal.aborted) records.value = page.items
   } catch (cause) { if (!request.signal.aborted) evidenceError.value = message(cause) }
 }, { immediate: true })
-const optional = (value: string) => value.trim() || null
-const count = (value: string) => value === '' ? null : Number(value)
+const optional = (value: string | number) => String(value).trim() || null
+const count = (value: string | number) => String(value).trim() === '' ? null : Number(value)
 const lines = (value: string) => value.split('\n').map(item => item.trim()).filter(Boolean)
 
 async function save() {

@@ -42,8 +42,9 @@ const downloadBusy = ref(false)
 const downloadError = ref('')
 const nextStatus = computed<DossierStatus>(() => dossier.value?.status === 'draft' ? 'reviewed' : 'published')
 const aiSections = {clinical:'Клиническая эффективность',safety:'Безопасность',regulatory:'Регуляторный статус',patents:'Патенты',technology:'Технология',alternatives:'Альтернативы в России',demand:'Спрос в России'} as const
-const agentClaims = computed(() => (dossier.value?.claims || []).filter(c=>c.field_path.startsWith('world_context.ai_analysis.')))
-function sectionClaims(section: string) {return agentClaims.value.filter(c=>c.field_path.startsWith('world_context.ai_analysis.'+section+'.'))}
+const agentClaims = computed(() => (dossier.value?.claims || []).filter(c=>/^(world_context|russian_alternatives)\.ai_analysis\./.test(c.field_path)))
+function sectionClaims(section: string) {return agentClaims.value.filter(c=>c.field_path.split('.')[2] === section)}
+const claimRegion = (path: string) => path.startsWith('russian_alternatives.') ? 'Россия' : 'Международные данные'
 const title = computed(() => {
   const name = dossier.value?.content.passport?.name
   return typeof name === 'string' && name ? name : 'Досье кандидата'
@@ -205,16 +206,17 @@ async function exportFile(format: 'xlsx') {
         @saved="value => { dossier = value; showCohort = false }" />
 
       <RecommendationsPanel id="dossier-recommendations" :dossier-id="id" :can-write="canWrite" />
-      <section v-if="agentClaims.length" class="panel agent-analysis">
+      <section class="panel agent-analysis">
         <h2>Заключение ИИ-аналитика</h2>
         <p class="muted">Предварительные выводы. Цитаты проверены на наличие в сохранённых документах; медицинская и правовая интерпретация требует эксперта.</p>
-        <div class="agent-grid">
+        <p v-if="!agentClaims.length" class="notice">ИИ не сформировал проверяемых утверждений. Ниже доступны фактические данные реестров, включая опубликованные численные результаты.</p>
+        <div v-else class="agent-grid">
           <article v-for="(label, section) in aiSections" :key="section">
             <h3>{{ label }}</h3>
             <p v-if="!sectionClaims(section).length" class="muted">Недостаточно доказательств.</p>
             <div v-for="claim in sectionClaims(section)" :key="claim.id" class="agent-claim">
               <p>{{ claim.value }}</p>
-              <span class="badge">{{ claimStatuses[claim.status] }}</span>
+              <span class="badge">{{ claimRegion(claim.field_path) }} · {{ claimStatuses[claim.status] }}</span>
               <details><summary>Цитата на языке источника</summary><blockquote>{{ claim.excerpt }}</blockquote></details>
               <EvidenceRecord v-if="claim.source_record_id" :id="claim.source_record_id" />
             </div>
@@ -231,7 +233,7 @@ async function exportFile(format: 'xlsx') {
           <h2>Ограничения доказательств</h2>
           <p v-if="dossier.content.limitations.length" class="notice">Часть выводов ограничена доступными доказательствами. Проверьте источники и неподтверждённые утверждения перед принятием решения.</p>
           <p v-else class="muted">Ограничения в досье не зафиксированы.</p>
-          <details v-if="isAdmin && dossier.content.limitations.length"><summary>Подробности ({{ dossier.content.limitations.length }})</summary><ul class="bounded-list"><li v-for="(item,index) in dossier.content.limitations" :key="index">{{ item }}</li></ul></details>
+          <details v-if="dossier.content.limitations.length"><summary>Подробности ({{ dossier.content.limitations.length }})</summary><ul class="bounded-list"><li v-for="(item,index) in dossier.content.limitations" :key="index">{{ item }}</li></ul></details>
         </section>
         <section class="panel">
           <h2>Подтверждение утверждений</h2>

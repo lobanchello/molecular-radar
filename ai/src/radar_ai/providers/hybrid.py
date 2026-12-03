@@ -136,6 +136,8 @@ class HybridProvider:
                 raise AIError("PROVIDER_AUTH_FAILED", 403)
             if r.status_code >= 500:
                 raise AIError("PROVIDER_UNAVAILABLE", 503)
+            if code == "json_validate_failed":
+                raise AIError("MODEL_OUTPUT_INVALID", 502)
             raise AIError("PROVIDER_REJECTED", 502)
         try:
             data = r.json()

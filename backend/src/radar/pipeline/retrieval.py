@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from radar.clients.ai_tools import evidence_fragment
 from radar.core.exceptions.tasks import PermanentError, RateLimitError, TemporaryError
-from radar.pipeline.logic import disease_match
+from radar.pipeline.logic import canonical_text, disease_match
 from radar.pipeline.source_policy import REGIONAL_DOMAINS, domain_matches
 
 log = logging.getLogger(__name__)
@@ -26,11 +26,14 @@ FINAL = 3
 KEYWORDS = {
     "clinical": ("endpoint", "efficacy", "results", "randomized", "placebo", "cohort", "результат", "эффективност", "有効性", "疗效"),
     "safety": ("safety", "adverse", "tolerability", "serious", "нежелательн", "безопасност", "安全性", "副作用"),
-    "regulatory": ("approval", "approved", "regulator", "application", "label", "регистрац", "показани", "承認", "批准"),
+    "regulatory": ("approval", "approved", "regulator", "application", "label", "submission_status", "submission_status_date", "indications and usage", "регистрац", "показани", "承認", "批准"),
     "patents": ("patent", "patent application", "expiry", "intellectual property", "патент", "изобретен", "特許", "专利"),
     "technology": ("manufactur", "formulation", "synthesis", "production", "производств", "синтез", "製造", "生产"),
-    "alternatives": ("standard of care", "comparator", "guideline", "treatment", "рекомендац", "терапи", "лекарствен"),
+    "alternatives": ("standard of care", "comparator", "guideline", "treatment", "dose", "replacement", "рекомендац", "терапи", "лекарствен", "назнача", "лечени", "дозиров", "препарат", "заместительн"),
     "demand": ("prevalence", "incidence", "population", "price", "procurement", "пациент", "распростран", "закупк", "цена", "заболеваем"),
+    "market_economics": ("price", "procurement", "cost", "pack size", "reimbursement", "daily dose", "mg/day", "цена", "стоимост", "закупк", "упаков", "суточная доз", "руб.", "рублей", "рубл", "мг/сут"),
+    "disease_economics": ("prevalence", "incidence", "epidemiolog", "patient registry", "распростран", "заболеваем", "численност", "регистр пациент", "зарегистрировано пациент", "на 100", "на 10", "закупк", "стоимост", "цена"),
+    "dose_economics": ("daily dose", "once daily", "twice daily", "mg/day", "recommended dose", "dosage", "tablet", "capsule", "pack size", "package contains", "how supplied", "bottles of", "суточная доз", "упаков", "мг/сут"),
 }
 
 
@@ -40,6 +43,17 @@ def host_for(row):
 
 def authority(row, sections):
     host = host_for(row)
+    if "regulatory" in sections:
+        if any(domain_matches(host, d) for d in ("fda.gov", "pmda.go.jp", "mhlw.go.jp", "nmpa.gov.cn", "cde.org.cn", "grls.rosminzdrav.ru", "dailymed.nlm.nih.gov")):
+            return 35
+        if domain_matches(host, "clinicaltrials.gov"):
+            return 0
+    if set(sections) & {"dose_economics", "market_economics"} and any(
+        domain_matches(host, d) for d in ("fda.gov", "dailymed.nlm.nih.gov", "pmda.go.jp", "grls.rosminzdrav.ru", "zakupki.gov.ru")
+    ):
+        return 24
+    if "alternatives" in sections and any(domain_matches(host, d) for d in ("cr.minzdrav.gov.ru", "endojournals.ru", "endocrincentr.ru")):
+        return 20
     if any(domain_matches(host, d) for d in (
         "clinicaltrials.gov", "fda.gov", "pmda.go.jp", "mhlw.go.jp",
         "nmpa.gov.cn", "cde.org.cn", "grls.rosminzdrav.ru", "cr.minzdrav.gov.ru",
@@ -87,11 +101,17 @@ def structured_outcomes(row, sections):
 
 
 def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
-    name = job["name"].casefold()
-    terms = {name}
+    name = canonical_text(job["name"])
+    terms = {job["name"].casefold()}
     for molecule in molecules:
-        if molecule["name"].casefold() == name:
-            terms.update(a.casefold() for a in molecule.get("aliases", []) if a)
+        if name in {canonical_text(molecule["name"]), *(canonical_text(a) for a in molecule.get("aliases", []) if a)}:
+            terms.update(a.casefold() for a in [molecule["name"], *molecule.get("aliases", [])] if a)
+    terms.update(a.casefold() for a in job.get("aliases", []) if a)
+    # Hyphen/space variations in investigational codes are equivalent for matching only.
+    normalized_terms = {re.sub(r"[^\w]", "", t) for t in terms if len(re.sub(r"[^\w]", "", t)) >= 4}
+    def mentions_candidate(text):
+        normalized = re.sub(r"[^\w]", "", text)
+        return any(t in text for t in terms) or any(t in normalized for t in normalized_terms)
     dictionary = job.get("disease_scope")
     keywords = tuple(k for section in sections for k in KEYWORDS.get(section, ()))
     preferred = set(job.get("records", [])) | set(job.get("extra", []))
@@ -100,10 +120,13 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
     structured_keys = set()
     for row in rows:
         folded = row.content.casefold()
-        identity = disease_match([row.content], dictionary) if dictionary else any(t in folded for t in terms)
+        identity = disease_match([row.content], dictionary) if dictionary else mentions_candidate(folded)
         if dictionary and not identity:
             continue
-        if not identity and str(row.id) not in preferred:
+        if not identity and str(row.id) not in attributable:
+            continue
+        # Search leads are not attribution. Never admit a drug-specific document solely because a search returned it.
+        if not dictionary and str(row.id) not in attributable and not mentions_candidate(folded):
             continue
         if set(sections) <= {"patents", "technology"}:
             # A clinical protocol's copyright or trial claim is not a patent or production disclosure.
@@ -112,6 +135,25 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             if not legal and not explicit:
                 continue
         rank = authority(row, sections)
+        # Registry protocols are not regulatory decisions. FDA application objects
+        # use terse submission_status codes rather than the word "approved".
+        payload = getattr(row, "raw_payload", None)
+        if sections == ("regulatory",) and isinstance(payload, dict) and payload.get("protocolSection"):
+            continue
+        if "regulatory" in sections and domain_matches(host_for(row), "fda.gov") and isinstance(payload, dict):
+            for key in ("submissions", "products", "openfda"):
+                obj = payload.get(key)
+                if not obj:
+                    continue
+                entries = obj if isinstance(obj, list) else [obj]
+                for item in entries[:12]:
+                    encoded = json.dumps(item, ensure_ascii=False, sort_keys=True)
+                    at = row.content.find(encoded)
+                    if at >= 0:
+                        size = min(CHUNK, len(encoded))
+                        # Prioritize the actual disposition and date over marketing metadata.
+                        weight = 42 if key == "submissions" and isinstance(item, dict) and item.get("submission_status") == "AP" else 25
+                        scored.append((rank + weight, str(row.id), at, size, row))
         if str(row.id) in attributable:
             for score, at, size in structured_outcomes(row, sections):
                 scored.append((score + rank, str(row.id), at, size, row))
@@ -122,11 +164,11 @@ def lexical_shortlist(job, rows, molecules, sections, *, limit=SHORTLIST):
             if not fragment.strip():
                 continue
             value = fragment.casefold()
-            mentions = sum(t in value for t in terms)
+            mentions = mentions_candidate(value)
             matches = sum(k in value for k in keywords)
             if not matches:
                 continue
-            if "demand" in sections and not re.search(r"\d", value):
+            if set(sections) & {"demand", "market_economics", "disease_economics", "dose_economics"} and not re.search(r"\d", value):
                 continue
             score = rank + 4 * bool(mentions) + 2 * matches + bool(str(row.id) in preferred)
             chunks.append((score, start, min(CHUNK, len(row.content) - start)))

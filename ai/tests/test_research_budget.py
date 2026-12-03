@@ -86,3 +86,32 @@ async def test_reported_research_overspend_is_retained_and_stops_the_next_call()
         await engine.research(request.model_copy(update={"used": response.usage}))
     assert error.value.code == "RUN_BUDGET_EXHAUSTED"
     assert provider.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_identical_current_search_reuses_only_public_leads_without_credit():
+    class Provider:
+        research_model = "tavily:agent"
+        calls = 0
+
+        async def research(self, model, prompt):
+            self.calls += 1
+            return ["https://example.org/study"], Usage(requests=1, tool_calls=1)
+
+    provider = Provider()
+    engine = Engine(settings().model_copy(update={"ai_tavily_daily_limit": 1}), provider)
+    today = datetime.now(UTC).date()
+    req = ResearchRequest.model_validate({
+        "context": {"run_id": uuid4(), "attempt_id": uuid4(), "trace_id": uuid4(),
+                    "disease": "Synthetic condition", "period_start": today,
+                    "period_end": today, "as_of": today},
+        "task": "Synthetic query", "domains": ["example.org"], "mode": "search",
+    })
+    first = await engine.research(req)
+    second = await engine.research(req)
+    assert first.result == second.result
+    assert second.usage.requests == second.usage.tool_calls == 0
+    assert provider.calls == 1
+    with pytest.raises(AIError) as error:
+        await engine.research(req.model_copy(update={"task": "Different query"}))
+    assert error.value.code == "SEARCH_DAILY_LIMIT"

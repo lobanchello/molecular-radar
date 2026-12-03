@@ -117,7 +117,7 @@ def test_empty_primary_search_reaches_checkpointed_grounded_ranking(monkeypatch)
             assert path == "extract" and evidence[0]["text"] == TEXT
             return {"status": "completed", "result": result}
 
-    async def retrieve(attempt, pairs, collection, urls):
+    async def retrieve(attempt, pairs, collection, urls, *, registry=None):
         assert urls == ["https://clinicaltrials.gov/study/XYZ"]
         return [str(row.id)], []
 
@@ -198,7 +198,7 @@ def test_pinned_document_uses_https_hostname_for_tls_and_no_redirect(monkeypatch
         ) as http:
             text, sha256 = await read_document(http, "https://www.pmda.go.jp/public")
             assert text == "Recorded study." and len(sha256) == 64
-            with pytest.raises(ValueError, match="HTTP 302"):
+            with pytest.raises(ValueError, match="Unsafe document redirect"):
                 await read_document(http, "https://www.pmda.go.jp/redirect")
         assert len(calls) == 2
 

@@ -20,6 +20,7 @@ from radar.pipeline.agent_workflow import (
 )
 from radar.pipeline.agent_workflow import (
     agent_step,
+    finish_incomplete,
     checkpoint,
     rank_candidates,
     unpack_collection,
@@ -119,6 +120,7 @@ class RadarPipelineExecutor:
                 "radar-release-1.1",
                 "radar-release-2",
                 "radar-release-3",
+                "radar-release-3.1",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -582,7 +584,7 @@ class RadarPipelineExecutor:
                         "AI analysis incomplete: stopped by owner or remaining time budget exhausted"
                     )
                     for job in state["jobs"]:
-                        job["step"] = "done"
+                        finish_incomplete(job, "owner_stop" if context.statistics.get("control") == "stop_requested" else "time_budget")
                 elif discovery and discovery["step"] != "done" and browser_ready:
                     async with DurableAIClient(
                         self.attempt,
@@ -628,7 +630,7 @@ class RadarPipelineExecutor:
                             if (datetime.now(UTC) - (context.started_at or context.created_at)).total_seconds() + 15 >= settings.pipeline_live_budget_seconds:
                                 state["notes"].append("Live analysis time budget exhausted; remaining sections not evaluated")
                                 for job in state["jobs"]:
-                                    job["step"] = "done"
+                                    finish_incomplete(job, "time_budget")
                                 await checkpoint(self.attempt, state, collected, stage="analyzing")
                                 break
                             try:
@@ -790,6 +792,10 @@ class RadarPipelineExecutor:
                 "agent_candidates_done": sum(
                     j["step"] == "done" for j in (state or {}).get("jobs", [])
                 ),
+                "agent_candidates_interrupted": sum(
+                    bool(j.get("finish_reason")) for j in (state or {}).get("jobs", [])
+                ),
+                "browser_disabled_reason": (state or {}).get("browser_disabled_reason"),
                 "agent_candidates_analyzed": sum(
                     bool(j.get("analysis")) for j in (state or {}).get("jobs", [])
                 ),
@@ -938,7 +944,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         shared = result.get("russia_disease_evidence") or {}
         common_observations = shared.get("observations", [])
-        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") == VERSION else None
+        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") in {"radar-release-3.1", VERSION} else None
         if observations or common_observations or shared.get("assessment") or cohort_draft:
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),

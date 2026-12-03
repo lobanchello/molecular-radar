@@ -2,9 +2,10 @@
 import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ApiError, api, download, type Page } from '../../api/client'
+import { ApiError, api, currentUser, download, type Page } from '../../api/client'
 import BarChart from './BarChart.vue'
 import FieldIssue from './FieldIssue.vue'
+import TargetCohortForm from './TargetCohortForm.vue'
 import PageNav from './PageNav.vue'
 import { dateLabel, fieldIssues, message, scenarioKinds, toJson, usePage, type Dossier, type Scenario, type Schema } from './data'
 
@@ -40,6 +41,7 @@ const latest = reactive<Partial<Record<Kind, Scenario>>>({})
 const selected = ref<Scenario>()
 const outcome = ref<Outcome>()
 const dossier = ref<Dossier>()
+const showCohort = ref(false)
 const canWrite = useRunWrite(() => dossier.value?.content.run_id)
 const sourceRecords = ref<Schema<'SourceRecordSummary'>[]>([])
 const loading = ref(false)
@@ -149,6 +151,45 @@ function parameterEvidence(autoPlan = false) {
   }))
 }
 
+function prepareAssumptions() {
+  // Explicit action only: complete metadata for user-entered values, never invent a value.
+  const units: Record<NumericKey, string> = {
+    population: 'чел.', eligibility_share: 'доля', access_share: 'доля', uptake_share: 'доля',
+    monthly_dropout_share: 'доля/мес.', launch_year: 'год', launch_month: 'месяц',
+    daily_dose: values.dose_unit.trim() ? values.dose_unit.trim() + '/сут' : '',
+    package_amount: values.dose_unit.trim(), dose_unit: values.dose_unit.trim(), net_price: 'RUB/упаковка',
+  }
+  const denominators: Partial<Record<NumericKey, string>> = {
+    eligibility_share: 'Исходная популяция', access_share: 'Подходящие пациенты',
+    uptake_share: 'Пациенты с доступом', monthly_dropout_share: 'Пациенты на терапии в течение месяца',
+  }
+  const day = new Date().toISOString().slice(0, 10)
+  const actor = currentUser.value?.username ?? ''
+  for (const { key, share: isShare } of parameters) {
+    if (!values[key].trim()) continue
+    const e = evidence[key]
+    if (!e.source_record_id && !e.assumption) e.assumption = 'Экспертное сценарное допущение; значение введено пользователем, не подтверждено источником.'
+    if (!e.date) e.date = day
+    if (!e.responsible) e.responsible = actor
+    if (!e.unit) e.unit = units[key]
+    if (!e.denominator) e.denominator = denominators[key] ?? ''
+    if (!e.range) {
+      const value = values[key].trim().replace(',', '.')
+      const parsed = Number(value)
+      e.range = isShare && Number.isFinite(parsed) ? String(parsed / 100) : values[key].trim()
+    }
+  }
+  if (months.every(value => value.trim() !== '')) {
+    const e = evidence.monthly_new_patients
+    if (!e.source_record_id && !e.assumption) e.assumption = 'План новых пациентов задан пользователем.'
+    if (!e.date) e.date = day
+    if (!e.responsible) e.responsible = actor
+    if (!e.unit) e.unit = 'чел./мес.'
+    if (!e.range) e.range = 'Введённый план по 12 месяцам'
+  }
+  draftChanged.value = true
+}
+
 function marketInputs(autoPlan = false): Inputs {
   if (!values.dose_unit.trim()) throw new Error('Укажите единицу дозировки и упаковки.')
   return {
@@ -183,7 +224,7 @@ function fill(scenario?: Scenario) {
   const criteria = dossier.value?.content.target_cohort?.criteria
   if (!input && criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
     const { population, population_min, population_max, source_record_id, assumption, assessment_date, responsible } = (criteria as Record<string, unknown>)
-    if (typeof population === 'number' && typeof population_min === 'number' && typeof population_max === 'number') {
+    if (typeof population === 'number' && Number.isSafeInteger(population) && population >= 0) {
       values.population = String(population)
       Object.assign(evidence.population, {
         source_record_id: typeof source_record_id === 'string' ? source_record_id : '',
@@ -191,7 +232,8 @@ function fill(scenario?: Scenario) {
         date: typeof assessment_date === 'string' ? assessment_date : '',
         responsible: typeof responsible === 'string' ? responsible : '',
         unit: 'чел.',
-        range: JSON.stringify([population_min, population_max]),
+        range: typeof population_min === 'number' && typeof population_max === 'number'
+          ? JSON.stringify([population_min, population_max]) : String(population),
       })
     }
   }
@@ -240,6 +282,7 @@ async function load() {
   loadError.value = ''
   comparisonError.value = ''
   dossier.value = undefined
+  showCohort.value = false
   sensitivityResults.value = []
   scenarioNotes.value = []
   sourceRecords.value = []
@@ -376,7 +419,11 @@ const charts = computed(() => {
     <p v-if="loading" class="notice" role="status">Загружаем сценарии…</p>
     <div v-else-if="loadError" class="notice error" role="alert">{{ loadError }} <button @click="load">Повторить</button></div>
     <template v-else-if="dossier">
-      <p v-if="!dossier.cohort_id" class="notice">Для расчёта укажите российскую целевую когорту в досье.</p>
+      <div v-if="!dossier.cohort_id" class="notice">
+        <p>Для сохранения расчёта нужна российская целевая когорта. Можно подготовить её прямо здесь.</p>
+        <button v-if="canWrite && dossier.status !== 'published'" type="button" @click="showCohort = !showCohort">{{ showCohort ? 'Скрыть форму' : 'Подготовить целевую когорту' }}</button>
+      </div>
+      <TargetCohortForm v-if="showCohort && canWrite" :dossier="dossier" @saved="value => { dossier = value; showCohort = false; if (!draftChanged) fill(selected) }" />
       <section class="panel market-section">
         <h2>Готовность расчёта</h2>
         <p v-if="!observations.length" class="muted">В этом выпуске нет подтверждаемых числовых экономических наблюдений. Это пробел данных, не нулевая потребность.</p>
@@ -487,6 +534,10 @@ const charts = computed(() => {
             </label>
           </div>
           <h3>Источники и допущения</h3>
+          <div class="notice">
+            <p>Если подтверждённых рыночных данных нет, можно вручную ввести сценарные предположения. Программа не подставляет вымышленные значения; заполните числа и явно отметьте их как экспертные допущения.</p>
+            <button type="button" :disabled="pending" @click="prepareAssumptions">Заполнить недостающие обоснования введённых значений</button>
+          </div>
           <datalist id="market-evidence-records"><option v-for="record in sourceRecords" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
           <details v-for="param in evidenceParameters" :key="param.key" class="parameter">
             <summary>{{ param.label }} <span v-if="evidence[param.key].date" class="muted">· {{ dateLabel(evidence[param.key].date) }}</span></summary>

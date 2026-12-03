@@ -59,7 +59,7 @@ def verify_output(output, req):
 
 def filter_grounded(output, req):
     """Keep independent grounded items; never weaken exact quotation validation."""
-    check_input(req)
+    records = check_input(req)
     field = ("claims" if isinstance(output, CandidateSection) else
              "observations" if isinstance(output, MarketEvidence) else
              "rationale" if isinstance(output, Recommendation) else None)
@@ -68,6 +68,19 @@ def filter_grounded(output, req):
     values = getattr(output, field)
     kept = []
     for value in values:
+        # Repair only a wrong locator when the exact original quote occurs in
+        # exactly one supplied fragment of the SAME record. Never change UUID or quote.
+        if isinstance(output, (CandidateSection, MarketEvidence)):
+            corrected = []
+            for ref in value.evidence:
+                original = records.get((ref.source_record_id, ref.locator))
+                if original is not None and ref.quote.strip() and ref.quote in original.text:
+                    corrected.append(ref)
+                    continue
+                matches = [e for (rid, _), e in records.items()
+                           if rid == ref.source_record_id and ref.quote.strip() and ref.quote in e.text]
+                corrected.append(ref.model_copy(update={"locator": matches[0].locator}) if len(matches) == 1 else ref)
+            value = value.model_copy(update={"evidence": corrected})
         try:
             verify_output(value, req)
         except AIError as exc:

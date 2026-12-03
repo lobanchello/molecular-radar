@@ -10,6 +10,7 @@ from radar.pipeline.extraction import ai_context
 from radar.pipeline.research_web import BROWSER_ROUND_LIMIT, retrieve
 from radar.pipeline.retrieval import lexical_shortlist
 from radar.pipeline.source_policy import regional_terms
+from radar.pipeline.search_budget import disable_search, search_time_available
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,8 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
     index = shared["index"]
     try:
         if step == "search":
-            if index >= len(SEARCHES) or state.get("browser_searches", 0) >= BROWSER_ROUND_LIMIT:
+            if (index >= len(SEARCHES) or state.get("browser_searches", 0) >= BROWSER_ROUND_LIMIT
+                    or not search_time_available(attempt.run, state)):
                 shared["step"] = "market"
             else:
                 task, domains = SEARCHES[index]
@@ -56,7 +58,7 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
             state["notes"].extend(notes)
             shared["step"] = "search"
         elif step == "market":
-            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("demand",), limit=3)
+            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("disease_economics",), limit=2 if shared.get("market_retry") else 3)
             if corpus:
                 answer = await ai.analyze("market-evidence", context, corpus,
                     f"Candidate_name must be {name[:120]}. Analyze the DISEASE in Russia, not a drug. Extract explicitly reported Russian patient counts, prevalence and access observations. Preserve denominator, age, form and exact quotes; no extrapolation.")
@@ -66,7 +68,7 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
                 state["notes"].append("Russian disease market: no grounded numeric observations")
             shared["step"] = "alternatives"
         elif step == "alternatives":
-            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("alternatives",), limit=2)
+            corpus = lexical_shortlist(job, region_rows(rows, pairs, True), [], ("alternatives",), limit=3)
             if corpus:
                 answer = await ai.analyze("candidate-section", context, corpus,
                     f"Candidate: {name[:120]}. Disease-level Russian standard treatment, not candidate approval. Requested sections: alternatives. Give exact cited Russian claims; do not infer availability.")
@@ -81,12 +83,17 @@ async def shared_russia_step(attempt, ai, state, collected, pairs, rows, *, regi
         # Optional common research must not monopolize the remaining candidate time.
         log.info("shared_russia_incomplete stage=%s error=%s", step, type(exc).__name__)
         state["notes"].append(f"Russian disease research incomplete at {step}: {type(exc).__name__}")
-        if step == "search":
+        if step == "search" and disable_search(state, exc):
+            shared["step"] = "market"
+        elif step == "search":
             shared["index"] += 1
         elif step == "fetch":
             shared["step"] = "search"
         elif step == "market":
-            shared["step"] = "alternatives"
+            if getattr(exc, "code", None) in {"MODEL_OUTPUT_INVALID", "PROVIDER_REJECTED"} and not shared.get("market_retry"):
+                shared["market_retry"] = True
+            else:
+                shared["step"] = "alternatives"
         else:
             shared["step"] = "done"
     await checkpoint(attempt, state, collected, stage="researching" if step in {"search", "fetch"} else "analyzing")

@@ -151,7 +151,9 @@ async function exportRun(format: 'xlsx') {
   </header>
   <section v-if="run" class="panel">
     <h2>Аналитические результаты</h2>
-    <p>Кандидатов для углублённого анализа: {{ run.statistics.agent_candidates_total ?? '—' }}. Обработано: {{ run.statistics.agent_candidates_done ?? '—' }}.</p>
+    <p>Кандидатов для углублённого анализа: {{ run.statistics.agent_candidates_total ?? '—' }}. Этапы завершены: {{ run.statistics.agent_candidates_done ?? '—' }}.</p>
+    <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'">Кандидатов с проверяемыми выводами ИИ: {{ run.statistics.agent_candidates_analyzed }}. Заключения по РФ: {{ run.statistics.agent_candidates_analyzed_russia ?? '—' }}. Экономические наблюдения: {{ run.statistics.market_candidates_with_observations ?? '—' }}.</p>
+    <p v-if="run.status === 'partial'" class="muted">Завершение этапов не означает полноту доказательств.</p>
     <RouterLink class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
   </section>
   <p v-if="exportFeedback" class="notice" role="alert">{{ exportFeedback }}</p>

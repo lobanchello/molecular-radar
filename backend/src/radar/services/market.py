@@ -43,12 +43,16 @@ def comparable_dose_unit(unit):
 
 def parameter_range(key, evidence, value):
     bounds = evidence.range
-    if not isinstance(bounds, dict) or not ({"min", "max"} & bounds.keys()):
-        return  # Free-text ranges remain valid evidence annotations.
     if not isinstance(value, (int, Decimal)):
         return  # A textual or monthly parameter has no scalar numerical range.
+    if isinstance(bounds, dict) and ({"min", "max"} & bounds.keys()):
+        pair = (bounds.get("min"), bounds.get("max"))
+    elif isinstance(bounds, list) and len(bounds) == 2:
+        pair = bounds
+    else:
+        return  # Free-text ranges remain valid evidence annotations.
     try:
-        lower, upper = Decimal(str(bounds["min"])), Decimal(str(bounds["max"]))
+        lower, upper = (Decimal(str(item)) for item in pair)
         if not lower.is_finite() or not upper.is_finite() or lower > upper:
             raise ValueError
     except (KeyError, InvalidOperation, ValueError) as exc:

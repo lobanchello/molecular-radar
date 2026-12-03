@@ -368,6 +368,7 @@ def dossier_report(wb, data):
     market = content.get("russian_alternatives")
     market_data = market if isinstance(market, dict) else {}
     observations = []
+    source_urls = {str(r.get("id")): r.get("url") for r in _rows(data.get("evidence_records"))}
     for item in _rows(market_data.get("market_observations")):
         evidence = _rows(item.get("evidence")) or [{}]
         for ref in evidence:
@@ -375,13 +376,13 @@ def dossier_report(wb, data):
                 item.get("observation_scope") or "candidate", item.get("key"),
                 item.get("value"), item.get("unit"), item.get("denominator"),
                 item.get("scope"), item.get("country"), ref.get("source_record_id"),
-                ref.get("quote"), "Требуется проверка",
+                ref.get("quote"), "Требуется проверка", source_urls.get(str(ref.get("source_record_id"))),
             ))
     report_sheet(
         wb, "Экономические наблюдения",
         ["Уровень", "Параметр", "Значение", "Единица", "Знаменатель",
-         "Контекст", "Страна", "Источник", "Цитата", "Статус"],
-        observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24],
+         "Контекст", "Страна", "Источник", "Цитата", "Статус", "URL"],
+        observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24, 65], url_column=11,
     )
     draft = market_data.get("target_cohort_draft")
     if isinstance(draft, dict):
@@ -443,6 +444,19 @@ def dossier_report(wb, data):
         ["Запись", "Территория", "Правообладатель", "Статус", "Сведения"],
         patents,
         [28, 18, 32, 24, 75],
+    )
+    report_sheet(
+        wb, "Аналитические выводы",
+        ["Регион", "Раздел", "Утверждение", "Статус проверки", "Цитата", "ID источника", "URL"],
+        [
+            ("Россия" if str(c.get("field_path", "")).startswith("russian_alternatives.") else "Международный",
+             _LABELS.get(str(c["field_path"]).split(".")[2], str(c["field_path"]).split(".")[2]),
+             c.get("value"), STATUS.get(c.get("status"), "Нет сведений"), c.get("excerpt"),
+             c.get("source_record_id"), source_urls.get(str(c.get("source_record_id"))))
+            for c in _rows(data.get("claims"))
+            if str(c.get("field_path", "")).startswith(("world_context.ai_analysis.", "russian_alternatives.ai_analysis."))
+            and len(str(c["field_path"]).split(".")) >= 4
+        ], [18, 30, 75, 22, 75, 40, 65], url_column=7,
     )
     report_sheet(
         wb,

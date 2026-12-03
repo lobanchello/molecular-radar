@@ -16,6 +16,7 @@ TABLES = {
     "events",
     "sources",
     "source_records",
+    "evidence_chunks",
     "runs",
     "source_runs",
     "snapshots",
