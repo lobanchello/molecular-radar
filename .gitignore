@@ -42,3 +42,6 @@ Thumbs.db
 /backend/data/imports/*
 !/backend/data/imports/README.md
 /backups/
+
+frontend/test-results/
+frontend/playwright-report/
