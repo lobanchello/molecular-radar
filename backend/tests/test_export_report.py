@@ -122,3 +122,28 @@ def test_missing_scenario_has_blank_editable_model_not_zero_forecast():
     assert '""' in model["I28"].value
     assert "ЧЕРНОВИК" in model["B29"].value
     assert "Обоснование параметров" in workbook.sheetnames
+
+
+def test_market_export_contains_all_three_calculations_and_evidence():
+    from copy import deepcopy
+    from radar.services.exports import economic_source_ids
+    from uuid import uuid4
+
+    rid = str(uuid4())
+    inputs = {
+        "population": 100, "eligibility_share": ".5", "access_share": ".8",
+        "uptake_share": ".2", "monthly_dropout_share": "0", "launch_year": 2027,
+        "launch_month": 1, "daily_dose": 1, "package_amount": 30, "net_price": 300,
+        "monthly_new_patients": [8] + [0] * 11, "dose_unit": "mg",
+        "parameter_evidence": {"net_price": {"source_record_id": rid, "unit": "RUB",
+                                             "assumption": "Test input", "date": "2026-01-01"}},
+    }
+    scenarios = [{"kind": kind, "version": 1, "inputs": deepcopy(inputs),
+                  "formula_version": FORMULA_VERSION,
+                  "results": {"annual_packs": "10", "annual_revenue": "3000"}}
+                 for kind in ("low", "base", "high")]
+    workbook = workbook_for("dossier", {"market_scenarios": scenarios})
+    assert {"Экономическая модель", "Модель — пессимистичная",
+            "Модель — оптимистичная", "Обоснование параметров"} <= set(workbook.sheetnames)
+    assert workbook["Обоснование параметров"]["H2"].value == rid
+    assert set(economic_source_ids(scenarios)) == {rid}

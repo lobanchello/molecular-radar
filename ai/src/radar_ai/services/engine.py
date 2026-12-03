@@ -2,6 +2,8 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
+from collections import OrderedDict
 
 from prometheus_client import Counter, Histogram
 
@@ -33,6 +35,8 @@ class Engine:
         self.provider = provider
         self.budget = BudgetManager(settings)
         self.sem = asyncio.Semaphore(settings.ai_concurrency)
+        # Only public URL leads, never documents, user data or model conclusions.
+        self.search_cache = OrderedDict()
 
     def reply(self, model, usage, **kwargs):
         return Reply(model=model, prompt_version=VERSION, usage=usage, **kwargs)
@@ -114,13 +118,25 @@ class Engine:
         if req.used.tool_calls + 1 > self.s.ai_max_tool_calls:
             raise AIError("RUN_BUDGET_EXHAUSTED", 422)
         self.budget.check_run(req.used, estimate, requests=2 if planned else 1)
+        cache_key = hashlib.sha256((str(req.context.as_of) + "\n" + prompt).encode()).hexdigest()
         async with self.sem:
+            # Cache only identical deterministic searches on the same UTC date.
+            cached = self.search_cache.get(cache_key) if model == "tavily:search" else None
+            if cached and time.monotonic() - cached[0] < 1800:
+                self.search_cache.move_to_end(cache_key)
+                log.info("search_cache_hit run_id=%s", req.context.run_id)
+                return self.reply(model, Usage(), status="completed", result={"urls": list(cached[1])})
             if is_search:
                 await self.budget.reserve_search()
             reservation = await self.budget.reserve(self.s.ai_fast_model if planned else model, estimate)
             try:
                 urls, usage = await self.provider.research(model, prompt)
                 await self.budget.reconcile(reservation, usage.tokens)
+                if model == "tavily:search" and urls:
+                    self.search_cache[cache_key] = (time.monotonic(), tuple(urls))
+                    self.search_cache.move_to_end(cache_key)
+                    while len(self.search_cache) > 128:
+                        self.search_cache.popitem(last=False)
                 CALLS.labels(model, "ok").inc()
                 TOKENS.labels(model, "input").inc(usage.input_tokens)
                 TOKENS.labels(model, "output").inc(usage.output_tokens)

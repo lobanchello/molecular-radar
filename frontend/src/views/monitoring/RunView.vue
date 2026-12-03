@@ -179,7 +179,9 @@ watch([runId, retry], ([id], _prior, clean) => {
       <div v-if="typeof run.statistics.agent_candidates_total === 'number'" class="agent-progress">
         <strong>Этапы завершены для кандидатов: {{ run.statistics.agent_candidates_done ?? 0 }} / {{ run.statistics.agent_candidates_total }}</strong>
         <progress :value="Number(run.statistics.agent_candidates_done ?? 0)" :max="Math.max(1, Number(run.statistics.agent_candidates_total))" />
-        <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Получено заключений с проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
+        <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'" class="muted">Кандидатов с заключениями и проверяемыми цитатами: {{ run.statistics.agent_candidates_analyzed }}</p>
+        <p v-if="Number(run.statistics.agent_candidates_interrupted ?? 0) > 0" class="notice">Досрочно завершена обработка кандидатов: {{ run.statistics.agent_candidates_interrupted }}. Необработанные разделы не считаются подтверждёнными.</p>
+        <p v-if="run.statistics.browser_disabled_reason" class="notice">Дополнительный веб-поиск остановлен ({{ run.statistics.browser_disabled_reason }}). Используются уже сохранённые источники.</p>
         <p v-if="typeof run.statistics.agent_candidates_analyzed_russia === 'number'" class="muted">Заключения по России: {{ run.statistics.agent_candidates_analyzed_russia }}</p>
         <p v-if="typeof run.statistics.market_candidates_with_observations === 'number'" class="muted">Кандидатов с экономическими наблюдениями: {{ run.statistics.market_candidates_with_observations }}</p>
         <div v-for="item in regionalSearch" :key="item.candidate" class="muted">

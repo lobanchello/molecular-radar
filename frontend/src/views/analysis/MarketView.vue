@@ -2,7 +2,7 @@
 import { useRunWrite } from '../../api/ownership'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ApiError, api, download, type Page } from '../../api/client'
+import { ApiError, api, currentUser, download, type Page } from '../../api/client'
 import BarChart from './BarChart.vue'
 import FieldIssue from './FieldIssue.vue'
 import PageNav from './PageNav.vue'
@@ -147,6 +147,45 @@ function parameterEvidence(autoPlan = false) {
       responsible: source.responsible.trim(), unit: source.unit.trim(), denominator: source.denominator.trim() || null }
     return [key, item]
   }))
+}
+
+function prepareAssumptions() {
+  // Explicit action only: complete metadata for user-entered values, never invent a value.
+  const units: Record<NumericKey, string> = {
+    population: 'чел.', eligibility_share: 'доля', access_share: 'доля', uptake_share: 'доля',
+    monthly_dropout_share: 'доля/мес.', launch_year: 'год', launch_month: 'месяц',
+    daily_dose: values.dose_unit.trim() ? values.dose_unit.trim() + '/сут' : '',
+    package_amount: values.dose_unit.trim(), dose_unit: values.dose_unit.trim(), net_price: 'RUB/упаковка',
+  }
+  const denominators: Partial<Record<NumericKey, string>> = {
+    eligibility_share: 'Исходная популяция', access_share: 'Подходящие пациенты',
+    uptake_share: 'Пациенты с доступом', monthly_dropout_share: 'Пациенты на терапии в течение месяца',
+  }
+  const day = new Date().toISOString().slice(0, 10)
+  const actor = currentUser.value?.username ?? ''
+  for (const { key, share: isShare } of parameters) {
+    if (!values[key].trim()) continue
+    const e = evidence[key]
+    if (!e.source_record_id && !e.assumption) e.assumption = 'Экспертное сценарное допущение; значение введено пользователем, не подтверждено источником.'
+    if (!e.date) e.date = day
+    if (!e.responsible) e.responsible = actor
+    if (!e.unit) e.unit = units[key]
+    if (!e.denominator) e.denominator = denominators[key] ?? ''
+    if (!e.range) {
+      const value = values[key].trim().replace(',', '.')
+      const parsed = Number(value)
+      e.range = isShare && Number.isFinite(parsed) ? String(parsed / 100) : values[key].trim()
+    }
+  }
+  if (months.every(value => value.trim() !== '')) {
+    const e = evidence.monthly_new_patients
+    if (!e.source_record_id && !e.assumption) e.assumption = 'План новых пациентов задан пользователем.'
+    if (!e.date) e.date = day
+    if (!e.responsible) e.responsible = actor
+    if (!e.unit) e.unit = 'чел./мес.'
+    if (!e.range) e.range = 'Введённый план по 12 месяцам'
+  }
+  draftChanged.value = true
 }
 
 function marketInputs(autoPlan = false): Inputs {
@@ -488,6 +527,10 @@ const charts = computed(() => {
             </label>
           </div>
           <h3>Источники и допущения</h3>
+          <div class="notice">
+            <p>Если подтверждённых рыночных данных нет, можно вручную ввести сценарные предположения. Программа не подставляет вымышленные значения; заполните числа и явно отметьте их как экспертные допущения.</p>
+            <button type="button" :disabled="pending" @click="prepareAssumptions">Заполнить недостающие обоснования введённых значений</button>
+          </div>
           <datalist id="market-evidence-records"><option v-for="record in sourceRecords" :key="record.id" :value="record.id">{{ record.title || record.external_id }}</option></datalist>
           <details v-for="param in evidenceParameters" :key="param.key" class="parameter">
             <summary>{{ param.label }} <span v-if="evidence[param.key].date" class="muted">· {{ dateLabel(evidence[param.key].date) }}</span></summary>

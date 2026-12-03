@@ -265,6 +265,7 @@ async def checkpoint(attempt, state, collected, *, stage):
             "ai_reported_input_tokens": sum(u.get("input_tokens", 0) for u in usage),
             "ai_reported_output_tokens": sum(u.get("output_tokens", 0) for u in usage),
             "agent_candidates_done": sum(j["step"] == "done" for j in state["jobs"]),
+            "agent_candidates_interrupted": sum(bool(j.get("finish_reason")) for j in state["jobs"]),
             "agent_candidates_total": len(state["jobs"]),
             "agent_candidates_analyzed": sum(
                 bool(j.get("analysis")) for j in state["jobs"]
@@ -346,6 +347,15 @@ def section_assessment(answer, job, corpus, sections):
     return clean
 
 
+def finish_incomplete(job, reason):
+    statuses = job.setdefault("section_status", {})
+    for label, _, _ in ANALYSIS_TASKS:
+        statuses.setdefault(label, "not_evaluated")
+    if job["step"] != "done":
+        job["finish_reason"] = reason
+    job["step"] = "done"
+
+
 def advance_section(job, status):
     index = job.get("section_cursor", 0)
     label, _, _ = ANALYSIS_TASKS[index]
@@ -360,6 +370,9 @@ def advance_section(job, status):
     elif job.get("baseline_first") and index == 1 and not job.get("research_complete"):
         # Analyze clinical/regulatory evidence before spending quota on regional leads.
         job["step"] = "research"
+    elif job.get("baseline_first") and index == 3 and not job.get("market_attempted"):
+        # Economics is a core deliverable, not an afterthought following legal analysis.
+        job["step"] = "market"
     else:
         job["step"] = "rag" if index + 1 < len(ANALYSIS_TASKS) else "decision"
 
@@ -524,7 +537,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                 job["step"] = "rag"
             else:
                 job["step"] = "decision"
-        elif step == "decision":
+        elif step in {"market", "decision"}:
             if not job.get("market_attempted"):
                 # One bounded economic extraction, no additional model call without evidence.
                 # Preserve raw observations separately; do not silently make them MarketInputs.
@@ -554,9 +567,18 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                     else:
                         state["outputs"].append({"role": "market_analyst", "candidate": job["name"], "response": answer})
                         job["market_observations"] = market_observations(answer, job["name"], corpus)
+                        if not job["market_observations"]:
+                            state["notes"].append(f"AI market incomplete for {job['name']}: no grounded numeric observations")
+                    if step == "market" and job["market_attempted"]:
+                        job["step"] = "rag"
                     state["cursor"] = (idx + 1) % len(jobs)
                     await checkpoint(attempt, state, collected, stage="analyzing")
                     raise StageDeferred(0)
+                state["notes"].append(f"AI market incomplete for {job['name']}: no suitable economic evidence")
+            if step == "market":
+                job["step"] = "rag"
+                await checkpoint(attempt, state, collected, stage="analyzing")
+                raise StageDeferred(0)
             missing = next((i for i, (label, _, _) in enumerate(ANALYSIS_TASKS)
                             if job.get("section_status", {}).get(label) != "grounded"), None)
             from radar.core.config import settings
@@ -613,7 +635,10 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             job["search_round"] = job.get("search_round", 0) + 1
             job["step"] = "research"
         elif step in {"api", "fetch"}:
-            job["step"] = "research"
+            job["step"] = "rag" if step == "api" and job.get("baseline_first") else "research"
+        elif step == "market":
+            job["market_attempted"] = True
+            job["step"] = "rag"
         elif step == "gap_fetch":
             job["step"] = "decision"
         else:
@@ -621,7 +646,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
     except BudgetExhausted:
         state["notes"].append("AI run budget exhausted; remaining analysis incomplete")
         for item in jobs:
-            item["step"] = "done"
+            finish_incomplete(item, "budget")
     except (TemporaryError, PermanentError) as exc:
         reason = exc.code if isinstance(exc, AIResponseError) else type(exc).__name__
         state["notes"].append(f"AI {step} incomplete for {job['name']}: {reason}")

@@ -117,7 +117,7 @@ def test_empty_primary_search_reaches_checkpointed_grounded_ranking(monkeypatch)
             assert path == "extract" and evidence[0]["text"] == TEXT
             return {"status": "completed", "result": result}
 
-    async def retrieve(attempt, pairs, collection, urls):
+    async def retrieve(attempt, pairs, collection, urls, *, registry=None):
         assert urls == ["https://clinicaltrials.gov/study/XYZ"]
         return [str(row.id)], []
 

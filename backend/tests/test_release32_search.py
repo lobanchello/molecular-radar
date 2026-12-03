@@ -41,3 +41,15 @@ def test_economic_shortlist_rejects_unrelated_search_leads():
     molecules = [{"name": "tildacerfont", "aliases": ["SPR001"]}]
     result = lexical_shortlist(job, [other, wanted, trial], molecules, ("market_economics",))
     assert {r["source_record_id"] for r in result} == {str(wanted.id)}
+
+
+def test_economics_precedes_legal_and_skips_are_explicit():
+    from radar.pipeline.agent_workflow import finish_incomplete
+    job = {"baseline_first": True, "research_complete": True, "section_cursor": 3}
+    advance_section(job, "no_evidence")
+    assert job["step"] == "market"
+    assert job["section_cursor"] == 4
+    finish_incomplete(job, "time_budget")
+    assert job["section_status"]["global_legal"] == "not_evaluated"
+    assert job["finish_reason"] == "time_budget"
+    assert job["step"] == "done"
