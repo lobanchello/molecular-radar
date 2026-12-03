@@ -37,4 +37,8 @@ class Settings(BaseSettings):
     ai_tpd: int = Field(default=200000, ge=1000)
     ai_max_output_tokens: int = Field(default=1800, ge=256, le=4000)
     ai_max_context_bytes: int = Field(default=14000, ge=1000, le=40000)
+    ai_response_cache_enabled: bool = True
+    ai_response_cache_size: int = Field(default=64, ge=1, le=1024)
+    ai_response_cache_ttl_seconds: float = Field(default=1800, gt=0, le=86400)
+    ai_compact_evidence: bool = True
     ai_docs_enabled: bool = False

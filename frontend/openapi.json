@@ -13497,6 +13497,57 @@
         ],
         "title": "ReviewEntry"
       },
+      "RuRestriction": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "blocked_in_ru",
+              "provider_unavailable_from_ru"
+            ],
+            "title": "Code"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "basis_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Url"
+          },
+          "checked_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Checked On"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "label",
+          "checked_on"
+        ],
+        "title": "RuRestriction"
+      },
       "RunAccepted": {
         "properties": {
           "id": {
@@ -14367,6 +14418,16 @@
           "adapter_key": {
             "type": "string",
             "title": "Adapter Key"
+          },
+          "ru_restriction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuRestriction"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -14470,6 +14531,16 @@
           "content_hash": {
             "type": "string",
             "title": "Content Hash"
+          },
+          "ru_restriction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuRestriction"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "content": {
             "type": "string",
@@ -14580,6 +14651,16 @@
           "content_hash": {
             "type": "string",
             "title": "Content Hash"
+          },
+          "ru_restriction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RuRestriction"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,

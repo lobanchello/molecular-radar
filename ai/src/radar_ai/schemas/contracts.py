@@ -355,3 +355,5 @@ class Reply(DTO):
     limitations: list[str] = Field(default_factory=list)
     calls: list[ToolCall] = Field(default_factory=list)
     state: str | None = None
+    # True when the result was served from the in-process cache at zero usage.
+    cached: bool = False

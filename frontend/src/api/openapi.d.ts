@@ -2543,6 +2543,25 @@ export interface components {
              */
             created_at: string;
         };
+        /** RuRestriction */
+        RuRestriction: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "blocked_in_ru" | "provider_unavailable_from_ru";
+            /** Label */
+            label: string;
+            /** Basis */
+            basis?: string | null;
+            /** Basis Url */
+            basis_url?: string | null;
+            /**
+             * Checked On
+             * Format: date
+             */
+            checked_on: string;
+        };
         /** RunAccepted */
         RunAccepted: {
             /**
@@ -2903,6 +2922,7 @@ export interface components {
             enabled: boolean;
             /** Adapter Key */
             adapter_key: string;
+            ru_restriction?: components["schemas"]["RuRestriction"] | null;
         };
         /** SourceRecordDetail */
         SourceRecordDetail: {
@@ -2939,6 +2959,7 @@ export interface components {
             } | null;
             /** Content Hash */
             content_hash: string;
+            ru_restriction?: components["schemas"]["RuRestriction"] | null;
             /** Content */
             content: string;
             raw_payload?: components["schemas"]["JsonValue"];
@@ -2978,6 +2999,7 @@ export interface components {
             } | null;
             /** Content Hash */
             content_hash: string;
+            ru_restriction?: components["schemas"]["RuRestriction"] | null;
         };
         /** SourceRunDetails */
         SourceRunDetails: {

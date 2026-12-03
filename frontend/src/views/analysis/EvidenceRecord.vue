@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { api } from '../../api/client'
+import RestrictionBadge from '../../components/RestrictionBadge.vue'
 import { dateLabel, message, safeLink, type Schema } from './data'
 
 const props = defineProps<{ id: string }>()
@@ -37,6 +38,7 @@ async function toggle() {
         <strong>{{ record.title || record.publisher || 'Первичный документ' }}</strong>
         <p class="muted">{{ record.publisher || 'Источник' }} · Публикация {{ dateLabel(record.published_at) }}</p>
         <a v-if="safeLink(record.url)" :href="safeLink(record.url)" target="_blank" rel="noopener noreferrer">Открыть оригинал ↗</a>
+        <RestrictionBadge :value="record" compact />
         <details v-if="record.content"><summary>Текст записи</summary><p>{{ record.content }}</p></details>
       </template>
     </div>

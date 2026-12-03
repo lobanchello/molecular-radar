@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import mascotUrl from '../../assets/radar-mascot.png'
+import mascotUrl from '../../assets/radar-mascot.webp'
 import { canResearch } from '../../api/client'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -76,7 +76,7 @@ function count(key: string) {
       <RouterLink v-if="canResearch" class="primary" to="/search">Новый запуск</RouterLink>
     </div>
     <div class="home-hero-mascot">
-      <img :src="mascotUrl" alt="Маскот Molecular Radar" width="1002" height="1172">
+      <img :src="mascotUrl" alt="Маскот Molecular Radar" width="340" height="398" decoding="async">
     </div>
   </header>
 

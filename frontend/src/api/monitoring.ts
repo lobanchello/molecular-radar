@@ -1,74 +1,15 @@
-import { api, type Page } from './client'
+import { api, currentUser, type Page } from './client'
+import { datePrecision, endpoints, eventKinds, productTypes, queryStatuses, roles, runStatuses, signals, snapshotKinds, sourceStatuses } from './labels'
+import type { RuRestriction } from './extensions'
 
-export const runStatuses = {
-  pending: 'Ожидает выполнения',
-  running: 'Выполняется',
-  completed: 'Завершён',
-  partial: 'Завершён частично',
-  failed: 'Ошибка выполнения',
-}
-export const sourceStatuses = { ...runStatuses, unavailable: 'Недоступен' }
-export const eventKinds = {
-  protocol_published: 'Публикация протокола',
-  recruitment_started: 'Начало набора',
-  first_human_data: 'Первые данные у человека',
-  target_study_started: 'Старт целевого исследования',
-  interim_results: 'Промежуточные результаты',
-  final_results: 'Итоговые результаты',
-  suspended: 'Приостановка',
-  terminated: 'Прекращение',
-  application_submitted: 'Подача заявки',
-  application_accepted: 'Принятие заявки',
-  approved: 'Регистрация',
-  indication_added: 'Новое показание',
-  rejected: 'Отказ',
-  withdrawn: 'Отзыв',
-  administrative_update: 'Изменение статуса',
-}
-export const productTypes = {
-  small_molecule: 'Малая молекула',
-  biologic: 'Биологический препарат',
-  cell: 'Клеточная терапия',
-  gene: 'Генная терапия',
-  other: 'Другое',
-  unknown: 'Неизвестно',
-}
-export const signals = {
-  positive: 'Положительный',
-  negative: 'Отрицательный',
-  neutral: 'Нейтральный',
-  unknown: 'Неизвестный',
-}
-export const snapshotKinds = { observed: 'Наблюдаемый', reconstructed: 'Реконструированный' }
-export const countries = { US: 'США', JP: 'Япония', CN: 'Китай', RU: 'Россия' }
-export const phases = { early_I: 'Ранняя I', I: 'I', II: 'II', III: 'III', IV: 'IV', NA: 'Неприменимо' }
-export const datePrecision = { day: 'До дня', month: 'До месяца', year: 'До года', unknown: 'Неизвестна' }
-export const queryStatuses = {
-  found: 'Найдены записи',
-  no_matches: 'Совпадений нет',
-  unavailable: 'Источник недоступен',
-  not_checked: 'Не проверено',
-}
-export const endpoints = {
-  primary: 'Первичная',
-  secondary: 'Вторичная',
-  exploratory: 'Исследовательская',
-  safety: 'Безопасность',
-  other: 'Другая',
-}
-export const roles = {
-  investigational: 'Исследуемый препарат',
-  comparator: 'Препарат сравнения',
-  background: 'Фоновая терапия',
-  unknown: 'Неизвестная роль',
-}
+export * from './labels'
 
 export type Query = Record<string, string | number | boolean | null | undefined | string[]>
 export type RunStatus = keyof typeof runStatuses
 export type EventKind = keyof typeof eventKinds
 
 export interface DiseaseOption { id: string; name: string; name_en: string; subtype?: string | null; aliases?: { name: string }[]; visibility?: 'shared' | 'private' }
-export interface SourceOption { id: string; name: string; enabled: boolean; country?: string | null }
+export interface SourceOption { id: string; name: string; enabled: boolean; country?: string | null; ru_restriction?: RuRestriction | null }
 export interface RunCreate {
   disease_id: string
   period_start: string
@@ -142,6 +83,7 @@ export interface Evidence {
   published_at?: string | null
   updated_at?: string | null
   fetched_at: string
+  ru_restriction?: RuRestriction | null
 }
 export interface EvidenceDetail extends Evidence { content: string; raw_payload?: unknown }
 export interface RadarEvent {
@@ -177,6 +119,7 @@ export interface CandidateDetail extends CandidateSummary {
   targets?: string[] | null
   mechanism_of_action?: string | null
   developers?: string[] | null
+  technology?: Record<string, unknown> | null
   products?: (CandidateEvidence & {
     key: string
     name: string
@@ -207,7 +150,7 @@ export interface Study {
   start_date?: string | null
   completion_date?: string | null
   enrollment?: number | null
-  identifiers: { source_id: string; external_id: string; source_record_id?: string | null }[]
+  identifiers: { source_id: string; external_id: string; source_record_id?: string | null; ru_restriction?: RuRestriction | null }[]
   candidates: { candidate_id: string; role: keyof typeof roles }[]
   design?: {
     study_type?: string | null
@@ -260,10 +203,7 @@ export interface SnapshotComparison {
   limitations: string[]
 }
 
-export function displayLabel(options: Record<string, string>, value?: string | null) {
-  if (!value) return '—'
-  return options[value] ?? value
-}
+const timestampFormat = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 export function displayDate(value?: string | null, precision?: keyof typeof datePrecision) {
   if (!value || precision === 'unknown') return 'Дата неизвестна'
   const date = value.slice(0, 10)
@@ -275,7 +215,7 @@ export function displayDate(value?: string | null, precision?: keyof typeof date
 export function displayTimestamp(value?: string | null) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('ru-RU')
+  return Number.isNaN(date.getTime()) ? value : timestampFormat.format(date)
 }
 export function formatError(cause: unknown) {
   return cause instanceof Error ? cause.message : 'Не удалось получить данные.'
@@ -299,6 +239,17 @@ export async function listAll<T>(path: string, query: Query = {}, signal?: Abort
     entries.push(...page.items)
     if (!page.items.length || entries.length >= page.total) return entries
   }
+}
+// The source catalogue changes rarely; one short-lived copy serves the run, release and comparison screens.
+let sourceCache: { owner: string; at: number; entries: Promise<SourceOption[]> } | undefined
+export function listSources() {
+  const owner = currentUser.value?.id ?? ''
+  if (!sourceCache || sourceCache.owner !== owner || Date.now() - sourceCache.at > 60_000) {
+    const entries = listAll<SourceOption>('/sources')
+    sourceCache = { owner, at: Date.now(), entries }
+    entries.catch(() => { if (sourceCache?.entries === entries) sourceCache = undefined })
+  }
+  return sourceCache.entries
 }
 export function runPath(runId: string, tail = '') {
   return '/runs/' + encodeURIComponent(runId) + tail

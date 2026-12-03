@@ -8,10 +8,12 @@ from collections import OrderedDict
 from prometheus_client import Counter, Histogram
 
 from radar_ai.core.budget import BudgetManager
+from radar_ai.core.cache import ResponseCache
 from radar_ai.core.errors import AIError
 from radar_ai.core.security import decode_state, encode_state
 from radar_ai.prompts.manager import SYSTEM, VERSION, prompt_for
 from radar_ai.schemas.contracts import OUTPUTS, Reply, ToolCall, Usage
+from radar_ai.services.compaction import dedupe, fit
 from radar_ai.services.evidence import check_input, filter_grounded
 from radar_ai.tools.definitions import validate_call
 
@@ -20,6 +22,18 @@ TOKENS = Counter(
     "radar_ai_tokens_total", "Reported token usage", ["model", "direction"]
 )
 LATENCY = Histogram("radar_ai_call_seconds", "LLM latency", ["model"])
+CACHE = Counter(
+    "radar_ai_response_cache_total", "Structured response cache lookups", ["operation", "outcome"]
+)
+SAVED_REQUESTS = Counter(
+    "radar_ai_saved_requests_total", "Provider requests avoided by a cache", ["cache"]
+)
+SAVED_TOKENS = Counter(
+    "radar_ai_saved_tokens_total", "Reported tokens of responses served again from the cache"
+)
+COMPACTED = Counter(
+    "radar_ai_evidence_compacted_total", "Evidence fragments compacted before a call", ["kind"]
+)
 log = logging.getLogger("radar_ai")
 
 
@@ -37,6 +51,14 @@ class Engine:
         self.sem = asyncio.Semaphore(settings.ai_concurrency)
         # Only public URL leads, never documents, user data or model conclusions.
         self.search_cache = OrderedDict()
+        # Validated structured outputs, keyed by the complete prompt. A hit needs a
+        # request that already carries identical evidence, so nothing new is disclosed.
+        self.cache = (
+            ResponseCache(settings.ai_response_cache_size, settings.ai_response_cache_ttl_seconds)
+            if settings.ai_response_cache_enabled
+            else None
+        )
+        self.inflight = {}
 
     def reply(self, model, usage, **kwargs):
         return Reply(model=model, prompt_version=VERSION, usage=usage, **kwargs)
@@ -74,6 +96,9 @@ class Engine:
                 log.warning("llm_failed model=%s code=%s status=%s retry_after=%s",
                             model, exc.code, exc.status, exc.retry_after)
                 if exc.status == 429:
+                    # A rejected call consumed no tokens: its retry must not be counted
+                    # on top of the reservation. The request slot stays counted.
+                    await self.budget.reconcile(reservation, 0)
                     await self.budget.block(model, exc.retry_after or 60)
                     # Retry may use another compatible model, never the blocked one.
                     delay = await self.budget.next_available_delay(models, estimate)
@@ -125,10 +150,15 @@ class Engine:
             if cached and time.monotonic() - cached[0] < 1800:
                 self.search_cache.move_to_end(cache_key)
                 log.info("search_cache_hit run_id=%s", req.context.run_id)
-                return self.reply(model, Usage(), status="completed", result={"urls": list(cached[1])})
-            if is_search:
-                await self.budget.reserve_search()
-            reservation = await self.budget.reserve(self.s.ai_fast_model if planned else model, estimate)
+                SAVED_REQUESTS.labels("search").inc()
+                return self.reply(model, Usage(), cached=True, status="completed", result={"urls": list(cached[1])})
+            credit = await self.budget.reserve_search() if is_search else None
+            try:
+                reservation = await self.budget.reserve(self.s.ai_fast_model if planned else model, estimate)
+            except AIError:
+                # No search was sent: a local refusal must not use up the daily cap.
+                await self.budget.release_search(credit)
+                raise
             try:
                 urls, usage = await self.provider.research(model, prompt)
                 await self.budget.reconcile(reservation, usage.tokens)
@@ -140,6 +170,12 @@ class Engine:
                 CALLS.labels(model, "ok").inc()
                 TOKENS.labels(model, "input").inc(usage.input_tokens)
                 TOKENS.labels(model, "output").inc(usage.output_tokens)
+            except AIError as exc:
+                CALLS.labels(model, "error").inc()
+                if exc.status == 429:
+                    # The search is the last provider step, so a 429 means it did not run.
+                    await self.budget.release_search(credit)
+                raise
             except Exception:
                 CALLS.labels(model, "error").inc()
                 raise
@@ -177,6 +213,60 @@ class Engine:
                 raise
         return self.reply(model, usage, status="completed", result={"vectors": vectors})
 
+    def context_limit(self, overhead):
+        """Largest prompt accepted by both the context cap and the per-minute token window."""
+        return min(
+            self.s.ai_max_context_bytes,
+            3 * (self.s.ai_tpm - self.s.ai_max_output_tokens - overhead) - len(SYSTEM.encode()) - 2,
+        )
+
+    def compact(self, op, req, overhead):
+        """Prompt with repeated fragments removed and, only if it would be refused, shortened ones."""
+        if not self.s.ai_compact_evidence:
+            return prompt_for(op, req), []
+        # Relevance must still classify every supplied record.
+        evidence, duplicates = dedupe(req.evidence, keep_every_record=op == "relevance")
+        prompt = prompt_for(op, req, evidence)
+        notes = []
+        if len(prompt.encode()) > self.context_limit(overhead):
+            fitted = fit(evidence, lambda items: prompt_for(op, req, items), self.context_limit(overhead))
+            if fitted and fitted[1]:
+                prompt = prompt_for(op, req, fitted[0])
+                notes.append(f"EVIDENCE_TRUNCATED:{fitted[1]}")
+                COMPACTED.labels("truncated").inc(fitted[1])
+        if duplicates:
+            COMPACTED.labels("duplicate").inc(duplicates)
+        if duplicates or notes:
+            log.info("evidence_compacted operation=%s duplicates=%d notes=%s", op, duplicates, notes)
+        return prompt, notes
+
+    def cached_reply(self, key, op, req, notes):
+        entry = self.cache.get(key)
+        if entry is None:
+            return None
+        output, model, spent = entry
+        try:
+            # The stored output must be fully grounded in THIS request as well.
+            _, dropped = filter_grounded(output, req)
+        except AIError:
+            dropped = 1
+        if dropped:
+            self.cache.discard(key)
+            return None
+        CACHE.labels(op, "hit").inc()
+        SAVED_REQUESTS.labels("response").inc(spent.requests)
+        SAVED_TOKENS.inc(spent.tokens)
+        log.info("response_cache_hit run_id=%s operation=%s model=%s", req.context.run_id, op, model)
+        limits = [*output.limitations, *notes]
+        return self.reply(
+            model,
+            Usage(),
+            cached=True,
+            status="partial" if limits else "completed",
+            result=output.model_dump(mode="json"),
+            limitations=limits,
+        )
+
     async def structured(self, op, req):
         model = (
             self.s.ai_fast_model
@@ -191,7 +281,30 @@ class Engine:
                 model, Usage(), status="partial", limitations=["NO_EVIDENCE"]
             )
         schema = OUTPUTS[op]
-        prompt = prompt_for(op, req)
+        overhead = len(json.dumps(schema.model_json_schema())) // 3
+        prompt, notes = self.compact(op, req, overhead)
+        if self.cache is None:
+            return await self.generate(op, req, model, prompt, schema, overhead, notes, None)
+        key = self.cache.key(op, model, VERSION, prompt)
+        while True:
+            # A hit is answered before any run or rate budget is touched.
+            reply = self.cached_reply(key, op, req, notes)
+            if reply is not None:
+                return reply
+            pending = self.inflight.get(key)
+            if pending is None:
+                break
+            # An identical call is in progress: wait for it instead of paying twice.
+            await pending.wait()
+        CACHE.labels(op, "miss").inc()
+        done = self.inflight[key] = asyncio.Event()
+        try:
+            return await self.generate(op, req, model, prompt, schema, overhead, notes, key)
+        finally:
+            del self.inflight[key]
+            done.set()
+
+    async def generate(self, op, req, model, prompt, schema, overhead, notes, key):
         try:
             output, usage, model = await self.invoke(
                 model,
@@ -200,7 +313,7 @@ class Engine:
                 self.provider.structured,
                 schema,
                 req.context,
-                overhead=len(json.dumps(schema.model_json_schema())) // 3,
+                overhead=overhead,
             )
         except AIError as exc:
             if exc.code in {
@@ -216,10 +329,13 @@ class Engine:
             output, dropped = filter_grounded(output, req)
         except AIError as exc:
             return self.reply(model, usage, status="partial", limitations=[exc.code])
-        limits = list(output.limitations)
+        limits = [*output.limitations, *notes]
         if dropped:
             limits.append(f"UNGROUNDED_ITEMS_DROPPED:{dropped}")
             log.info("evidence_items_dropped model=%s operation=%s count=%d", model, op, dropped)
+        elif key is not None:
+            # Failed and partly filtered answers are never stored.
+            self.cache.put(key, (output, model, usage))
         if req.used.plus(usage).tokens > self.s.ai_max_tokens_per_run:
             limits.append("RUN_BUDGET_EXHAUSTED")
         return self.reply(

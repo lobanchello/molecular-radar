@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { countries, eventKinds, productTypes, displayLabel, displayDate, safeUrl, endpoints, type CandidateDetail, type Study, type StudyResult } from '../../api/monitoring'
+import RestrictionBadge from '../../components/RestrictionBadge.vue'
+import { codeLabel, countryLabel, eventKinds, productTypes, displayLabel, displayDate, phaseLabel, safeUrl, endpoints, studyStatuses, type CandidateDetail, type Study, type StudyResult } from '../../api/monitoring'
 import type { Dossier } from './data'
 const props = defineProps<{ dossier: Dossier; section: 'passport' | 'clinical_evidence' }>()
 type Label = {
@@ -41,15 +42,7 @@ const selectedStudy = ref('')
 const offset = ref(0)
 const filtered = computed(() => results.value.filter(r=>!selectedStudy.value || r.study_id === selectedStudy.value))
 watch([selectedStudy,()=>props.dossier.id],()=>{offset.value=0})
-const phaseLabel = (p: string) => p.split('/').map(x => ({
-  PHASE1: 'I', PHASE2: 'II', PHASE3: 'III', PHASE4: 'IV', EARLY_PHASE1: 'Ранняя I',
-  early_I: 'Ранняя I', NA: 'Не применимо',
-} as Record<string, string>)[x] ?? x).join(' / ')
-const statusLabel = (s?: string | null) => ({
-  COMPLETED: 'Завершено', RECRUITING: 'Набор участников', ACTIVE_NOT_RECRUITING: 'Активно, набор завершён',
-  TERMINATED: 'Прекращено', SUSPENDED: 'Приостановлено', WITHDRAWN: 'Отозвано',
-  NOT_YET_RECRUITING: 'Набор ещё не начат', ENROLLING_BY_INVITATION: 'Набор по приглашению',
-} as Record<string, string>)[s || ''] ?? 'Статус не установлен'
+const statusLabel = (s?: string | null) => codeLabel(studyStatuses, s, 'Статус не установлен')
 const formLabel = (s: string) => ({CAPSULE: 'Капсулы', TABLET: 'Таблетки', SOLUTION: 'Раствор', INJECTION: 'Инъекционная форма'} as Record<string, string>)[s] ?? s
 const fdaAction = (s: string) => ({AP: 'Одобрено действие по заявке', TA: 'Предварительное одобрение'} as Record<string, string>)[s] ?? 'Статус указан в первоисточнике'
 const fdaSubmission = (s: string) => ({ORIG: 'Первичная заявка', SUPPL: 'Дополнение к заявке'} as Record<string, string>)[s] ?? 'Действие по заявке'
@@ -66,7 +59,7 @@ const summaryText = (s?:string|null) => s?.includes('registry publication, not e
         <div><dt>Название</dt><dd>{{ passport.name }}</dd></div>
         <div><dt>Синонимы и коды разработки</dt><dd>{{ [...new Set((passport.aliases || []).map(x=>x.alias))].join(', ') || 'Нет данных' }}</dd></div>
         <div><dt>Тип препарата</dt><dd>{{ displayLabel(productTypes,passport.product_type) }}</dd></div>
-        <div><dt>Фазы исследований</dt><dd>{{ (passport.phases || []).map(phaseLabel).join(', ') || 'Нет данных' }}</dd></div>
+        <div><dt>Фазы исследований</dt><dd>{{ (passport.phases || []).map(p => phaseLabel(p)).join(', ') || 'Нет данных' }}</dd></div>
         <div><dt>Разработчики</dt><dd>{{ passport.developers?.join(', ') || 'Не установлены' }}</dd></div>
         <div v-if="sponsors.length"><dt>Спонсоры исследований (не обязательно разработчики)</dt><dd>{{ sponsors.join(', ') }}</dd></div>
         <div><dt>Мишени</dt><dd>{{ passport.targets?.join(', ') || 'Нет данных' }}</dd></div>
@@ -99,16 +92,16 @@ const summaryText = (s?:string|null) => s?.includes('registry publication, not e
         <p class="muted">Статус в России оценивается по российским источникам. Отсутствие найденного документа оставляет вопрос открытым.</p>
       </section>
       <details v-if="passport.events?.length"><summary>Ключевые события ({{ passport.events.length }})</summary>
-        <ul class="plain-evidence"><li v-for="e in passport.events" :key="e.id"><strong>{{ displayDate(e.event_date) }} · {{ displayLabel(eventKinds,e.kind) }} · {{ displayLabel(countries,e.country) }}</strong><p>{{ summaryText(e.summary) }}</p></li></ul>
+        <ul class="plain-evidence"><li v-for="e in passport.events" :key="e.id"><strong>{{ displayDate(e.event_date) }} · {{ displayLabel(eventKinds,e.kind) }} · {{ countryLabel(e.country) }}</strong><p>{{ summaryText(e.summary) }}</p></li></ul>
       </details>
       <details v-if="sources.length"><summary>Первичные источники ({{ sources.length }})</summary>
-        <ul class="plain-evidence"><li v-for="s in sources" :key="s.id"><a v-if="safeUrl(s.url)" :href="safeUrl(s.url)" target="_blank" rel="noopener noreferrer">{{ s.external_id || s.title || 'Первичный источник' }}</a><span v-else>{{ s.external_id || s.title || 'Источник' }}</span><span class="muted"> · {{ s.publisher || '' }} · {{ displayDate(s.updated_at || s.published_at) }}</span><div>{{ s.title }}</div></li></ul>
+        <ul class="plain-evidence"><li v-for="s in sources" :key="s.id"><a v-if="safeUrl(s.url)" :href="safeUrl(s.url)" target="_blank" rel="noopener noreferrer">{{ s.external_id || s.title || 'Первичный источник' }}</a><span v-else>{{ s.external_id || s.title || 'Источник' }}</span><span class="muted"> · {{ s.publisher || '' }} · {{ displayDate(s.updated_at || s.published_at) }}</span><div>{{ s.title }}</div><RestrictionBadge :value="s" compact /></li></ul>
       </details>
     </template>
   </template>
   <template v-else>
     <p class="muted">Исследований: {{ studies.length }} · Записей результатов: {{ results.length }}. Публикация результатов не равнозначна доказанной эффективности.</p>
-    <div v-if="studies.length" class="table-wrap"><table><thead><tr><th>Исследование</th><th>Фаза</th><th>Статус</th><th>Спонсор</th><th>Участники</th></tr></thead><tbody><tr v-for="s in studies" :key="s.id"><td><template v-for="source in sources.filter(r => s.identifiers?.some(id => id.source_record_id === r.id)).slice(0, 1)" :key="source.id"><a :href="safeUrl(source.url)" target="_blank" rel="noopener noreferrer">{{ studyNames[s.id] }}</a></template><span v-if="!sources.some(r => s.identifiers?.some(id => id.source_record_id === r.id))">{{ studyNames[s.id] }}</span></td><td>{{ phaseLabel(s.phase || '—') }}</td><td>{{ statusLabel(s.status) }}</td><td>{{ s.sponsor || 'Нет данных' }}</td><td>{{ s.enrollment ?? 'Нет данных' }}</td></tr></tbody></table></div>
+    <div v-if="studies.length" class="table-wrap"><table><thead><tr><th>Исследование</th><th>Фаза</th><th>Статус</th><th>Спонсор</th><th>Участники</th></tr></thead><tbody><tr v-for="s in studies" :key="s.id"><td><template v-for="source in sources.filter(r => s.identifiers?.some(id => id.source_record_id === r.id)).slice(0, 1)" :key="source.id"><a :href="safeUrl(source.url)" target="_blank" rel="noopener noreferrer">{{ studyNames[s.id] }}</a></template><span v-if="!sources.some(r => s.identifiers?.some(id => id.source_record_id === r.id))">{{ studyNames[s.id] }}</span></td><td>{{ phaseLabel(s.phase) }}</td><td>{{ statusLabel(s.status) }}</td><td>{{ s.sponsor || 'Нет данных' }}</td><td>{{ s.enrollment ?? 'Нет данных' }}</td></tr></tbody></table></div>
     <p v-else>В срезе нет сведений об исследованиях.</p>
     <section v-if="displayedPrimary.length" class="primary-results">
       <h3>Опубликованные первичные конечные точки</h3>

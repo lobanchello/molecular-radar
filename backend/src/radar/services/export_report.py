@@ -169,6 +169,17 @@ def _valid_link(value):
         return False
 
 
+RU_RESTRICTION = "Ограничение в РФ"
+
+
+def ru_notice(url):
+    """Column text for a source link; computed from the host at export time."""
+    from radar.normalization.ru_restrictions import restriction_for
+
+    found = restriction_for(url) if url else None
+    return found["label"] if found else None
+
+
 def report_sheet(wb, name, headers, rows, widths, *, url_column=None):
     ws = wb.create_sheet(name)
     ws.append(headers)
@@ -235,6 +246,7 @@ def _source_rows(records, claims):
             claim.get("excerpt"),
             claim.get("field_path"),
             STATUS.get(claim.get("status"), "Нет сведений"),
+            ru_notice(rec.get("url")),
         )
     for key, rec in sources.items():
         if key not in seen:
@@ -248,6 +260,7 @@ def _source_rows(records, claims):
                 None,
                 None,
                 None,
+                ru_notice(rec.get("url")),
             )
 
 
@@ -377,7 +390,7 @@ def dossier_report(wb, data):
     report_sheet(
         wb,
         "События",
-        ["Дата", "Точность", "Страна", "Тип", "Описание", "Сигнал", "Источник"],
+        ["Дата", "Точность", "Страна", "Тип", "Описание", "Сигнал", "Источник", RU_RESTRICTION],
         [
             (
                 x.get("event_date"),
@@ -386,13 +399,13 @@ def dossier_report(wb, data):
                 EVENT_KINDS.get(x.get("kind"), "Событие"),
                 x.get("summary"),
                 {"positive": "Положительный", "negative": "Отрицательный"}.get(x.get("signal"), "Не классифицирован"),
-                next(
-                    (e.get("url") for e in x.get("evidence", []) if e.get("url")), None
-                ),
+                url,
+                ru_notice(url),
             )
             for x in _rows(data.get("events"))
+            for url in [next((e.get("url") for e in x.get("evidence", []) if e.get("url")), None)]
         ],
-        [15, 15, 12, 25, 60, 16, 60],
+        [15, 15, 12, 25, 60, 16, 60, 34],
         url_column=7,
     )
     report_sheet(
@@ -550,9 +563,10 @@ def dossier_report(wb, data):
             "Цитата",
             "Утверждение",
             "Проверка",
+            RU_RESTRICTION,
         ],
         _source_rows(_rows(data.get("evidence_records")), _rows(data.get("claims"))),
-        [10, 24, 40, 62, 22, 22, 65, 32, 22],
+        [10, 24, 40, 62, 22, 22, 65, 32, 22, 34],
         url_column=4,
     )
     ws = report_sheet(

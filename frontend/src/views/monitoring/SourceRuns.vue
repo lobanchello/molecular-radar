@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { displayLabel, sourceStatuses, type SourceRun } from '../../api/monitoring'
+import { accessMethods, displayLabel, sourceStatuses, sourceTitle as keyTitle, type SourceRun } from '../../api/monitoring'
 
 const props = defineProps<{ sources: SourceRun[]; names: Record<string, string> }>()
 const sourceTitle = (s: SourceRun) => {
   const name = props.names[s.source_id] || String(s.details?.adapter_key || '')
-  return ({clinicaltrials:'ClinicalTrials.gov',pubmed:'PubMed',dailymed:'DailyMed / NLM',pubchem:'PubChem',fda:'FDA / Drugs@FDA',fda_labels:'Инструкции FDA',pmda:'PMDA (Япония)',jrct:'jRCT (Япония)',mhlw:'MHLW (Япония)',cde:'CDE (Китай)',chictr:'ChiCTR (Китай)',nmpa:'NMPA (Китай)',grls:'ГРЛС (Россия)',pmc:'PubMed Central',company_astrazeneca:'AstraZeneca',company_visen:'VISEN'} as Record<string,string>)[name] || name.replace(/^web:/, '').replace(/^www\./, '') || 'Источник'
+  return keyTitle(name) || 'Источник'
 }
 function reason(s: SourceRun) {
   const text = [...(s.details?.warnings || []), s.error || ''].join('; ')
@@ -20,7 +20,7 @@ function reason(s: SourceRun) {
 </script>
 
 <template>
-  <p v-if="!sources.length" class="muted">Нет сведений об обработке источников.</p>
+  <p v-if="!sources.length" class="muted">Источники не опрашивались.</p>
   <template v-else>
     <div class="table-wrap">
       <table>
@@ -28,8 +28,8 @@ function reason(s: SourceRun) {
         <tbody>
           <tr v-for="source in sources" :key="source.id">
             <td>{{ sourceTitle(source) }}</td>
-            <td><span class="badge" :data-status="source.status">{{ sourceStatuses[source.status] }}</span></td>
-            <td>{{ displayLabel({ api: 'API', import: 'Импорт', web: 'Веб', document: 'Документ' }, source.method) }}</td>
+            <td><span class="badge" :data-status="source.status">{{ displayLabel(sourceStatuses, source.status) }}</span></td>
+            <td>{{ displayLabel(accessMethods, source.method) }}</td>
             <td>{{ source.status === 'unavailable' || source.status === 'failed' ? '—' : source.records_count }}</td>
             <td>{{ reason(source) }}</td>
           </tr>

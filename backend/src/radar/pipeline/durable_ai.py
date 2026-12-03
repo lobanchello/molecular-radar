@@ -50,7 +50,8 @@ def estimate_reservation(path, payload):
     if path == "embeddings" or (path == "research/search" and payload.get("mode") == "search"):
         return 1
     # Deliberately conservative estimate, including schema/system and completion headroom.
-    # Actual usage replaces it on a reported response; failed unknown calls remain charged.
+    # Actual usage replaces it on a reported response; failed unknown calls remain charged,
+    # while a call refused by a rate limit is released.
     size = len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"))
     return max(3000, (size + 2) // 3 + 3500)
 
@@ -105,6 +106,10 @@ class DurableAIClient(AIClient):
                 "LOCAL_EMBEDDINGS_DISABLED",
                 "SEARCH_DAILY_LIMIT",
             }
+            # A provider 429 on a single-call request means the call was refused and spent nothing;
+            # keeping its reservation would charge the retry twice. A planned search may have paid
+            # for its planning step before the search was refused, so that reservation stays.
+            preflight = preflight or (isinstance(exc, RateLimitError) and reserve["requests"] == 1)
             async with self.attempt.transaction() as session:
                 row = await session.get(Run, self.attempt.run.id)
                 if row.statistics.get(KEY) != reserved:

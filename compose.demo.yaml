@@ -1,0 +1,23 @@
+# Compose >= 2.24.4. Keyless demonstration on saved source responses.
+# No provider keys and no calls to medical sources; see deploy/DEMO.md.
+services:
+  ai:
+    environment:
+      AI_PROVIDER: offline
+      AI_EMBEDDINGS_ENABLED: "false"
+    secrets: !override [ai_service_token]
+    networks: !override [ai_net]
+  worker:
+    environment:
+      PIPELINE_OFFLINE: "true"
+      PIPELINE_BROWSER_SEARCH: "false"
+      PIPELINE_RAG_ENABLED: "false"
+      PIPELINE_MANIFEST: /app/data/demo/manifest.vdkn.json
+      PIPELINE_BENCHMARK: /app/data/pipeline/benchmark.draft.json
+    volumes:
+      - ./backend/data/demo:/app/data/demo:ro
+      - ./backend/data/pipeline:/app/data/pipeline:ro
+    networks: !override [data_net, ai_net]
+  backend:
+    environment:
+      PIPELINE_OFFLINE: "true"

@@ -19,6 +19,7 @@ from radar.pipeline.logic import (
     phases,
     stable_id,
 )
+from radar.pipeline.reference_card import reference_card, reference_entry
 from radar.pipeline.structured_facts import registry_safety
 from radar.schemas.candidates import CandidateDetail
 from radar.schemas.dossiers import AlternativeRead, PatentRead
@@ -258,6 +259,7 @@ async def build_release(
     *,
     annotations=None,
     molecules=(),
+    reference_meta=None,
 ):
     from radar.db.models import (
         Cohort,
@@ -567,19 +569,36 @@ async def build_release(
             )
         )
     candidate_list = []
+    candidate_references = []
+    events_by_candidate = defaultdict(list)
+    for x in event_list:
+        events_by_candidate[UUID(x["candidate_id"])].append(
+            {k: v for k, v in x.items() if k in EventRead.model_fields}
+        )
     for cid, c in candidates.items():
         if cid not in selected:
             continue
-        ev = [
-            {k: v for k, v in x.items() if k in EventRead.model_fields}
-            for x in event_list
-            if UUID(x["candidate_id"]) == cid
-        ]
+        ev = events_by_candidate[cid]
+        # Card text comes from the team dictionary only for an exact name match and stays unverified.
+        entry = reference_entry(c["name"], molecules)
+        card = reference_card(entry, reference_meta) if entry else {}
+        if card.get("product_type") and c["product_type"] != "unknown":
+            card.pop("product_type")
+        if card:
+            candidate_references.append(
+                {
+                    "candidate_id": str(cid),
+                    "source": "team_reference",
+                    "status": "requires_review",
+                    "fields": sorted(k for k in card if k != "technology"),
+                }
+            )
         candidate_list.append(
             dump(
                 CandidateDetail.model_validate(
                     {
                         **c,
+                        **card,
                         "aliases": list(c["aliases"].values()),
                         "phases": sorted(c["phases"]),
                         "event_count": len(ev),
@@ -666,6 +685,7 @@ async def build_release(
             {"event_id": str(eid), "items": items}
             for eid, items in sorted(event_extras.items(), key=lambda x: str(x[0]))
         ],
+        "candidate_references": sorted(candidate_references, key=lambda x: x["candidate_id"]),
         "candidate_assessments": [
             {
                 "candidate_id": c["id"],
@@ -697,13 +717,11 @@ def duplicate_proposals(candidates, studies, molecules):
             }
         )
 
+    # Normalize every candidate once; the pairwise pass then only intersects sets.
+    aliases = {c["id"]: {canonical_text(x["alias"]) for x in c["aliases"]} for c in candidates}
+    hints = {c["id"]: set(match_aliases(c["name"], molecules)) for c in candidates}
     for a, b in combinations(candidates, 2):
-        a_aliases = {canonical_text(x["alias"]) for x in a["aliases"]}
-        b_aliases = {canonical_text(x["alias"]) for x in b["aliases"]}
-        suggestions = set(match_aliases(a["name"], molecules)) & set(
-            match_aliases(b["name"], molecules)
-        )
-        if a_aliases & b_aliases or suggestions:
+        if aliases[a["id"]] & aliases[b["id"]] or hints[a["id"]] & hints[b["id"]]:
             add(
                 "candidate",
                 a,

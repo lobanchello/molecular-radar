@@ -1,10 +1,20 @@
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
+
+from radar.normalization.ru_restrictions import restriction_for
 
 from .common import Count, Country, NonEmptyStr, ReadSchema, Schema
+
+
+class RuRestriction(Schema):
+    code: Literal["blocked_in_ru", "provider_unavailable_from_ru"]
+    label: str
+    basis: str | None = None
+    basis_url: str | None = None
+    checked_on: date
 
 
 class SourceRead(ReadSchema):
@@ -18,6 +28,14 @@ class SourceRead(ReadSchema):
     access_method: Literal["api", "import", "web", "document"]
     enabled: bool
     adapter_key: str
+    ru_restriction: RuRestriction | None = None
+
+    @model_validator(mode="after")
+    def derive_restriction(self) -> Self:
+        # Always recomputed from the host; a stored or supplied value is not trusted.
+        found = restriction_for(self.base_url)
+        self.ru_restriction = RuRestriction.model_validate(found) if found else None
+        return self
 
 
 class ImportRecord(Schema):
@@ -56,6 +74,14 @@ class SourceRecordSummary(ReadSchema):
     fetched_at: datetime
     date_precision: dict[str, JsonValue] | None = None
     content_hash: str
+    ru_restriction: RuRestriction | None = None
+
+    @model_validator(mode="after")
+    def derive_restriction(self) -> Self:
+        # Always recomputed from the host; a frozen payload may predate the dictionary.
+        found = restriction_for(self.url)
+        self.ru_restriction = RuRestriction.model_validate(found) if found else None
+        return self
 
 
 class SourceRecordDetail(SourceRecordSummary):

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "note": "Ручной ввод по сохранённым страницам реестров. Цитаты — дословные фрагменты сохранённого текста страницы. Даты страницы задаются календарным днём реестра (published_on, updated_on); в манифест они пишутся с точностью до дня.",
+  "pages": [
+    {
+      "source": "jrct",
+      "file": "jp/jRCT2031260194.html",
+      "external_id": "jRCT2031260194",
+      "url": "https://jrct.mhlw.go.jp/latest-detail/jRCT2031260194",
+      "title": "A Study to Evaluate Atumelnant in Adults with Congenital Adrenal Hyperplasia",
+      "publisher": "jRCT",
+      "published_on": "2026-06-04",
+      "published_raw": "令和8年6月4日",
+      "updated_on": "2026-12-01",
+      "updated_raw": "令和8年12月1日",
+      "method": "сохранённая страница реестра, ручной ввод",
+      "events": [
+        {
+          "candidate": "atumelnant",
+          "kind": "protocol_published",
+          "country": "JP",
+          "event_date": "2026-06-04",
+          "date_precision": "day",
+          "publication_date": "2026-06-04",
+          "study_external_id": "jRCT2031260194",
+          "phase": "PHASE3",
+          "summary": "jRCT2031260194: протокол опубликован в реестре jRCT 04.06.2026 (дата первой публикации по записи реестра).",
+          "quote": "初回公表日 令和8年6月4日",
+          "signal": "unknown"
+        },
+        {
+          "candidate": "atumelnant",
+          "kind": "recruitment_started",
+          "country": "JP",
+          "event_date": "2026-11-10",
+          "date_precision": "day",
+          "publication_date": "2026-12-01",
+          "study_external_id": "jRCT2031260194",
+          "phase": "PHASE3",
+          "summary": "jRCT2031260194: первый участник включён 10.11.2026 (фактическая дата по записи реестра jRCT).",
+          "quote": "第1症例登録日 / Date of First Enrollment 2026年11月10日",
+          "signal": "unknown"
+        }
+      ]
+    }
+  ]
+}
