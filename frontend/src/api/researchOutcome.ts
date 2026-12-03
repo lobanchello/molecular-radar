@@ -1,10 +1,10 @@
 import type { RunDetail } from './monitoring'
 
 const labels: Record<string, string> = {
-  results_available: 'Завершён успешно',
-  results_with_limits: 'Есть результаты с ограничениями',
+  results_available: 'Результаты исследования',
+  results_with_limits: 'Ограничения исследования',
   no_matching_events: 'Подходящих событий не обнаружено',
-  search_incomplete: 'Поиск не завершён полностью',
+  search_incomplete: 'Подходящих событий не обнаружено',
   analysis_not_performed: 'Аналитические выводы не получены',
 }
 const descriptions: Record<string, string> = {

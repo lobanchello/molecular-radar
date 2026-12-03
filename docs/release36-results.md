@@ -41,3 +41,7 @@ Base: feat/radar-3.5-ux (f36373c4).
 - Allow a single grounded retry for an empty clinical answer when the packet contains posted result/safety fields.
 - Persist per-candidate section validation counts and rejection categories in run statistics.
 - Live provider quotas and actual answer quality require a real run; this is not a guarantee of accepted AI claims or medical semantic correctness.
+
+## Final presentation simplification
+
+Both terminal report-bearing statuses (completed and partial) use the user-facing label «Поиск завершён». The detailed research outcome, evidence coverage, empty results and errors remain separately visible. No persistence or OpenAPI changes. Source statuses retain their own labels. The detail page preserves paused/cancelled states; compact run summaries still use the existing lifecycle enum.

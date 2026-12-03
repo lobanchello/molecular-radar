@@ -157,7 +157,7 @@ async function exportRun(format: 'xlsx') {
     <h2>{{ outcome?.empty ? 'Результаты поиска' : 'Аналитические результаты' }}</h2>
     <p>Кандидатов для углублённого анализа: {{ run.statistics.agent_candidates_total ?? '—' }}. Этапы завершены: {{ run.statistics.agent_candidates_done ?? '—' }}.</p>
     <p v-if="typeof run.statistics.agent_candidates_analyzed === 'number'">Кандидатов с проверяемыми выводами ИИ: {{ run.statistics.agent_candidates_analyzed }}. Заключения по РФ: {{ run.statistics.agent_candidates_analyzed_russia ?? '—' }}. Экономические наблюдения: {{ run.statistics.market_candidates_with_observations ?? '—' }}.</p>
-    <p v-if="run.status === 'partial'" class="muted">Завершение этапов не означает полноту доказательств.</p>
+    <p v-if="outcome" class="muted">Поиск завершён. Полнота доказательств оценивается отдельно.</p>
     <RouterLink v-if="!outcome?.empty" class="primary" :to="{path:'/dossiers',query:{run_id:runId}}">Досье и рекомендации выпуска</RouterLink>
   </section>
   <QualityPanel v-if="quality" :quality="quality" />

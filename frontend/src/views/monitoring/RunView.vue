@@ -189,7 +189,7 @@ watch([runId, retry], ([id], _prior, clean) => {
     <section class="panel">
       <div class="toolbar">
         <h2>Ход обработки</h2>
-        <span class="badge" :data-status="run.status" role="status">{{ outcome?.label ?? (run.stage === 'cancelled' ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'На паузе') : displayLabel(runStatuses, run.status)) }}</span>
+        <span class="badge" :data-status="ready(run.status) ? 'completed' : run.status" role="status">{{ run.stage === 'cancelled' || (ready(run.status) && controlState === 'stop_requested') ? 'Отменён' : paused && updating ? (controlState === 'pause_requested' ? 'Запрошена пауза' : 'Приостановлен') : displayLabel(runStatuses, run.status) }}</span>
       </div>
       <div v-if="canControl" class="toolbar run-controls">
         <button v-if="updating && !paused && controlState !== 'stop_requested'" :disabled="controlBusy" @click="control('pause')">Пауза</button>
@@ -240,7 +240,7 @@ watch([runId, retry], ([id], _prior, clean) => {
         <div v-if="unreportedUsage"><dt>Сбои без данных о расходе</dt><dd>{{ unreportedUsage }}</dd></div>
         <div v-if="updating && typeof run.statistics.ai_wait_seconds === 'number' && run.statistics.ai_wait_seconds > 0"><dt>Пауза до повторной попытки</dt><dd>{{ run.statistics.ai_wait_seconds }} с</dd></div>
       </dl>
-      <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Частичный сбор</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
+      <div class="coverage-summary"><div><strong>{{ coverage.full }}</strong><span>Полный сбор</span></div><div><strong>{{ coverage.partial }}</strong><span>Неполное покрытие</span></div><div><strong>{{ coverage.unavailable }}</strong><span>Недоступны</span></div></div>
       <div v-if="outcome" class="notice"><strong>{{ outcome.label }}</strong><p>{{ outcome.description }}</p><ul v-if="outcome.reasons.length"><li v-for="reason in outcome.reasons" :key="reason">{{ reason }}</li></ul></div>
       <p v-if="Number((run.statistics.local_discovery as Record<string,number> | undefined)?.local_relevant ?? 0) > 0" class="muted">Резервная проверка публикаций: {{ (run.statistics.local_discovery as Record<string,number>).local_checked }} проверено, {{ (run.statistics.local_discovery as Record<string,number>).local_failed }} ошибок, {{ (run.statistics.local_discovery as Record<string,number>).local_remaining }} вне бюджета.</p>
       <dl v-if="run.statistics.event_filter_counts" class="muted">

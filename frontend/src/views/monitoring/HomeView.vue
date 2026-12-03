@@ -145,7 +145,7 @@ function count(key: string) {
             <tr v-for="run in runs" :key="run.id">
               <td><RouterLink :to="runPath(run.id)">{{ diseaseNames[run.disease_id] || 'Запуск ' + run.id.slice(0, 8) }}</RouterLink></td>
               <td>{{ displayDate(run.as_of) }}</td>
-              <td><span class="badge" :data-status="run.status">{{ runStatuses[run.status] }}</span></td>
+              <td><span class="badge" :data-status="ready(run.status) ? 'completed' : run.status">{{ runStatuses[run.status] }}</span></td>
             </tr>
           </tbody>
         </table>
