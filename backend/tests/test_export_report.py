@@ -111,3 +111,14 @@ def test_comparison_report_preserves_candidate_and_event_differences():
     assert workbook["События"]["E2"].value == "Старое заключение"
     assert workbook["События"]["E3"].value == "Новое заключение"
     assert workbook["Резюме"]["B5"].value == "Источники доступны частично"
+
+
+def test_missing_scenario_has_blank_editable_model_not_zero_forecast():
+    workbook = workbook_for("dossier", {})
+    model = workbook["Экономическая модель"]
+    assert model["B2"].value is None
+    assert model["B16"].value is None
+    assert model["I28"].value.startswith("=IF(AND(COUNT(")
+    assert '""' in model["I28"].value
+    assert "ЧЕРНОВИК" in model["B29"].value
+    assert "Обоснование параметров" in workbook.sheetnames

@@ -183,7 +183,7 @@ function fill(scenario?: Scenario) {
   const criteria = dossier.value?.content.target_cohort?.criteria
   if (!input && criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
     const { population, population_min, population_max, source_record_id, assumption, assessment_date, responsible } = (criteria as Record<string, unknown>)
-    if (typeof population === 'number' && typeof population_min === 'number' && typeof population_max === 'number') {
+    if (typeof population === 'number' && Number.isSafeInteger(population) && population >= 0) {
       values.population = String(population)
       Object.assign(evidence.population, {
         source_record_id: typeof source_record_id === 'string' ? source_record_id : '',
@@ -191,7 +191,8 @@ function fill(scenario?: Scenario) {
         date: typeof assessment_date === 'string' ? assessment_date : '',
         responsible: typeof responsible === 'string' ? responsible : '',
         unit: 'чел.',
-        range: JSON.stringify([population_min, population_max]),
+        range: typeof population_min === 'number' && typeof population_max === 'number'
+          ? JSON.stringify([population_min, population_max]) : String(population),
       })
     }
   }

@@ -119,6 +119,7 @@ class RadarPipelineExecutor:
                 "radar-release-1.1",
                 "radar-release-2",
                 "radar-release-3",
+                "radar-release-3.1",
                 VERSION,
             }:
                 raise PermanentError("This snapshot is not a production release")
@@ -938,7 +939,7 @@ async def create_automatic_analysis(session, run, snapshot_id, result):
         )
         shared = result.get("russia_disease_evidence") or {}
         common_observations = shared.get("observations", [])
-        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") == VERSION else None
+        cohort_draft = cohort_proposal(candidate, result) if not cohort and result.get("pipeline_version") in {"radar-release-3.1", VERSION} else None
         if observations or common_observations or shared.get("assessment") or cohort_draft:
             content["russian_alternatives"] = {
                 **(content.get("russian_alternatives") or {}),

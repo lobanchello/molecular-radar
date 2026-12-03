@@ -368,6 +368,7 @@ def dossier_report(wb, data):
     market = content.get("russian_alternatives")
     market_data = market if isinstance(market, dict) else {}
     observations = []
+    source_urls = {str(r.get("id")): r.get("url") for r in _rows(data.get("evidence_records"))}
     for item in _rows(market_data.get("market_observations")):
         evidence = _rows(item.get("evidence")) or [{}]
         for ref in evidence:
@@ -375,13 +376,13 @@ def dossier_report(wb, data):
                 item.get("observation_scope") or "candidate", item.get("key"),
                 item.get("value"), item.get("unit"), item.get("denominator"),
                 item.get("scope"), item.get("country"), ref.get("source_record_id"),
-                ref.get("quote"), "Требуется проверка",
+                ref.get("quote"), "Требуется проверка", source_urls.get(str(ref.get("source_record_id"))),
             ))
     report_sheet(
         wb, "Экономические наблюдения",
         ["Уровень", "Параметр", "Значение", "Единица", "Знаменатель",
-         "Контекст", "Страна", "Источник", "Цитата", "Статус"],
-        observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24],
+         "Контекст", "Страна", "Источник", "Цитата", "Статус", "URL"],
+        observations, [18, 28, 16, 20, 25, 55, 14, 40, 75, 24, 65], url_column=11,
     )
     draft = market_data.get("target_cohort_draft")
     if isinstance(draft, dict):

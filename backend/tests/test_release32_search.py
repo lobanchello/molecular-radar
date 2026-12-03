@@ -26,3 +26,18 @@ def test_baseline_precedes_optional_regional_search():
     job["research_complete"] = True
     advance_section(job, "no_evidence")
     assert job["step"] == "rag"
+
+
+def test_economic_shortlist_rejects_unrelated_search_leads():
+    from uuid import uuid4
+    from radar.pipeline.retrieval import lexical_shortlist
+    def record(text):
+        return SimpleNamespace(id=uuid4(), url="https://example.org/doc", content=text,
+                               fetched_at=datetime.now(UTC), published_at=None, updated_at=None)
+    other = record("Other drug: price 1000 rubles and procurement")
+    wanted = record("SPR-001: package price 500 rubles")
+    trial = record("tildacerfont randomized placebo trial 30 patients")
+    job = {"name": "tildacerfont", "records": [], "extra": [str(other.id)]}
+    molecules = [{"name": "tildacerfont", "aliases": ["SPR001"]}]
+    result = lexical_shortlist(job, [other, wanted, trial], molecules, ("market_economics",))
+    assert {r["source_record_id"] for r in result} == {str(wanted.id)}

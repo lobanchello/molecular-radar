@@ -116,6 +116,7 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
         async with asyncio.timeout(min(settings.job_timeout, remaining)):
             executor = executor_factory(attempt)
             output = await executor.execute(attempt.run)
+            await stop_heartbeat(hb)
             if getattr(executor, "completes_run", False):
                 # Production executor commits identities, snapshot and release in one fenced transaction.
                 async with async_session_maker() as session:
@@ -133,6 +134,7 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
                     )
         outcome = output.status
     except StageDeferred as exc:
+        await stop_heartbeat(hb)
         event("job_deferred", delay_seconds=round(exc.delay, 3), **fields)
         async with async_session_maker() as session, session.begin():
             outcome = await QueueRepository(session).defer_stage(run_id, claim.attempt_id, exc.delay)
@@ -142,6 +144,7 @@ async def execute_job(run_id: UUID, *, job_id: str, executor_factory=make_execut
         event("job_cancelled", level=logging.WARNING, **fields)
         raise
     except Exception as exc:
+        await stop_heartbeat(hb)
         code, temporary, retry_after = classify(exc)
         # On DB failure here, let it propagate: no ACK and lease recovery.
         async with async_session_maker() as session, session.begin():

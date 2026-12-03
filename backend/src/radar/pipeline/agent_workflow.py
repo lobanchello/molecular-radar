@@ -405,6 +405,13 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
         return
     job = jobs[idx]
     job.pop("retry_at", None)
+    aliases = list(dict.fromkeys(
+        alias for molecule in molecules
+        if canonical_text(molecule["name"]) == canonical_text(job["name"])
+        for alias in molecule.get("aliases", []) if alias
+    ))
+    alias_hint = ", ".join(aliases)[:100]
+    identity_hint = f" Known aliases: {alias_hint}." if alias_hint else ""
     context = ai_context(attempt)
     context["countries"] = [c for c in context["countries"] if c in {"US", "JP", "CN"}]
     step = job["step"]
@@ -439,7 +446,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             else:
                 region = regions[round_no]
                 dictionary = attempt.run.parameters["disease_dictionary"]
-                task = regional_task(dictionary, region, job["name"])
+                task = regional_task(dictionary, region, " ".join([job["name"], *aliases[:2]]))
                 domains = list(REGIONAL_DOMAINS[region])
                 answer = await ai.request("research/search", {
                     "context": {**context, "countries": [] if region == "RU" else [region]},
@@ -482,7 +489,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
             if job.get("section_retry"):
                 corpus = corpus[:1]
             task = (f"Candidate: {job['name'][:120]}. Market: {'Russia only' if russian else 'international only'}. "
-                    f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence.")
+                    f"Requested sections: {', '.join(sections)}. Russian claims; cite exact evidence." + identity_hint)
             if "clinical" in sections:
                 hints = normalized_result_hints(job, rows, corpus, limit=max(0, 460 - len(task)))
                 if hints:
@@ -531,7 +538,7 @@ async def agent_step(attempt, ai, state, collected, pairs, rows, molecules, *, r
                     try:
                         answer = await ai.analyze(
                             "market-evidence", context, corpus,
-                            f"Candidate: {job['name'][:120]}. Extract economic inputs with exact value, unit, denominator, geography and population. No predictions or assumptions.",
+                            (f"Candidate: {job['name'][:120]}." + identity_hint + " Extract explicit price, dose, package, patient counts and shares; exact unit, denominator, country, population. No predictions or assumptions.")[:500],
                         )
                     except RateLimitError:
                         job["market_attempted"] = False

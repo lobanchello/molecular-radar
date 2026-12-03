@@ -74,6 +74,10 @@ class Engine:
                     # Retry may use another compatible model, never the blocked one.
                     delay = await self.budget.next_available_delay(models, estimate)
                     raise AIError(exc.code, 429, delay) from None
+                if exc.code == "MODEL_OUTPUT_INVALID":
+                    # The next bounded worker retry can select a different eligible model.
+                    # Retain this reservation: the failed provider usage is unknown.
+                    await self.budget.block(model, 20)
                 raise
             except Exception:
                 CALLS.labels(model, "error").inc()
