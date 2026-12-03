@@ -76,6 +76,29 @@ function count(key: string) {
     <RouterLink v-if="canResearch" class="primary" to="/search">Новый запуск</RouterLink>
   </header>
 
+  <section class="panel home-guide" aria-labelledby="home-guide-title">
+    <h2 id="home-guide-title">Как пользоваться радаром</h2>
+    <ol>
+      <li v-if="canResearch">
+        <h3><RouterLink to="/search">Запустите исследование</RouterLink></h3>
+        <p>Выберите заболевание или подготовьте личный профиль. Укажите период, дату среза, страны и типы событий, затем нажмите «Запустить мониторинг».</p>
+      </li>
+      <li>
+        <h3><RouterLink to="/runs">Откройте выпуск</RouterLink></h3>
+        <p>В списке выпусков выберите исследование. На странице запуска видны ход обработки и покрытие источников. В готовом выпуске можно фильтровать кандидатов и события и открыть подтверждающие записи.</p>
+      </li>
+      <li>
+        <h3><RouterLink to="/dossiers">Посмотрите досье</RouterLink></h3>
+        <p><template v-if="canResearch">Владелец запуска может создать досье из карточки кандидата. </template>Из досье доступны экономическая модель, экспертная проверка и экспорт в Excel.</p>
+      </li>
+      <li>
+        <h3><RouterLink to="/snapshots/compare">Сравните срезы</RouterLink></h3>
+        <p>Выберите два готовых выпуска по одному заболеванию, чтобы увидеть изменения в составе кандидатов, событиях и покрытии источников.</p>
+      </li>
+    </ol>
+    <p v-if="!canResearch" class="muted">Вы видите исследования, к которым вам предоставили доступ.</p>
+  </section>
+
   <section class="panel" aria-labelledby="dashboard-overview">
     <div class="toolbar">
       <h2 id="dashboard-overview">Обзор выпуска</h2>
@@ -145,10 +168,16 @@ function count(key: string) {
 </template>
 
 <style scoped>
+.home-guide ol { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem 2rem; margin:0; padding-left:1.5rem; }
+.home-guide li { padding-left:.25rem; }
+.home-guide h3 { margin:0 0 .25rem; }
+.home-guide p { margin:0; }
+.home-guide > p { margin-top:.75rem; }
 .monitor-stats,.monitor-dashboard-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin:1rem 0; }
 .monitor-dashboard-grid { grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); }
 .monitor-stat { display:grid; gap:.3rem; padding:1rem; border:1px solid var(--line,#dce1e8); border-radius:.65rem; }
 .monitor-stat strong { font-size:1.8rem; }
 @media(max-width:820px) { .monitor-dashboard-grid { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:640px) { .home-guide ol { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:520px) { .monitor-stats { grid-template-columns:minmax(0,1fr); } }
 </style>

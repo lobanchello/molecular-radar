@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RussianDateInput from '../../components/RussianDateInput.vue'
 import { reactive, ref, watch } from 'vue'
 import { api, type Page } from '../../api/client'
 import EvidenceRecord from './EvidenceRecord.vue'
@@ -83,7 +84,7 @@ async function create() {
             {{ scenarioKinds[scenario.kind] }} · v{{ scenario.version }}
           </option>
         </select></label>
-        <label>Проверено<input v-model="form.checked_at" type="datetime-local"></label>
+        <label>Проверено<RussianDateInput v-model="form.checked_at" with-time /></label>
         <label v-for="(label, key) in rationaleKeys" :key="key">{{ label }}<textarea v-model="form[key]" rows="3"></textarea></label>
         <label>Основной риск<textarea v-model="form.main_risk" rows="3" required></textarea><FieldIssue :issues="issues" path="main_risk" /></label>
         <label>Условия пересмотра<textarea v-model="form.reconsider_if" rows="3" required></textarea><FieldIssue :issues="issues" path="reconsider_if" /></label>

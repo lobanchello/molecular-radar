@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { ApiError, api, type Page } from '../../api/client'
+import { displayDate, displayTimestamp } from '../../api/monitoring'
 import type { components } from '../../api/openapi'
 
 export type Schema<Name extends keyof components['schemas']> = components['schemas'][Name]
@@ -32,7 +33,7 @@ export const operations: Record<Schema<'ReviewEntry'>['operation'], string> = {
   unmerge: 'Отмена объединения', reject: 'Отклонение',
 }
 
-const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeZone: 'UTC' })
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 export function dateLabel(value: string | null | undefined) {
   if (!value) return '—'
   const date = new Date(value)
@@ -68,6 +69,10 @@ export function shortId(value: string | null | undefined) {
 export function displayValue(value: unknown) {
   if (value === null || value === undefined || value === '') return 'Нет данных'
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет'
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return displayDate(value)
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return displayTimestamp(value)
+  }
   return typeof value === 'string' || typeof value === 'number' ? String(value) : toJson(value)
 }
 export function safeLink(value: string) {

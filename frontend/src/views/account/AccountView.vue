@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { avatarUrl, resetAvatar, updateAvatar } from '../../api/avatar'
+import UserAvatar from '../../components/UserAvatar.vue'
 import { api, currentUser, roleNames, canResearch, refreshProfile, type Page } from '../../api/client'
 import { displayDate, displayTimestamp, runStatuses, type RunSummary } from '../../api/monitoring'
 const items = ref<RunSummary[]>([])
@@ -7,6 +9,35 @@ const total = ref(0)
 const offset = ref(0)
 const loading = ref(false)
 const error = ref('')
+const avatarInput = ref<HTMLInputElement>()
+const avatarBusy = ref(false)
+const avatarError = ref('')
+const avatarStatus = ref('')
+async function changeAvatar(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  avatarBusy.value = true
+  avatarError.value = avatarStatus.value = ''
+  try {
+    await updateAvatar(file)
+    avatarStatus.value = 'Аватар обновлён.'
+  } catch (cause) {
+    avatarError.value = cause instanceof Error ? cause.message : 'Не удалось обновить аватар.'
+  } finally {
+    avatarBusy.value = false
+  }
+}
+function clearAvatar() {
+  avatarError.value = avatarStatus.value = ''
+  try {
+    resetAvatar()
+    avatarStatus.value = 'Аватар сброшен.'
+  } catch (cause) {
+    avatarError.value = cause instanceof Error ? cause.message : 'Не удалось сбросить аватар.'
+  }
+}
 const own = computed(() => items.value.filter(r => r.owner_id === currentUser.value?.id))
 const shared = computed(() => items.value.filter(r => r.owner_id !== currentUser.value?.id))
 async function load() {
@@ -24,9 +55,19 @@ onMounted(load)
 <template>
   <header class="page-head"><div><h1>Личный кабинет</h1><p class="muted">Профиль и доступные вам исследования</p></div><RouterLink v-if="canResearch" class="primary" to="/search">Новое исследование</RouterLink></header>
   <section v-if="currentUser" class="panel account-profile">
-    <div class="account-avatar" aria-hidden="true">{{ currentUser.username.slice(0, 2).toUpperCase() }}</div>
+    <UserAvatar :username="currentUser.username" />
     <div><h2>{{ currentUser.username }}</h2><span class="badge">{{ roleNames[currentUser.role] }}</span><p class="muted">Аккаунт создан: {{ displayTimestamp(currentUser.created_at) }}</p></div>
     <div><p><strong>Аккаунт активен</strong></p></div>
+    <div class="avatar-settings">
+      <div class="toolbar">
+        <input ref="avatarInput" type="file" accept="image/png,image/jpeg" hidden @change="changeAvatar">
+        <button type="button" :disabled="avatarBusy" @click="avatarInput?.click()">{{ avatarBusy ? 'Обрабатываем…' : 'Сменить аватар' }}</button>
+        <button v-if="avatarUrl" type="button" :disabled="avatarBusy" @click="clearAvatar">Сбросить аватар</button>
+      </div>
+      <p class="muted avatar-hint">PNG или JPEG до 3 МБ. Изображение сохранится в этом браузере.</p>
+      <p v-if="avatarError" class="error" role="alert">{{ avatarError }}</p>
+      <p v-if="avatarStatus" class="muted" role="status">{{ avatarStatus }}</p>
+    </div>
   </section>
   <p v-if="error" class="error" role="alert">{{ error }} <button @click="load">Повторить</button></p>
   <p v-if="loading" class="notice" role="status">Загружаем исследования…</p>
@@ -38,3 +79,10 @@ onMounted(load)
     <div class="toolbar"><button :disabled="!offset" @click="turn(-1)">Назад</button><span class="muted">{{ total ? offset + 1 : 0 }}–{{ Math.min(offset + 20, total) }} из {{ total }}</span><button :disabled="offset + 20 >= total" @click="turn(1)">Дальше</button><RouterLink to="/dossiers">Доступные досье</RouterLink></div>
   </template>
 </template>
+
+<style scoped>
+.avatar-settings { margin-inline-start:auto; }
+.avatar-settings .toolbar,.avatar-hint { margin-bottom:0; }
+.avatar-hint { margin-top:.45rem; font-size:.82rem; }
+@media (max-width:650px) { .avatar-settings { margin-inline-start:0; width:100%; } }
+</style>
