@@ -3,6 +3,7 @@
 This is a stage, not a medical PipelineExecutor. No fake completed reports.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
@@ -51,6 +52,7 @@ async def collect_run(
     limit_per_query=500,
     manual_record_ids=None,
     allow_empty=False,
+    deadline=None,
 ):
     run = attempt.run
     molecule_terms = tuple(molecule_terms)
@@ -197,8 +199,9 @@ async def collect_run(
                     async def store(records, source_id=sid):
                         return await _store(attempt, source_id, records)
 
+                    source_deadline = min(deadline, asyncio.get_running_loop().time() + 120) if deadline is not None else None
                     for query in queries:
-                        result = await collect_query(adapter, query, store)
+                        result = await collect_query(adapter, query, store, deadline=source_deadline)
                         results.append(result)
                         ids.update(result.record_ids)
                         eligible.update(result.eligible_ids)
@@ -216,6 +219,8 @@ async def collect_run(
                         if result.temporary:
                             transient.append(result)
                             # Do not keep hitting a source which exhausted its retries.
+                            break
+                        if result.error == "COLLECTION_TIME_BUDGET":
                             break
                     if results:
                         any_checked |= any(
@@ -236,7 +241,7 @@ async def collect_run(
                                         "records_count": None,
                                     }
                                 )
-        if key in {"fda", "pubchem"} and len(set(molecule_terms)) > 30:
+        if key in {"fda", "pubchem", "dailymed"} and len(set(molecule_terms)) > 30:
             if status == "completed":
                 status = "partial"
             details["warnings"].append(

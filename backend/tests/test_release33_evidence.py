@@ -220,3 +220,55 @@ def test_structured_safety_keeps_group_denominators_and_cutoff():
     assert registry_safety(row, uuid4(), date(2024, 6, 1)) == []
     groups = registry_safety(row, uuid4(), date(2024, 6, 2))
     assert [(g["affected"], g["at_risk"]) for g in groups] == [(0, 20), (2, 19)]
+
+
+def test_collection_deadline_keeps_already_stored_pages():
+    import asyncio
+
+    from radar.adapters.schemas import (
+        AdapterCapabilities,
+        RawSourceRecord,
+        SearchPage,
+        SearchQuery,
+    )
+    from radar.pipeline.collector import StoredPage, collect_query
+
+    record_id = uuid4()
+
+    class Adapter:
+        key = "test"
+        capabilities = AdapterCapabilities()
+
+        async def search(self, query, cursor=None):
+            if cursor:
+                await asyncio.Future()
+            record = RawSourceRecord(
+                source_key=self.key,
+                external_id="first",
+                url="https://example.org/study/first",
+                content="Evidence from the first page",
+            )
+            return SearchPage(records=(record,), total=2, next_cursor="2")
+
+    async def store(records):
+        assert [r.external_id for r in records] == ["first"]
+        return StoredPage((record_id,), (record_id,))
+
+    async def check():
+        today = datetime.now(UTC).date()
+        query = SearchQuery(
+            source_key="test",
+            expression="Disease",
+            disease_id=uuid4(),
+            period_start=today,
+            period_end=today,
+            as_of=today,
+        )
+        result = await collect_query(
+            Adapter(), query, store, deadline=asyncio.get_running_loop().time() + 0.05
+        )
+        assert not result.complete
+        assert result.error == "COLLECTION_TIME_BUDGET"
+        assert result.eligible_ids == {record_id}
+
+    asyncio.run(check())

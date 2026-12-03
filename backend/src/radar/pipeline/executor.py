@@ -65,6 +65,13 @@ def same_filters(run, previous):
     )
 
 
+def collection_deadline(run, fraction):
+    started = run.started_at or run.created_at
+    elapsed = (datetime.now(UTC) - started).total_seconds()
+    run_budget = min(settings.pipeline_live_budget_seconds, settings.job_timeout, settings.job_retry_window_seconds)
+    return asyncio.get_running_loop().time() + max(0, run_budget * fraction - elapsed)
+
+
 class RadarPipelineExecutor:
     completes_run = (
         True  # worker's existing completion path is retained for legacy executors
@@ -268,7 +275,7 @@ class RadarPipelineExecutor:
                     }
                 )
 
-    async def enrich(self, context, registry, pairs, out, names):
+    async def enrich(self, context, registry, pairs, out, names, *, deadline):
         # Enrich only actually discovered names, never the expected golden dataset.
         # Trademark markers are display metadata, not distinct search terms.
         names = list(dict.fromkeys(n.replace("®", "").replace("™", "").strip() for n in names if n.strip()))
@@ -293,19 +300,19 @@ class RadarPipelineExecutor:
 
             limit = 2 if key == "dailymed" else 20
             for query in plan_queries(context, key, molecule_terms=names[:8], limit=limit):
-                if time.monotonic() - self.started > settings.job_timeout - 180:
+                if asyncio.get_running_loop().time() >= deadline:
                     complete = False
                     details["warnings"].append("Enrichment time budget reached")
                     break
                 response = await collect_query(
-                    registry.get(key), query, store, max_pages=3
+                    registry.get(key), query, store, max_pages=3, deadline=deadline
                 )
                 ids.update(response.record_ids)
                 eligible.update(response.eligible_ids)
                 complete &= response.complete
                 details["queries"].append(response.query_log(query))
                 details["warnings"].extend(response.warnings)
-                if response.temporary:
+                if response.temporary or response.error == "COLLECTION_TIME_BUDGET":
                     complete = False
                     break
             if len(names) > 8:
@@ -489,14 +496,14 @@ class RadarPipelineExecutor:
             else:
                 # Collector persists exact versioned source data; source failures remain partial.
                 try:
-                    async with asyncio.timeout(max(1, settings.job_timeout - 300)):
-                        collected = await collect_run(
-                            self.attempt,
-                            registry,
-                            limit_per_query=settings.pipeline_record_limit,
-                            manual_record_ids=manual_ids,
-                            allow_empty=bool(browser_ready),
-                        )
+                    collected = await collect_run(
+                        self.attempt,
+                        registry,
+                        limit_per_query=settings.pipeline_record_limit,
+                        manual_record_ids=manual_ids,
+                        allow_empty=bool(browser_ready),
+                        deadline=collection_deadline(context, 0.5),
+                    )
                 except (TemporaryError, TimeoutError):
                     if not manual_ids:
                         raise
@@ -518,7 +525,7 @@ class RadarPipelineExecutor:
                 names = sorted(
                     {x.candidate for x in [*studies, *events]}, key=canonical_text
                 )
-                await self.enrich(context, registry, pairs, collected, names)
+                await self.enrich(context, registry, pairs, collected, names, deadline=collection_deadline(context, 0.6))
                 rows = await self.rows(collected.eligible_record_ids)
                 studies, events, unstructured = self.normalize(
                     rows, pairs, annotations, dictionary, molecules
